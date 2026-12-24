@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="336" viewBox="0 0 240 336" role="img" aria-labelledby="title">
+  <title id="title">Blackjack Felt — light card back</title>
+  <defs>
+    <clipPath id="inner-dealer-table-arc-light"><rect x="16" y="16" width="208" height="304" rx="6"/></clipPath>
+    
+  </defs>
+  <rect width="240" height="336" rx="15" fill="#faf5ee"/>
+  <rect x="7" y="7" width="226" height="322" rx="10" fill="#d7c5b2"/>
+  
+          <rect x="14" y="14" width="212" height="308" rx="8" fill="none" stroke="#3b2a24" stroke-width="2.3"/><rect x="20" y="20" width="200" height="296" rx="5" fill="none" stroke="#8f786a" stroke-width="1.1"/>
+          <polygon points="29,24 32.8,29 29,34 25.2,29" fill="#3b2a24"/><polygon points="211,24 214.8,29 211,34 207.2,29" fill="#3b2a24"/><polygon points="29,302 32.8,307 29,312 25.2,307" fill="#3b2a24"/><polygon points="211,302 214.8,307 211,312 207.2,307" fill="#3b2a24"/>
+          <g>
+        <path d="M42 154 A78 108 0 0 1 198 154" fill="none" stroke="#3b2a24" stroke-width="2"/>
+        <path d="M56 154 A64 88 0 0 1 184 154" fill="none" stroke="#874c4c" stroke-opacity="0.72" stroke-width="1.3" stroke-dasharray="4 3"/>
+        <path d="M72 154 A48 66 0 0 1 168 154" fill="none" stroke="#3b2a24" stroke-opacity="0.45" stroke-width="1.2"/>
+        <circle cx="60.2" cy="96.0" r="9" fill="#d7c5b2" stroke="#3b2a24" stroke-width="1.6"/>
+            <circle cx="60.2" cy="96.0" r="4.5" fill="none" stroke="#874c4c" stroke-width="1"/><circle cx="87.0" cy="66.5" r="9" fill="#d7c5b2" stroke="#3b2a24" stroke-width="1.6"/>
+            <circle cx="87.0" cy="66.5" r="4.5" fill="none" stroke="#874c4c" stroke-width="1"/><circle cx="120.0" cy="56.0" r="9" fill="#d7c5b2" stroke="#3b2a24" stroke-width="1.6"/>
+            <circle cx="120.0" cy="56.0" r="4.5" fill="none" stroke="#874c4c" stroke-width="1"/><circle cx="153.0" cy="66.5" r="9" fill="#d7c5b2" stroke="#3b2a24" stroke-width="1.6"/>
+            <circle cx="153.0" cy="66.5" r="4.5" fill="none" stroke="#874c4c" stroke-width="1"/><circle cx="179.8" cy="96.0" r="9" fill="#d7c5b2" stroke="#3b2a24" stroke-width="1.6"/>
+            <circle cx="179.8" cy="96.0" r="4.5" fill="none" stroke="#874c4c" stroke-width="1"/>
+      </g><g transform="rotate(180 120 168)">
+        <path d="M42 154 A78 108 0 0 1 198 154" fill="none" stroke="#3b2a24" stroke-width="2"/>
+        <path d="M56 154 A64 88 0 0 1 184 154" fill="none" stroke="#874c4c" stroke-opacity="0.72" stroke-width="1.3" stroke-dasharray="4 3"/>
+        <path d="M72 154 A48 66 0 0 1 168 154" fill="none" stroke="#3b2a24" stroke-opacity="0.45" stroke-width="1.2"/>
+        <circle cx="60.2" cy="96.0" r="9" fill="#d7c5b2" stroke="#3b2a24" stroke-width="1.6"/>
+            <circle cx="60.2" cy="96.0" r="4.5" fill="none" stroke="#874c4c" stroke-width="1"/><circle cx="87.0" cy="66.5" r="9" fill="#d7c5b2" stroke="#3b2a24" stroke-width="1.6"/>
+            <circle cx="87.0" cy="66.5" r="4.5" fill="none" stroke="#874c4c" stroke-width="1"/><circle cx="120.0" cy="56.0" r="9" fill="#d7c5b2" stroke="#3b2a24" stroke-width="1.6"/>
+            <circle cx="120.0" cy="56.0" r="4.5" fill="none" stroke="#874c4c" stroke-width="1"/><circle cx="153.0" cy="66.5" r="9" fill="#d7c5b2" stroke="#3b2a24" stroke-width="1.6"/>
+            <circle cx="153.0" cy="66.5" r="4.5" fill="none" stroke="#874c4c" stroke-width="1"/><circle cx="179.8" cy="96.0" r="9" fill="#d7c5b2" stroke="#3b2a24" stroke-width="1.6"/>
+            <circle cx="179.8" cy="96.0" r="4.5" fill="none" stroke="#874c4c" stroke-width="1"/>
+      </g>
+          <line x1="36" y1="168" x2="84" y2="168" stroke="#3b2a24" stroke-width="1.5"/>
+          <line x1="156" y1="168" x2="204" y2="168" stroke="#3b2a24" stroke-width="1.5"/>
+          <rect x="84" y="138" width="72" height="60" rx="30" fill="#c8b39e" stroke="#3b2a24" stroke-width="2.2"/>
+          <rect x="91" y="145" width="58" height="46" rx="23" fill="#d7c5b2" stroke="#874c4c" stroke-width="1.1"/>
+          <g transform="translate(120 168) rotate(0) scale(1.05)"><path d="M0-18C-5-11-18-4-16 5C-14 14-5 13-1 8L-5 19H5L1 8C5 13 14 14 16 5C18-4 5-11 0-18Z" fill="#faf5ee" stroke="none" stroke-width="0"/></g>
+          <circle cx="120" cy="170" r="3" fill="#3b2a24"/>
+        
+</svg>

@@ -1,0 +1,137 @@
+@font-face {
+  font-family: "Josefin Sans";
+  src: url("/fonts/JosefinSans-Variable.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Outfit";
+  src: url("/fonts/Outfit-Variable.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root,
+:root[data-theme="light"] {
+  --font-display: "Josefin Sans", system-ui, sans-serif;
+  --font-body: "Outfit", system-ui, sans-serif;
+
+  /* Velvet Espresso — Light */
+  --outer: #e2d7cc;
+  --panel: #f2eae1;
+  --surface: #e8ddd2;
+  --soft: #faf5ef;
+  --text: #332520;
+  --bold-text: #332520;
+  --muted: #6d5951;
+  --emblem: #d2c2b5;
+
+  --primary: #d49e9a;
+  --primary-hover: #bc8582;
+  --primary-shadow: #9d68684f;
+  --primary-shine: #f4d5d2;
+  --primary-shine-hover: #e4b8b4;
+  --button-text: #2b1c19;
+  --link: #874c4c;
+
+  --secondary: #d7cbc0;
+  --secondary-hover: #c8b9ac;
+  --secondary-text: #332520;
+  --secondary-shadow: #6d595140;
+  --secondary-shine: #ffffff99;
+
+  --line: #cfc1b4;
+  --shadow: rgba(51, 37, 32, 0.09);
+
+  /* Cards & Semantic Tokens */
+  --card: #faf5ee;
+  --card-border: #bcae9f;
+  --card-black: #2b1c19;
+  --card-red: #a33e47;
+  --bronze: #a07152;
+  --silver: #8fa0b2;
+  --gold: #b08a42;
+  --danger: hsl(0, 55%, 56%);
+  --danger-hover: hsl(0, 58%, 48%);
+  --danger-shadow: hsla(0, 50%, 34%, 0.45);
+  --success: #5d8a68;
+  --warning: #c88636;
+  --sparkle: #d49e9a;
+
+  /* Widget Surfaces */
+  --volume-panel: var(--soft);
+  --volume-track: var(--surface);
+  --selection-bg: rgba(212, 158, 154, 0.36);
+  --link-highlight-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Crect%20width%3D%22100%25%22%20height%3D%22100%25%22%20rx%3D%225%22%20fill%3D%22%23d49e9a%22%20fill-opacity%3D%220.32%22%2F%3E%3C%2Fsvg%3E");
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"] {
+  /* Velvet Espresso — Dark */
+  --outer: #1a1412;
+  --panel: #2b211e;
+  --surface: #392d29;
+  --soft: #433530;
+  --text: #f2e9e1;
+  --bold-text: #f2e9e1;
+  --muted: #c4b3a8;
+  --emblem: #634f47;
+
+  --primary: #d49e9a;
+  --primary-hover: #bc8582;
+  --primary-shadow: #7e525270;
+  --primary-shine: #f2d0cc;
+  --primary-shine-hover: #deb1ad;
+  --button-text: #241715;
+  --link: #e3b1ad;
+
+  --secondary: #4a3b36;
+  --secondary-hover: #584640;
+  --secondary-text: #f2e9e1;
+  --secondary-shadow: #120d0bb8;
+  --secondary-shine: #d4c4b860;
+
+  --line: #55443e;
+  --shadow: rgba(0, 0, 0, 0.22);
+
+  /* Dark Semantic Overrides */
+  --silver: #b8c6d4;
+  --gold: #d6b168;
+  --success: #86b892;
+  --warning: #df9f4f;
+  --sparkle: #f2e9e1;
+
+  --volume-panel: var(--soft);
+  --volume-track: var(--panel);
+  --selection-bg: rgba(212, 158, 154, 0.34);
+  --link-highlight-image: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%3E%3Crect%20width%3D%22100%25%22%20height%3D%22100%25%22%20rx%3D%225%22%20fill%3D%22%23d49e9a%22%20fill-opacity%3D%220.34%22%2F%3E%3C%2Fsvg%3E");
+
+  color-scheme: dark;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  transition:
+    background-color 0.3s ease,
+    color 0.3s ease,
+    border-color 0.3s ease,
+    box-shadow 0.3s ease,
+    fill 0.3s ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(:root:not([data-motion-override="true"])) *,
+  :where(:root:not([data-motion-override="true"])) *::before,
+  :where(:root:not([data-motion-override="true"])) *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

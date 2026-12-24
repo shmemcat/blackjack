@@ -1,0 +1,330 @@
+/* ==========================================================================
+   Play Hub, Create Game & Join Game
+   ========================================================================== */
+.play-page .play-choice {
+  border-width: 3px;
+  border-color: transparent;
+}
+
+.play-page .play-choice:is(:hover, :focus-visible) {
+  border-color: var(--link);
+  transform: translateY(-3px);
+}
+
+.play-restore-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 26px;
+}
+
+.play-restore-btn {
+  font-size: 13px;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  transition: color 0.15s ease;
+}
+
+.play-restore-btn:is(:hover, :focus-visible) {
+  color: var(--link);
+}
+
+.play-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 34px;
+}
+
+/* ==========================================================================
+   Create Game Setup (Matches Golf / Euchre / Hand & Foot Radio-Bar Grammar)
+   ========================================================================== */
+.create-setup {
+  width: min(640px, 100%);
+  margin-inline: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+.create-fieldset {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.create-fieldset legend {
+  width: 100%;
+  margin: 0 0 12px;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-indent: 0.16em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.create-radio-bar {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px 26px;
+  padding: 12px 28px;
+  border-radius: 20px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.create-radio-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  color: var(--text);
+  transition: color 0.15s ease;
+}
+
+.create-radio-bar label:hover {
+  color: var(--link);
+}
+
+.create-radio-bar input[type="radio"] {
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--link) 62%, var(--line));
+  background: var(--soft);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition:
+    border-color 0.15s ease,
+    background-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+
+.create-radio-bar input[type="radio"]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--link);
+  transform: scale(0);
+  transition: transform 0.15s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.create-radio-bar input[type="radio"]:checked {
+  border-color: var(--link);
+  background: color-mix(in srgb, var(--primary) 22%, var(--soft));
+}
+
+.create-radio-bar input[type="radio"]:checked::before {
+  transform: scale(1);
+}
+
+.create-radio-bar label:hover input[type="radio"]:not(:checked) {
+  border-color: var(--link);
+}
+
+.create-radio-bar input[type="radio"]:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 3px;
+}
+
+.create-actions {
+  margin-top: 6px;
+}
+
+.create-setup .login-warning {
+  margin-top: 4px;
+}
+
+/* ==========================================================================
+   Join Game Card & Sample Room Preview
+   ========================================================================== */
+.join-card {
+  width: min(480px, 100%);
+  margin: 0 auto;
+  padding: 30px 30px 26px;
+  border-radius: 20px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.join-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.join-label {
+  display: block;
+  text-align: center;
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-indent: 0.18em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+.join-code-input {
+  text-align: center;
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 26px !important;
+  font-weight: 700;
+  letter-spacing: 0.34em;
+  text-indent: 0.34em;
+  text-transform: uppercase;
+  min-height: 54px !important;
+  padding: 10px 16px !important;
+  border-radius: 12px !important;
+}
+
+.join-error {
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--danger);
+}
+
+.join-divider {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.join-divider::before,
+.join-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.join-sample-room {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--soft);
+  border: 1.5px solid var(--line);
+  text-align: left;
+  transition:
+    border-color 0.15s ease,
+    transform 0.15s ease,
+    background-color 0.15s ease;
+}
+
+.join-sample-room:is(:hover, :focus-visible) {
+  border-color: var(--link);
+  transform: translateY(-2px);
+}
+
+.join-sample-room-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.join-sample-code {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  color: var(--text);
+}
+
+.join-sample-meta {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.join-sample-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--link);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.join-footer {
+  display: flex;
+  justify-content: center;
+  margin-top: 28px;
+}
+
+@media (max-width: 768px) {
+  .create-setup {
+    gap: 22px;
+  }
+
+  .create-fieldset legend {
+    font-size: 16px;
+  }
+
+  .create-radio-bar {
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 18px;
+  }
+
+  .create-radio-bar label {
+    min-height: 44px;
+  }
+
+  .join-card {
+    padding: 24px 18px 22px;
+  }
+
+  .join-code-input {
+    font-size: 22px !important;
+    letter-spacing: 0.26em;
+    text-indent: 0.26em;
+  }
+
+  .join-sample-room {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

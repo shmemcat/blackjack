@@ -1,0 +1,66 @@
+import { useState } from "react";
+import { Link, useLocation } from "react-router-dom";
+import { useApp } from "../context/AppContext";
+import { useTheme } from "../context/ThemeContext";
+import { AudioPopover } from "./AudioPopover";
+import { BlackjackLogo } from "./BlackjackLogo";
+import { Icon, ProfileIconSvg } from "./Icon";
+
+export function Navbar() {
+  const { pathname } = useLocation();
+  const isHome = pathname === "/";
+  const { user } = useApp();
+  const { isDark, toggleTheme } = useTheme();
+  const [themeBouncing, setThemeBouncing] = useState(false);
+
+  const handleThemeClick = () => {
+    toggleTheme();
+    setThemeBouncing(false);
+    requestAnimationFrame(() => setThemeBouncing(true));
+  };
+
+  return (
+    <nav className="site-nav" aria-label="Main navigation">
+      {isHome ? (
+        <span />
+      ) : (
+        <Link to="/" className="nav-brand" aria-label="Blackjack home">
+          <BlackjackLogo variant="brand" className="nav-brand-icon" />
+          <span>Blackjack</span>
+        </Link>
+      )}
+
+      <div className="nav-actions">
+        <AudioPopover />
+
+        <button
+          type="button"
+          className="nav-icon-btn"
+          aria-label={isDark ? "Switch to light theme" : "Switch to dark theme"}
+          onClick={handleThemeClick}
+        >
+          <span
+            className="nav-icon-bounce"
+            data-bouncing={themeBouncing ? "true" : "false"}
+            onAnimationEnd={() => setThemeBouncing(false)}
+          >
+            <Icon name={isDark ? "moon" : "sun"} size={19} />
+          </span>
+        </button>
+
+        <Link
+          to="/user"
+          className="nav-user"
+          aria-label={user ? `${user.name} account` : "Sign in or view account"}
+        >
+          <ProfileIconSvg
+            iconKey={user?.profileIcon}
+            size={17}
+            className="nav-user-icon"
+          />
+          <span>{user?.name ?? "Guest"}</span>
+        </Link>
+      </div>
+    </nav>
+  );
+}

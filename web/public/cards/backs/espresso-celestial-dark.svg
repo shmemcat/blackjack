@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="336" viewBox="0 0 240 336" role="img" aria-labelledby="title">
+  <title id="title">Espresso Celestial — dark card back</title>
+  <defs>
+    <clipPath id="inner-espresso-celestial-dark"><rect x="16" y="16" width="208" height="304" rx="6"/></clipPath>
+    
+  </defs>
+  <rect width="240" height="336" rx="15" fill="#faf5ee"/>
+  <rect x="7" y="7" width="226" height="322" rx="10" fill="#2b211e"/>
+  
+          
+    <rect x="14" y="14" width="212" height="308" rx="8" fill="none" stroke="#d49e9a" stroke-width="2"/>
+    <rect x="20" y="20" width="200" height="296" rx="5" fill="none" stroke="#f2e9e1" stroke-width="0.7"/>
+  
+          <g>
+        <path d="M36 116 V52 Q36 34 54 34 H90 M150 34 H186 Q204 34 204 52 V116" fill="none" stroke="#d49e9a" stroke-width="1.3" stroke-linecap="round"/>
+        <circle cx="120" cy="72" r="24" fill="none" stroke="#d49e9a" stroke-opacity="0.65" stroke-width="1"/>
+        <circle cx="120" cy="72" r="19" fill="none" stroke="#f2e9e1" stroke-opacity="0.45" stroke-width="0.9"/>
+        <path d="M111.8 57.8 A16.2 16.2 0 1 0 134.2 80.2 A16.2 16.2 0 0 1 111.8 57.8 Z" fill="#f2e9e1"/>
+        <path d="M62 58 L75 72 L67 86 L53 80" fill="none" stroke="#d6b168" stroke-width="1" stroke-dasharray="1.5 3"/>
+        <circle cx="62" cy="58" r="2" fill="#f2e9e1"/>
+        <circle cx="75" cy="72" r="1.8" fill="#d49e9a"/>
+        <circle cx="67" cy="86" r="2" fill="#f2e9e1"/>
+        <circle cx="53" cy="80" r="1.6" fill="#d6b168"/>
+        <polygon points="174.00,60.00 176.00,66.00 182.00,68.00 176.00,70.00 174.00,76.00 172.00,70.00 166.00,68.00 172.00,66.00" fill="#f2e9e1" fill-opacity="1"/>
+        <circle cx="164" cy="88" r="1.8" fill="#d6b168"/>
+      </g><g transform="rotate(180 120 168)">
+        <path d="M36 116 V52 Q36 34 54 34 H90 M150 34 H186 Q204 34 204 52 V116" fill="none" stroke="#d49e9a" stroke-width="1.3" stroke-linecap="round"/>
+        <circle cx="120" cy="72" r="24" fill="none" stroke="#d49e9a" stroke-opacity="0.65" stroke-width="1"/>
+        <circle cx="120" cy="72" r="19" fill="none" stroke="#f2e9e1" stroke-opacity="0.45" stroke-width="0.9"/>
+        <path d="M111.8 57.8 A16.2 16.2 0 1 0 134.2 80.2 A16.2 16.2 0 0 1 111.8 57.8 Z" fill="#f2e9e1"/>
+        <path d="M62 58 L75 72 L67 86 L53 80" fill="none" stroke="#d6b168" stroke-width="1" stroke-dasharray="1.5 3"/>
+        <circle cx="62" cy="58" r="2" fill="#f2e9e1"/>
+        <circle cx="75" cy="72" r="1.8" fill="#d49e9a"/>
+        <circle cx="67" cy="86" r="2" fill="#f2e9e1"/>
+        <circle cx="53" cy="80" r="1.6" fill="#d6b168"/>
+        <polygon points="174.00,60.00 176.00,66.00 182.00,68.00 176.00,70.00 174.00,76.00 172.00,70.00 166.00,68.00 172.00,66.00" fill="#f2e9e1" fill-opacity="1"/>
+        <circle cx="164" cy="88" r="1.8" fill="#d6b168"/>
+      </g>
+          <ellipse cx="120" cy="168" rx="76" ry="48" fill="none" stroke="#d49e9a" stroke-opacity="0.45" stroke-width="1"/>
+          <ellipse cx="120" cy="168" rx="48" ry="66" fill="none" stroke="#d49e9a" stroke-opacity="0.45" stroke-width="1"/>
+          <circle cx="120" cy="168" r="50" fill="#2b211e" stroke="#d49e9a" stroke-width="1.8"/>
+          <circle cx="120" cy="168" r="45" fill="none" stroke="#d6b168" stroke-opacity="0.55" stroke-width="0.9"/>
+          <line x1="120" y1="124" x2="120" y2="134" transform="rotate(0 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="1.4"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(15 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(30 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="134" transform="rotate(45 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="1.4"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(60 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(75 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="134" transform="rotate(90 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="1.4"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(105 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(120 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="134" transform="rotate(135 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="1.4"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(150 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(165 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="134" transform="rotate(180 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="1.4"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(195 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(210 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="134" transform="rotate(225 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="1.4"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(240 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(255 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="134" transform="rotate(270 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="1.4"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(285 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(300 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="134" transform="rotate(315 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="1.4"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(330 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/><line x1="120" y1="124" x2="120" y2="130" transform="rotate(345 120 168)" stroke="#f2e9e1" stroke-opacity="0.72" stroke-width="0.9"/>
+          <circle cx="120" cy="168" r="23" fill="#392d29" stroke="#d49e9a" stroke-width="1.1"/>
+          <polygon points="120.00,146.00 125.20,162.80 142.00,168.00 125.20,173.20 120.00,190.00 114.80,173.20 98.00,168.00 114.80,162.80" fill="#d49e9a" fill-opacity="1"/>
+          <circle cx="120" cy="168" r="4.5" fill="#f2e9e1"/>
+          <circle cx="44" cy="168" r="6" fill="#f2e9e1"/>
+          <circle cx="44" cy="168" r="10" fill="none" stroke="#d49e9a" stroke-width="1"/>
+          <circle cx="196" cy="168" r="6" fill="#f2e9e1"/>
+          <circle cx="196" cy="168" r="10" fill="none" stroke="#d49e9a" stroke-width="1"/>
+        
+</svg>

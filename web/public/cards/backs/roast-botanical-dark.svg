@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="336" viewBox="0 0 240 336" role="img" aria-labelledby="title">
+  <title id="title">Roast Botanical — dark card back</title>
+  <defs>
+    <clipPath id="inner-roast-botanical-dark"><rect x="16" y="16" width="208" height="304" rx="6"/></clipPath>
+    
+  </defs>
+  <rect width="240" height="336" rx="15" fill="#faf5ee"/>
+  <rect x="7" y="7" width="226" height="322" rx="10" fill="#2b211e"/>
+  
+          
+    <rect x="14" y="14" width="212" height="308" rx="8" fill="none" stroke="#d49e9a" stroke-width="2.3"/>
+    <rect x="20" y="20" width="200" height="296" rx="5" fill="none" stroke="#6d574f" stroke-width="1.2"/>
+  
+          
+    <g>
+        <path d="M28 56 Q30 32 54 28" fill="none" stroke="#d49e9a" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M35 44 C28 38 28 32 34 30 C40 34 40 40 35 44 Z" fill="#d49e9a" fill-opacity="0.75"/>
+        <path d="M44 35 C40 28 34 28 32 33 C36 39 42 39 44 35 Z" fill="#d6b168" fill-opacity="0.8"/>
+      </g>
+    <g transform="translate(240 0) scale(-1 1)">
+        <path d="M28 56 Q30 32 54 28" fill="none" stroke="#d49e9a" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M35 44 C28 38 28 32 34 30 C40 34 40 40 35 44 Z" fill="#d49e9a" fill-opacity="0.75"/>
+        <path d="M44 35 C40 28 34 28 32 33 C36 39 42 39 44 35 Z" fill="#d6b168" fill-opacity="0.8"/>
+      </g>
+    <g transform="translate(0 336) scale(1 -1)">
+        <path d="M28 56 Q30 32 54 28" fill="none" stroke="#d49e9a" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M35 44 C28 38 28 32 34 30 C40 34 40 40 35 44 Z" fill="#d49e9a" fill-opacity="0.75"/>
+        <path d="M44 35 C40 28 34 28 32 33 C36 39 42 39 44 35 Z" fill="#d6b168" fill-opacity="0.8"/>
+      </g>
+    <g transform="translate(240 336) rotate(180)">
+        <path d="M28 56 Q30 32 54 28" fill="none" stroke="#d49e9a" stroke-width="1.6" stroke-linecap="round"/>
+        <path d="M35 44 C28 38 28 32 34 30 C40 34 40 40 35 44 Z" fill="#d49e9a" fill-opacity="0.75"/>
+        <path d="M44 35 C40 28 34 28 32 33 C36 39 42 39 44 35 Z" fill="#d6b168" fill-opacity="0.8"/>
+      </g>
+  
+          <g fill="#392d29" stroke="#d49e9a" stroke-width="2">
+            <path d="M120 46 C94 82 94 126 120 156 C146 126 146 82 120 46 Z"/>
+            <path d="M120 290 C94 254 94 210 120 180 C146 210 146 254 120 290 Z"/>
+            <path d="M40 168 C68 144 92 144 114 168 C92 192 68 192 40 168 Z"/>
+            <path d="M200 168 C172 144 148 144 126 168 C148 192 172 192 200 168 Z"/>
+          </g>
+          <g fill="none" stroke="#d6b168" stroke-opacity="0.75" stroke-width="1.3">
+            <path d="M120 62 V146 M120 190 V274 M56 168 H108 M132 168 H184"/>
+            <path d="M120 168 L74 116 M120 168 L166 116 M120 168 L74 220 M120 168 L166 220" stroke-opacity="0.45"/>
+          </g>
+          <circle cx="74" cy="116" r="4" fill="#d49e9a"/><circle cx="166" cy="116" r="4" fill="#d49e9a"/><circle cx="74" cy="220" r="4" fill="#d49e9a"/><circle cx="166" cy="220" r="4" fill="#d49e9a"/>
+          <circle cx="120" cy="168" r="20" fill="#d49e9a" stroke="#f2e9e1" stroke-width="1.6"/>
+          <circle cx="120" cy="168" r="9" fill="#2b211e"/>
+          <circle cx="120" cy="168" r="3.5" fill="#d6b168"/>
+        
+</svg>

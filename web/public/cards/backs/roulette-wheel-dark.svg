@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="336" viewBox="0 0 240 336" role="img" aria-labelledby="title">
+  <title id="title">Monte Carlo Roulette — dark card back</title>
+  <defs>
+    <clipPath id="inner-roulette-wheel-dark"><rect x="16" y="16" width="208" height="304" rx="6"/></clipPath>
+    
+  </defs>
+  <rect width="240" height="336" rx="15" fill="#faf5ee"/>
+  <rect x="7" y="7" width="226" height="322" rx="10" fill="#362225"/>
+  
+          <rect x="14" y="14" width="212" height="308" rx="8" fill="none" stroke="#d6b168" stroke-width="2.3"/><rect x="20" y="20" width="200" height="296" rx="5" fill="none" stroke="#d49e9a" stroke-width="1.1"/>
+          <g><circle cx="34" cy="34" r="3" fill="#d6b168"/><circle cx="44" cy="34" r="1.8" fill="#d49e9a"/><circle cx="34" cy="44" r="1.8" fill="#d49e9a"/></g><g transform="translate(240 0) scale(-1 1)"><circle cx="34" cy="34" r="3" fill="#d6b168"/><circle cx="44" cy="34" r="1.8" fill="#d49e9a"/><circle cx="34" cy="44" r="1.8" fill="#d49e9a"/></g><g transform="translate(0 336) scale(1 -1)"><circle cx="34" cy="34" r="3" fill="#d6b168"/><circle cx="44" cy="34" r="1.8" fill="#d49e9a"/><circle cx="34" cy="44" r="1.8" fill="#d49e9a"/></g><g transform="translate(240 336) rotate(180)"><circle cx="34" cy="34" r="3" fill="#d6b168"/><circle cx="44" cy="34" r="1.8" fill="#d49e9a"/><circle cx="34" cy="44" r="1.8" fill="#d49e9a"/></g>
+          <g>
+        <path d="M70 58 H170 M86 46 H154" stroke="#d6b168" stroke-opacity="0.6" stroke-width="1.4" stroke-linecap="round"/>
+        <g transform="translate(120 58) rotate(0) scale(0.48)"><path d="M0-18L13 0L0 18L-13 0Z" fill="#d6b168" stroke="none" stroke-width="0"/></g>
+      </g><g transform="rotate(180 120 168)">
+        <path d="M70 58 H170 M86 46 H154" stroke="#d6b168" stroke-opacity="0.6" stroke-width="1.4" stroke-linecap="round"/>
+        <g transform="translate(120 58) rotate(0) scale(0.48)"><path d="M0-18L13 0L0 18L-13 0Z" fill="#d6b168" stroke="none" stroke-width="0"/></g>
+      </g>
+          <circle cx="120" cy="168" r="76" fill="#492f33" stroke="#d6b168" stroke-width="3"/>
+          <circle cx="120" cy="168" r="68" fill="none" stroke="#f5ece5" stroke-opacity="0.55" stroke-width="1.3" stroke-dasharray="2 6"/>
+          <g transform="translate(120 168) rotate(0)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#d6b168" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(22.5)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#492f33" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(45)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#d49e9a" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(67.5)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#492f33" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(90)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#d49e9a" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(112.5)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#492f33" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(135)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#d49e9a" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(157.5)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#492f33" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(180)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#d6b168" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(202.5)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#492f33" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(225)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#d49e9a" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(247.5)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#492f33" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(270)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#d49e9a" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(292.5)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#492f33" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(315)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#d49e9a" stroke="#362225" stroke-width="1.2"/>
+        </g><g transform="translate(120 168) rotate(337.5)">
+          <path d="M0 0 L0 -62 A62 62 0 0 1 23.7 -57.3 Z" fill="#492f33" stroke="#362225" stroke-width="1.2"/>
+        </g>
+          <circle cx="120" cy="168" r="44" fill="#362225" stroke="#d6b168" stroke-width="2.4"/>
+          <circle cx="120" cy="168" r="36" fill="#492f33" stroke="#d49e9a" stroke-width="1.2"/>
+          <line x1="120" y1="138" x2="120" y2="198" stroke="#d6b168" stroke-width="3" stroke-linecap="round"/>
+          <line x1="90" y1="168" x2="150" y2="168" stroke="#d6b168" stroke-width="3" stroke-linecap="round"/>
+          <circle cx="120" cy="138" r="4" fill="#f5ece5"/><circle cx="120" cy="198" r="4" fill="#f5ece5"/>
+          <circle cx="90" cy="168" r="4" fill="#f5ece5"/><circle cx="150" cy="168" r="4" fill="#f5ece5"/>
+          <circle cx="120" cy="168" r="11" fill="#362225" stroke="#d6b168" stroke-width="2.4"/>
+          <circle cx="120" cy="168" r="4.5" fill="#d6b168"/>
+        
+</svg>

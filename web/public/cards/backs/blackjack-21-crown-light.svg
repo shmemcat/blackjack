@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="336" viewBox="0 0 240 336" role="img" aria-labelledby="title">
+  <title id="title">Blackjack 21 Crest — light card back</title>
+  <defs>
+    <clipPath id="inner-blackjack-21-crown-light"><rect x="16" y="16" width="208" height="304" rx="6"/></clipPath>
+    
+  </defs>
+  <rect width="240" height="336" rx="15" fill="#faf5ee"/>
+  <rect x="7" y="7" width="226" height="322" rx="10" fill="#d7c5b2"/>
+  
+          <rect x="14" y="14" width="212" height="308" rx="8" fill="none" stroke="#3b2a24" stroke-width="2.3"/><rect x="20" y="20" width="200" height="296" rx="5" fill="none" stroke="#8f786a" stroke-width="1.1"/>
+          <path d="M26 41V26H41 M199 26H214V41 M26 295V310H41 M199 310H214V295" fill="none" stroke="#3b2a24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <g>
+        <g transform="translate(102 98) rotate(-14)">
+          <rect x="-24" y="-35" width="48" height="70" rx="6" fill="#d7c5b2" stroke="#3b2a24" stroke-width="2.3"/>
+          <rect x="-19" y="-30" width="38" height="60" rx="3.5" fill="none" stroke="#874c4c" stroke-opacity="0.45" stroke-width="1"/>
+          <text x="-11" y="-16" text-anchor="middle" font-family="Georgia, serif" font-weight="700" font-size="13" fill="#3b2a24">A</text>
+          <g transform="translate(0 3) rotate(0) scale(0.82)"><path d="M0-18C-5-11-18-4-16 5C-14 14-5 13-1 8L-5 19H5L1 8C5 13 14 14 16 5C18-4 5-11 0-18Z" fill="#faf5ee" stroke="none" stroke-width="0"/></g>
+        </g>
+        <g transform="translate(138 98) rotate(14)">
+          <rect x="-24" y="-35" width="48" height="70" rx="6" fill="#c8b39e" stroke="#7d5b25" stroke-width="2.3"/>
+          <rect x="-19" y="-30" width="38" height="60" rx="3.5" fill="none" stroke="#3b2a24" stroke-opacity="0.45" stroke-width="1"/>
+          <text x="11" y="-16" text-anchor="middle" font-family="Georgia, serif" font-weight="700" font-size="13" fill="#874c4c">K</text>
+          <g transform="translate(0 3) rotate(0) scale(0.0451) translate(-288 -256)"><path d="M313 87.2c9.2-7.3 15-18.6 15-31.2 0-22.1-17.9-40-40-40s-40 17.9-40 40c0 12.6 5.9 23.9 15 31.2L194.6 194.8c-10 15.7-31.3 19.6-46.2 8.4L88.9 158.7c4.5-6.4 7.1-14.3 7.1-22.7 0-22.1-17.9-40-40-40s-40 17.9-40 40c0 21.8 17.5 39.6 39.2 40L87.8 393.5c4.7 31.3 31.6 54.5 63.3 54.5l273.8 0c31.7 0 58.6-23.2 63.3-54.5L520.8 176c21.7-.4 39.2-18.2 39.2-40 0-22.1-17.9-40-40-40s-40 17.9-40 40c0 8.4 2.6 16.3 7.1 22.7l-59.4 44.6c-14.9 11.2-36.2 7.3-46.2-8.4L313 87.2z" fill="#3b2a24"/></g>
+        </g>
+        <polygon points="120.00,37.00 122.20,41.80 127.00,44.00 122.20,46.20 120.00,51.00 117.80,46.20 113.00,44.00 117.80,41.80" fill="#3b2a24" fill-opacity="1"/>
+      </g><g transform="rotate(180 120 168)">
+        <g transform="translate(102 98) rotate(-14)">
+          <rect x="-24" y="-35" width="48" height="70" rx="6" fill="#d7c5b2" stroke="#3b2a24" stroke-width="2.3"/>
+          <rect x="-19" y="-30" width="38" height="60" rx="3.5" fill="none" stroke="#874c4c" stroke-opacity="0.45" stroke-width="1"/>
+          <text x="-11" y="-16" text-anchor="middle" font-family="Georgia, serif" font-weight="700" font-size="13" fill="#3b2a24">A</text>
+          <g transform="translate(0 3) rotate(0) scale(0.82)"><path d="M0-18C-5-11-18-4-16 5C-14 14-5 13-1 8L-5 19H5L1 8C5 13 14 14 16 5C18-4 5-11 0-18Z" fill="#faf5ee" stroke="none" stroke-width="0"/></g>
+        </g>
+        <g transform="translate(138 98) rotate(14)">
+          <rect x="-24" y="-35" width="48" height="70" rx="6" fill="#c8b39e" stroke="#7d5b25" stroke-width="2.3"/>
+          <rect x="-19" y="-30" width="38" height="60" rx="3.5" fill="none" stroke="#3b2a24" stroke-opacity="0.45" stroke-width="1"/>
+          <text x="11" y="-16" text-anchor="middle" font-family="Georgia, serif" font-weight="700" font-size="13" fill="#874c4c">K</text>
+          <g transform="translate(0 3) rotate(0) scale(0.0451) translate(-288 -256)"><path d="M313 87.2c9.2-7.3 15-18.6 15-31.2 0-22.1-17.9-40-40-40s-40 17.9-40 40c0 12.6 5.9 23.9 15 31.2L194.6 194.8c-10 15.7-31.3 19.6-46.2 8.4L88.9 158.7c4.5-6.4 7.1-14.3 7.1-22.7 0-22.1-17.9-40-40-40s-40 17.9-40 40c0 21.8 17.5 39.6 39.2 40L87.8 393.5c4.7 31.3 31.6 54.5 63.3 54.5l273.8 0c31.7 0 58.6-23.2 63.3-54.5L520.8 176c21.7-.4 39.2-18.2 39.2-40 0-22.1-17.9-40-40-40s-40 17.9-40 40c0 8.4 2.6 16.3 7.1 22.7l-59.4 44.6c-14.9 11.2-36.2 7.3-46.2-8.4L313 87.2z" fill="#3b2a24"/></g>
+        </g>
+        <polygon points="120.00,37.00 122.20,41.80 127.00,44.00 122.20,46.20 120.00,51.00 117.80,46.20 113.00,44.00 117.80,41.80" fill="#3b2a24" fill-opacity="1"/>
+      </g>
+          <line x1="38" y1="168" x2="82" y2="168" stroke="#3b2a24" stroke-width="1.8"/>
+          <line x1="158" y1="168" x2="202" y2="168" stroke="#3b2a24" stroke-width="1.8"/>
+          <rect x="82" y="148" width="76" height="40" rx="20" fill="#d7c5b2" stroke="#3b2a24" stroke-width="2.4"/>
+          <rect x="88" y="153" width="64" height="30" rx="15" fill="#c8b39e" stroke="#874c4c" stroke-width="1.1"/>
+          <text x="120" y="176" text-anchor="middle" font-family="Georgia, serif" font-weight="700" font-size="22" letter-spacing="3" fill="#faf5ee">21</text>
+        
+</svg>

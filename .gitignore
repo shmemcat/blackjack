@@ -1,0 +1,26 @@
+# Dependencies
+node_modules/
+web/node_modules/
+
+# Build output
+dist/
+web/dist/
+*.tsbuildinfo
+
+# Local env & runtime
+.env
+.env.*
+!.env.example
+.local/
+
+# Python (future API)
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+
+# Logs & OS
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

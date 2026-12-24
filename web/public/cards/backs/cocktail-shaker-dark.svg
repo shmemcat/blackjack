@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="336" viewBox="0 0 240 336" role="img" aria-labelledby="title">
+  <title id="title">Cobbler Shaker — dark card back</title>
+  <defs>
+    <clipPath id="inner-cocktail-shaker-dark"><rect x="16" y="16" width="208" height="304" rx="6"/></clipPath>
+    
+  </defs>
+  <rect width="240" height="336" rx="15" fill="#faf5ee"/>
+  <rect x="7" y="7" width="226" height="322" rx="10" fill="#231917"/>
+  
+          <rect x="14" y="14" width="212" height="308" rx="8" fill="none" stroke="#d6b168" stroke-width="2.3"/><rect x="20" y="20" width="200" height="296" rx="5" fill="none" stroke="#6d574f" stroke-width="1.1"/>
+          <path d="M26 41V26H41 M199 26H214V41 M26 295V310H41 M199 310H214V295" fill="none" stroke="#d6b168" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+          <g>
+        <g transform="translate(120 96)">
+          <!-- Cobbler shaker silhouette pointing up -->
+          <rect x="-10" y="-56" width="20" height="12" rx="4" fill="#322521" stroke="#d6b168" stroke-width="2"/>
+          <path d="M-24 -32 C-22 -44 -14 -46 -10 -46 H10 C14 -46 22 -44 24 -32 Z" fill="#433530" stroke="#d6b168" stroke-width="2"/>
+          <path d="M-26 -32 H26 L20 34 H-20 Z" fill="#322521" stroke="#d6b168" stroke-width="2.2" stroke-linejoin="round"/>
+          <line x1="-14" y1="-26" x2="-11" y2="28" stroke="#d6b168" stroke-opacity="0.55" stroke-width="1.3"/>
+          <line x1="-5" y1="-26" x2="-4" y2="28" stroke="#d6b168" stroke-opacity="0.55" stroke-width="1.3"/>
+          <line x1="5" y1="-26" x2="4" y2="28" stroke="#d6b168" stroke-opacity="0.55" stroke-width="1.3"/>
+          <line x1="14" y1="-26" x2="11" y2="28" stroke="#d6b168" stroke-opacity="0.55" stroke-width="1.3"/>
+          <line x1="-25" y1="-22" x2="25" y2="-22" stroke="#d49e9a" stroke-width="1.6"/>
+          <line x1="-21" y1="24" x2="21" y2="24" stroke="#d49e9a" stroke-width="1.6"/>
+        </g>
+        <path d="M52 64 L76 80 M188 64 L164 80 M46 96 H72 M194 96 H168" stroke="#d6b168" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round"/>
+        <polygon points="58.00,46.00 59.80,50.20 64.00,52.00 59.80,53.80 58.00,58.00 56.20,53.80 52.00,52.00 56.20,50.20" fill="#d49e9a" fill-opacity="1"/>
+        <polygon points="182.00,46.00 183.80,50.20 188.00,52.00 183.80,53.80 182.00,58.00 180.20,53.80 176.00,52.00 180.20,50.20" fill="#d49e9a" fill-opacity="1"/>
+        <circle cx="72" cy="118" r="2.6" fill="#f2e9e1" fill-opacity="0.7"/>
+        <circle cx="168" cy="118" r="2.6" fill="#f2e9e1" fill-opacity="0.7"/>
+      </g><g transform="rotate(180 120 168)">
+        <g transform="translate(120 96)">
+          <!-- Cobbler shaker silhouette pointing up -->
+          <rect x="-10" y="-56" width="20" height="12" rx="4" fill="#322521" stroke="#d6b168" stroke-width="2"/>
+          <path d="M-24 -32 C-22 -44 -14 -46 -10 -46 H10 C14 -46 22 -44 24 -32 Z" fill="#433530" stroke="#d6b168" stroke-width="2"/>
+          <path d="M-26 -32 H26 L20 34 H-20 Z" fill="#322521" stroke="#d6b168" stroke-width="2.2" stroke-linejoin="round"/>
+          <line x1="-14" y1="-26" x2="-11" y2="28" stroke="#d6b168" stroke-opacity="0.55" stroke-width="1.3"/>
+          <line x1="-5" y1="-26" x2="-4" y2="28" stroke="#d6b168" stroke-opacity="0.55" stroke-width="1.3"/>
+          <line x1="5" y1="-26" x2="4" y2="28" stroke="#d6b168" stroke-opacity="0.55" stroke-width="1.3"/>
+          <line x1="14" y1="-26" x2="11" y2="28" stroke="#d6b168" stroke-opacity="0.55" stroke-width="1.3"/>
+          <line x1="-25" y1="-22" x2="25" y2="-22" stroke="#d49e9a" stroke-width="1.6"/>
+          <line x1="-21" y1="24" x2="21" y2="24" stroke="#d49e9a" stroke-width="1.6"/>
+        </g>
+        <path d="M52 64 L76 80 M188 64 L164 80 M46 96 H72 M194 96 H168" stroke="#d6b168" stroke-opacity="0.45" stroke-width="1.3" stroke-linecap="round"/>
+        <polygon points="58.00,46.00 59.80,50.20 64.00,52.00 59.80,53.80 58.00,58.00 56.20,53.80 52.00,52.00 56.20,50.20" fill="#d49e9a" fill-opacity="1"/>
+        <polygon points="182.00,46.00 183.80,50.20 188.00,52.00 183.80,53.80 182.00,58.00 180.20,53.80 176.00,52.00 180.20,50.20" fill="#d49e9a" fill-opacity="1"/>
+        <circle cx="72" cy="118" r="2.6" fill="#f2e9e1" fill-opacity="0.7"/>
+        <circle cx="168" cy="118" r="2.6" fill="#f2e9e1" fill-opacity="0.7"/>
+      </g>
+          <line x1="42" y1="168" x2="100" y2="168" stroke="#d6b168" stroke-width="1.5"/>
+          <line x1="140" y1="168" x2="198" y2="168" stroke="#d6b168" stroke-width="1.5"/>
+          <polygon points="120,152 138,168 120,184 102,168" fill="#231917" stroke="#d6b168" stroke-width="2"/>
+          <g transform="translate(120 168) rotate(25)">
+    <ellipse cx="0" cy="0" rx="5.2" ry="8.2" fill="#d49e9a" stroke="none" stroke-width="0"/>
+    <path d="M0 -5.9 C1.25 -2.06 -1.25 2.06 0 5.90" fill="none" stroke="#231917" stroke-width="1.20" stroke-linecap="round"/>
+  </g>
+        
+</svg>

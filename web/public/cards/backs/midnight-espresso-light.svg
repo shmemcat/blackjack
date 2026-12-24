@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="336" viewBox="0 0 240 336" role="img" aria-labelledby="title">
+  <title id="title">Midnight Espresso — light card back</title>
+  <defs>
+    <clipPath id="inner-midnight-espresso-light"><rect x="16" y="16" width="208" height="304" rx="6"/></clipPath>
+    
+  </defs>
+  <rect width="240" height="336" rx="15" fill="#faf5ee"/>
+  <rect x="7" y="7" width="226" height="322" rx="10" fill="#c99993"/>
+  
+          <g clip-path="url(#inner-midnight-espresso-light)"><line x1="24.0" y1="20" x2="24.0" y2="316" stroke="#b98781" stroke-width="2"/><line x1="34.6" y1="20" x2="34.6" y2="316" stroke="#b98781" stroke-width="2"/><line x1="45.2" y1="20" x2="45.2" y2="316" stroke="#b98781" stroke-width="2"/><line x1="55.8" y1="20" x2="55.8" y2="316" stroke="#b98781" stroke-width="2"/><line x1="66.4" y1="20" x2="66.4" y2="316" stroke="#b98781" stroke-width="2"/><line x1="77.0" y1="20" x2="77.0" y2="316" stroke="#b98781" stroke-width="2"/><line x1="87.6" y1="20" x2="87.6" y2="316" stroke="#b98781" stroke-width="2"/><line x1="98.2" y1="20" x2="98.2" y2="316" stroke="#b98781" stroke-width="2"/><line x1="108.8" y1="20" x2="108.8" y2="316" stroke="#b98781" stroke-width="2"/><line x1="119.4" y1="20" x2="119.4" y2="316" stroke="#b98781" stroke-width="2"/><line x1="130.0" y1="20" x2="130.0" y2="316" stroke="#b98781" stroke-width="2"/><line x1="140.6" y1="20" x2="140.6" y2="316" stroke="#b98781" stroke-width="2"/><line x1="151.2" y1="20" x2="151.2" y2="316" stroke="#b98781" stroke-width="2"/><line x1="161.8" y1="20" x2="161.8" y2="316" stroke="#b98781" stroke-width="2"/><line x1="172.4" y1="20" x2="172.4" y2="316" stroke="#b98781" stroke-width="2"/><line x1="183.0" y1="20" x2="183.0" y2="316" stroke="#b98781" stroke-width="2"/><line x1="193.6" y1="20" x2="193.6" y2="316" stroke="#b98781" stroke-width="2"/><line x1="204.2" y1="20" x2="204.2" y2="316" stroke="#b98781" stroke-width="2"/><line x1="214.8" y1="20" x2="214.8" y2="316" stroke="#b98781" stroke-width="2"/></g>
+          <rect x="14" y="14" width="212" height="308" rx="8" fill="none" stroke="#352420" stroke-width="2.2"/><rect x="20" y="20" width="200" height="296" rx="5" fill="none" stroke="#f3dcb0" stroke-width="1"/>
+          <rect x="34" y="34" width="172" height="268" rx="14" fill="#c99993" fill-opacity="0.72" stroke="#7f4e4b" stroke-width="1.2"/>
+          <g>
+        <path d="M82 60 H158 L120 104 Z" fill="#2b1d1a" fill-opacity="0.88" stroke="#352420" stroke-width="2.2" stroke-linejoin="round"/>
+        <rect x="87" y="64" width="66" height="7" rx="3.5" fill="#faf5ee" fill-opacity="0.92"/>
+        <line x1="120" y1="104" x2="120" y2="132" stroke="#352420" stroke-width="2.2"/>
+        <line x1="104" y1="132" x2="136" y2="132" stroke="#352420" stroke-width="2.2" stroke-linecap="round"/>
+        <g transform="translate(109 67.5) rotate(-8)">
+    <ellipse cx="0" cy="0" rx="4.1" ry="2.5" fill="#2b1d1a" stroke="none" stroke-width="0"/>
+    <path d="M0 -1.8 C0.98 -0.63 -0.98 0.63 0 1.80" fill="none" stroke="#f3dcb0" stroke-width="1.20" stroke-linecap="round"/>
+  </g>
+        <g transform="translate(120 67.5) rotate(0)">
+    <ellipse cx="0" cy="0" rx="4.1" ry="2.5" fill="#2b1d1a" stroke="none" stroke-width="0"/>
+    <path d="M0 -1.8 C0.98 -0.63 -0.98 0.63 0 1.80" fill="none" stroke="#f3dcb0" stroke-width="1.20" stroke-linecap="round"/>
+  </g>
+        <g transform="translate(131 67.5) rotate(8)">
+    <ellipse cx="0" cy="0" rx="4.1" ry="2.5" fill="#2b1d1a" stroke="none" stroke-width="0"/>
+    <path d="M0 -1.8 C0.98 -0.63 -0.98 0.63 0 1.80" fill="none" stroke="#f3dcb0" stroke-width="1.20" stroke-linecap="round"/>
+  </g>
+        <path d="M53.5 54.5 A11 11 0 1 0 68.5 69.5 A11 11 0 0 1 53.5 54.5 Z" fill="#faf5ee" fill-opacity="0.88"/>
+        <polygon points="178.00,55.00 180.00,60.00 185.00,62.00 180.00,64.00 178.00,69.00 176.00,64.00 171.00,62.00 176.00,60.00" fill="#f3dcb0" fill-opacity="1"/>
+        <circle cx="166" cy="84" r="2" fill="#352420"/>
+      </g><g transform="rotate(180 120 168)">
+        <path d="M82 60 H158 L120 104 Z" fill="#2b1d1a" fill-opacity="0.88" stroke="#352420" stroke-width="2.2" stroke-linejoin="round"/>
+        <rect x="87" y="64" width="66" height="7" rx="3.5" fill="#faf5ee" fill-opacity="0.92"/>
+        <line x1="120" y1="104" x2="120" y2="132" stroke="#352420" stroke-width="2.2"/>
+        <line x1="104" y1="132" x2="136" y2="132" stroke="#352420" stroke-width="2.2" stroke-linecap="round"/>
+        <g transform="translate(109 67.5) rotate(-8)">
+    <ellipse cx="0" cy="0" rx="4.1" ry="2.5" fill="#2b1d1a" stroke="none" stroke-width="0"/>
+    <path d="M0 -1.8 C0.98 -0.63 -0.98 0.63 0 1.80" fill="none" stroke="#f3dcb0" stroke-width="1.20" stroke-linecap="round"/>
+  </g>
+        <g transform="translate(120 67.5) rotate(0)">
+    <ellipse cx="0" cy="0" rx="4.1" ry="2.5" fill="#2b1d1a" stroke="none" stroke-width="0"/>
+    <path d="M0 -1.8 C0.98 -0.63 -0.98 0.63 0 1.80" fill="none" stroke="#f3dcb0" stroke-width="1.20" stroke-linecap="round"/>
+  </g>
+        <g transform="translate(131 67.5) rotate(8)">
+    <ellipse cx="0" cy="0" rx="4.1" ry="2.5" fill="#2b1d1a" stroke="none" stroke-width="0"/>
+    <path d="M0 -1.8 C0.98 -0.63 -0.98 0.63 0 1.80" fill="none" stroke="#f3dcb0" stroke-width="1.20" stroke-linecap="round"/>
+  </g>
+        <path d="M53.5 54.5 A11 11 0 1 0 68.5 69.5 A11 11 0 0 1 53.5 54.5 Z" fill="#faf5ee" fill-opacity="0.88"/>
+        <polygon points="178.00,55.00 180.00,60.00 185.00,62.00 180.00,64.00 178.00,69.00 176.00,64.00 171.00,62.00 176.00,60.00" fill="#f3dcb0" fill-opacity="1"/>
+        <circle cx="166" cy="84" r="2" fill="#352420"/>
+      </g>
+          <circle cx="120" cy="168" r="26" fill="#b98781" stroke="#f3dcb0" stroke-width="2"/>
+          <circle cx="120" cy="168" r="20" fill="none" stroke="#352420" stroke-width="1" stroke-dasharray="2.5 2.5"/>
+          <polygon points="120.00,154.00 123.80,164.20 134.00,168.00 123.80,171.80 120.00,182.00 116.20,171.80 106.00,168.00 116.20,164.20" fill="#faf5ee" fill-opacity="1"/>
+          <circle cx="120" cy="168" r="3.5" fill="#c99993"/>
+        
+</svg>

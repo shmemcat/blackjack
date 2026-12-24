@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="336" viewBox="0 0 240 336" role="img" aria-labelledby="title">
+  <title id="title">Monte Carlo Suits — light card back</title>
+  <defs>
+    <clipPath id="inner-monte-carlo-suits-light"><rect x="16" y="16" width="208" height="304" rx="6"/></clipPath>
+    <pattern id="pat-monte-carlo-suits-light" width="72" height="72" patternUnits="userSpaceOnUse" x="12" y="24">
+        <path d="M36 4 L68 36 L36 68 L4 36 Z" fill="#b98781" stroke="#352420" stroke-opacity="0.58" stroke-width="1.2"/>
+        <path d="M0 0 L32 32 M72 0 L40 32 M0 72 L32 40 M72 72 L40 40" stroke="#7f4e4b" stroke-opacity="0.45" stroke-width="1"/>
+        <g transform="translate(36 36) rotate(0) scale(0.62)"><path d="M0-18C-5-11-18-4-16 5C-14 14-5 13-1 8L-5 19H5L1 8C5 13 14 14 16 5C18-4 5-11 0-18Z" fill="#faf5ee" stroke="none" stroke-width="0"/></g>
+        <g transform="translate(0 0) rotate(0) scale(0.56)"><path d="M0 16C-7 9-19 1-16-9C-13-17-4-16 0-9C4-16 13-17 16-9C19 1 7 9 0 16Z" fill="#352420" stroke="none" stroke-width="0"/></g>
+        <g transform="translate(72 0) rotate(0) scale(0.56)"><path d="M0 16C-7 9-19 1-16-9C-13-17-4-16 0-9C4-16 13-17 16-9C19 1 7 9 0 16Z" fill="#352420" stroke="none" stroke-width="0"/></g>
+        <g transform="translate(0 72) rotate(0) scale(0.56)"><path d="M0 16C-7 9-19 1-16-9C-13-17-4-16 0-9C4-16 13-17 16-9C19 1 7 9 0 16Z" fill="#352420" stroke="none" stroke-width="0"/></g>
+        <g transform="translate(72 72) rotate(0) scale(0.56)"><path d="M0 16C-7 9-19 1-16-9C-13-17-4-16 0-9C4-16 13-17 16-9C19 1 7 9 0 16Z" fill="#352420" stroke="none" stroke-width="0"/></g>
+        <g transform="translate(36 0) rotate(0) scale(0.42)"><path d="M0-18L13 0L0 18L-13 0Z" fill="#f3dcb0" stroke="none" stroke-width="0"/></g>
+        <g transform="translate(36 72) rotate(0) scale(0.42)"><path d="M0-18L13 0L0 18L-13 0Z" fill="#f3dcb0" stroke="none" stroke-width="0"/></g>
+        <g transform="translate(0 36) rotate(0) scale(0.48)"><path d="M-3 18H3L1 7C5 15 17 11 17 3C17-5 9-9 5-5C14-19-14-19-5-5C-9-9-17-5-17 3C-17 11-5 15-1 7Z" fill="#f3dcb0" stroke="none" stroke-width="0"/></g>
+        <g transform="translate(72 36) rotate(0) scale(0.48)"><path d="M-3 18H3L1 7C5 15 17 11 17 3C17-5 9-9 5-5C14-19-14-19-5-5C-9-9-17-5-17 3C-17 11-5 15-1 7Z" fill="#f3dcb0" stroke="none" stroke-width="0"/></g>
+      </pattern>
+  </defs>
+  <rect width="240" height="336" rx="15" fill="#faf5ee"/>
+  <rect x="7" y="7" width="226" height="322" rx="10" fill="#c99993"/>
+  
+          <g clip-path="url(#inner-monte-carlo-suits-light)">
+            <rect width="240" height="336" fill="url(#pat-monte-carlo-suits-light)"/>
+          </g>
+          <rect x="14" y="14" width="212" height="308" rx="8" fill="none" stroke="#f3dcb0" stroke-width="2.4"/><rect x="20" y="20" width="200" height="296" rx="5" fill="none" stroke="#faf5ee" stroke-width="0.9"/>
+        
+</svg>

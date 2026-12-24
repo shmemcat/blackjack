@@ -1,0 +1,380 @@
+html {
+  overflow-y: scroll;
+  font-family: var(--font-body);
+  color: var(--text);
+  background-color: var(--outer);
+  font-synthesis: none;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+  font-family: var(--font-body);
+  font-size: 16px;
+  line-height: 1.62;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  background-color: var(--outer);
+}
+
+::selection {
+  background-color: var(--selection-bg);
+  color: var(--text);
+}
+
+::placeholder {
+  color: var(--muted);
+  opacity: 0.8;
+}
+
+/* Custom Scrollbars */
+* {
+  scrollbar-width: auto;
+  scrollbar-color: var(--emblem) var(--outer);
+}
+
+*::-webkit-scrollbar {
+  width: 14px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--outer);
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--emblem);
+  border-radius: 10px;
+  border: 3px solid var(--outer);
+}
+
+/* Typography */
+h1,
+h2,
+h3,
+h4,
+p {
+  margin: 0;
+}
+
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  color: var(--text);
+}
+
+h1 {
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+h2 {
+  font-weight: 700;
+  font-size: 24px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  line-height: 1.25;
+}
+
+h3 {
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: 0.08em;
+  line-height: 1.3;
+}
+
+strong,
+b,
+.bold {
+  color: var(--bold-text);
+  font-weight: 700;
+}
+
+.muted,
+.fine-print {
+  color: var(--muted);
+}
+
+.fine-print {
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.eyebrow {
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Interactive Elements */
+a {
+  color: inherit;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.48;
+}
+
+fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+
+/* Focus Rings */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+[tabindex="0"]:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 4px;
+}
+
+main:focus {
+  outline: none;
+}
+
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]):focus {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+input:not([type="range"]):not([type="checkbox"]):not([type="radio"]),
+select {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 8px 13px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 15px;
+  line-height: 1.4;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  accent-color: var(--link);
+  cursor: pointer;
+}
+
+/* Animated SVG Underline Highlight (.link) */
+@property --link-highlight-progress {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+.link {
+  --link-highlight-inset: calc(10px - 8px * var(--link-highlight-progress));
+  color: var(--link);
+  font-weight: 600;
+  text-decoration: none;
+  cursor: pointer;
+  margin: 0 -2px;
+  padding: 2px;
+  background-image: var(--link-highlight-image);
+  background-repeat: no-repeat;
+  background-position: var(--link-highlight-inset) var(--link-highlight-inset);
+  background-size:
+    calc(100% - var(--link-highlight-inset) - 2px)
+    calc(100% - var(--link-highlight-inset) - 2px);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  transition: --link-highlight-progress 0.35s cubic-bezier(0.25, 0.1, 0, 2.05);
+}
+
+.link:hover,
+.link:focus-visible {
+  --link-highlight-progress: 1;
+}
+
+/* Skip Link */
+.skip-link {
+  position: absolute;
+  top: -80px;
+  left: 20px;
+  background: var(--text);
+  color: var(--panel);
+  padding: 10px 16px;
+  border-radius: 8px;
+  font-weight: 600;
+  z-index: 100;
+}
+
+.skip-link:focus {
+  top: 12px;
+}
+
+/* Motion Keyframes */
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes icon-select-bounce {
+  0% {
+    transform: scale(1);
+  }
+  10% {
+    transform: scale(0.7);
+  }
+  60% {
+    transform: scale(1.1);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@keyframes login-warning-shake {
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+  15% {
+    transform: rotate(-10deg);
+  }
+  30% {
+    transform: rotate(10deg);
+  }
+  45% {
+    transform: rotate(-8deg);
+  }
+  60% {
+    transform: rotate(6deg);
+  }
+  75% {
+    transform: rotate(-3deg);
+  }
+}
+
+@keyframes sparkle-pop {
+  0% {
+    transform: translate(-50%, -50%) scale(0);
+  }
+  10% {
+    transform: translate(-50%, -50%) scale(var(--s, 1));
+  }
+  20% {
+    transform: translate(-50%, -50%) scale(0);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(0);
+  }
+}
+
+.page-enter {
+  animation: page-enter 0.25s ease-out both;
+}
+
+/* Shared Sparkle Lockup (used on About & Achievements) */
+.sparkle-container {
+  position: relative;
+  display: inline-block;
+}
+
+.sparkle-svg {
+  position: absolute;
+  z-index: 3;
+  fill: var(--sparkle);
+  width: 20px;
+  height: 20px;
+  aspect-ratio: 1;
+  pointer-events: none;
+  animation: sparkle-pop 5s calc((var(--delay-step, 0.15) * var(--d, 1)) * 1s)
+    infinite both;
+  top: calc(var(--y, 50) * 1%);
+  left: calc(var(--x, 0) * 1%);
+  transform: translate(-50%, -50%) scale(0);
+}
+
+.sparkle-svg:nth-of-type(1) {
+  --x: 10;
+  --y: 12;
+  --s: 0.45;
+  --d: 1;
+}
+.sparkle-svg:nth-of-type(2) {
+  --x: 28;
+  --y: 84;
+  --s: 0.4;
+  --d: 2;
+}
+.sparkle-svg:nth-of-type(3) {
+  --x: 52;
+  --y: 44;
+  --s: 0.45;
+  --d: 3;
+}
+.sparkle-svg:nth-of-type(4) {
+  --x: 72;
+  --y: 18;
+  --s: 0.42;
+  --d: 4;
+}
+.sparkle-svg:nth-of-type(5) {
+  --x: 92;
+  --y: 72;
+  --s: 0.4;
+  --d: 5;
+}
+
+@media (max-width: 768px) {
+  html {
+    overflow-y: auto;
+  }
+
+  html,
+  body {
+    background-color: var(--panel);
+  }
+
+  * {
+    scrollbar-color: var(--emblem) var(--panel);
+  }
+
+  *::-webkit-scrollbar-track {
+    background: var(--panel);
+  }
+
+  *::-webkit-scrollbar-thumb {
+    border: 3px solid var(--panel);
+  }
+}

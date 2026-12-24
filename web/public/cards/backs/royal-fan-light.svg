@@ -1,0 +1,94 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="336" viewBox="0 0 240 336" role="img" aria-labelledby="title">
+  <title id="title">Royal Fan — light card back</title>
+  <defs>
+    <clipPath id="inner-royal-fan-light"><rect x="16" y="16" width="208" height="304" rx="6"/></clipPath>
+    
+  </defs>
+  <rect width="240" height="336" rx="15" fill="#faf5ee"/>
+  <rect x="7" y="7" width="226" height="322" rx="10" fill="#b88487"/>
+  
+          
+    <rect x="14" y="14" width="212" height="308" rx="8" fill="none" stroke="#f4dfB3" stroke-width="2.2"/>
+    <rect x="20" y="20" width="200" height="296" rx="5" fill="none" stroke="#6d4044" stroke-width="1.1"/>
+  
+          
+    <g>
+        <g transform="translate(35 35) rotate(0) scale(0.44)"><path d="M0-18C-5-11-18-4-16 5C-14 14-5 13-1 8L-5 19H5L1 8C5 13 14 14 16 5C18-4 5-11 0-18Z" fill="#faf5ee" stroke="none" stroke-width="0"/></g>
+        <circle cx="46" cy="29" r="2" fill="#f4dfB3"/>
+      </g>
+    <g transform="translate(240 0) scale(-1 1)">
+        <g transform="translate(35 35) rotate(0) scale(0.44)"><path d="M0-18C-5-11-18-4-16 5C-14 14-5 13-1 8L-5 19H5L1 8C5 13 14 14 16 5C18-4 5-11 0-18Z" fill="#faf5ee" stroke="none" stroke-width="0"/></g>
+        <circle cx="46" cy="29" r="2" fill="#f4dfB3"/>
+      </g>
+    <g transform="translate(0 336) scale(1 -1)">
+        <g transform="translate(35 35) rotate(0) scale(0.44)"><path d="M0-18C-5-11-18-4-16 5C-14 14-5 13-1 8L-5 19H5L1 8C5 13 14 14 16 5C18-4 5-11 0-18Z" fill="#faf5ee" stroke="none" stroke-width="0"/></g>
+        <circle cx="46" cy="29" r="2" fill="#f4dfB3"/>
+      </g>
+    <g transform="translate(240 336) rotate(180)">
+        <g transform="translate(35 35) rotate(0) scale(0.44)"><path d="M0-18C-5-11-18-4-16 5C-14 14-5 13-1 8L-5 19H5L1 8C5 13 14 14 16 5C18-4 5-11 0-18Z" fill="#faf5ee" stroke="none" stroke-width="0"/></g>
+        <circle cx="46" cy="29" r="2" fill="#f4dfB3"/>
+      </g>
+  
+          <g>
+        
+        <g transform="translate(92 112) rotate(-24)">
+          <rect x="-23" y="-34" width="46" height="68" rx="5.5" fill="#b88487" stroke="#f5dcd9" stroke-width="2.4"/>
+          <rect x="-19" y="-30" width="38" height="60" rx="3.5" fill="none" stroke="#f4dfB3" stroke-opacity="0.55" stroke-width="1"/>
+          <g transform="translate(0 0) rotate(0) scale(0.72)"><path d="M0 16C-7 9-19 1-16-9C-13-17-4-16 0-9C4-16 13-17 16-9C19 1 7 9 0 16Z" fill="#f5dcd9" stroke="none" stroke-width="0"/></g>
+          <polygon points="-14,-24 -12,-21 -14,-18 -16,-21" fill="#f4dfB3"/>
+          <polygon points="14,18 16,21 14,24 12,21" fill="#f4dfB3"/>
+        </g>
+      
+        
+        <g transform="translate(148 112) rotate(24)">
+          <rect x="-23" y="-34" width="46" height="68" rx="5.5" fill="#b88487" stroke="#f5dcd9" stroke-width="2.4"/>
+          <rect x="-19" y="-30" width="38" height="60" rx="3.5" fill="none" stroke="#f4dfB3" stroke-opacity="0.55" stroke-width="1"/>
+          <g transform="translate(0 0) rotate(0) scale(0.72)"><path d="M-3 18H3L1 7C5 15 17 11 17 3C17-5 9-9 5-5C14-19-14-19-5-5C-9-9-17-5-17 3C-17 11-5 15-1 7Z" fill="#f5dcd9" stroke="none" stroke-width="0"/></g>
+          <polygon points="-14,-24 -12,-21 -14,-18 -16,-21" fill="#f4dfB3"/>
+          <polygon points="14,18 16,21 14,24 12,21" fill="#f4dfB3"/>
+        </g>
+      
+        
+        <g transform="translate(120 104) rotate(0)">
+          <rect x="-23" y="-34" width="46" height="68" rx="5.5" fill="#b88487" stroke="#f5dcd9" stroke-width="2.4"/>
+          <rect x="-19" y="-30" width="38" height="60" rx="3.5" fill="none" stroke="#f4dfB3" stroke-opacity="0.55" stroke-width="1"/>
+          <g transform="translate(0 0) rotate(0) scale(0.72)"><path d="M0-18C-5-11-18-4-16 5C-14 14-5 13-1 8L-5 19H5L1 8C5 13 14 14 16 5C18-4 5-11 0-18Z" fill="#f5dcd9" stroke="none" stroke-width="0"/></g>
+          <polygon points="-14,-24 -12,-21 -14,-18 -16,-21" fill="#f4dfB3"/>
+          <polygon points="14,18 16,21 14,24 12,21" fill="#f4dfB3"/>
+        </g>
+      
+      </g><g transform="rotate(180 120 168)">
+        
+        <g transform="translate(92 112) rotate(-24)">
+          <rect x="-23" y="-34" width="46" height="68" rx="5.5" fill="#b88487" stroke="#f5dcd9" stroke-width="2.4"/>
+          <rect x="-19" y="-30" width="38" height="60" rx="3.5" fill="none" stroke="#f4dfB3" stroke-opacity="0.55" stroke-width="1"/>
+          <g transform="translate(0 0) rotate(0) scale(0.72)"><path d="M0 16C-7 9-19 1-16-9C-13-17-4-16 0-9C4-16 13-17 16-9C19 1 7 9 0 16Z" fill="#f5dcd9" stroke="none" stroke-width="0"/></g>
+          <polygon points="-14,-24 -12,-21 -14,-18 -16,-21" fill="#f4dfB3"/>
+          <polygon points="14,18 16,21 14,24 12,21" fill="#f4dfB3"/>
+        </g>
+      
+        
+        <g transform="translate(148 112) rotate(24)">
+          <rect x="-23" y="-34" width="46" height="68" rx="5.5" fill="#b88487" stroke="#f5dcd9" stroke-width="2.4"/>
+          <rect x="-19" y="-30" width="38" height="60" rx="3.5" fill="none" stroke="#f4dfB3" stroke-opacity="0.55" stroke-width="1"/>
+          <g transform="translate(0 0) rotate(0) scale(0.72)"><path d="M-3 18H3L1 7C5 15 17 11 17 3C17-5 9-9 5-5C14-19-14-19-5-5C-9-9-17-5-17 3C-17 11-5 15-1 7Z" fill="#f5dcd9" stroke="none" stroke-width="0"/></g>
+          <polygon points="-14,-24 -12,-21 -14,-18 -16,-21" fill="#f4dfB3"/>
+          <polygon points="14,18 16,21 14,24 12,21" fill="#f4dfB3"/>
+        </g>
+      
+        
+        <g transform="translate(120 104) rotate(0)">
+          <rect x="-23" y="-34" width="46" height="68" rx="5.5" fill="#b88487" stroke="#f5dcd9" stroke-width="2.4"/>
+          <rect x="-19" y="-30" width="38" height="60" rx="3.5" fill="none" stroke="#f4dfB3" stroke-opacity="0.55" stroke-width="1"/>
+          <g transform="translate(0 0) rotate(0) scale(0.72)"><path d="M0-18C-5-11-18-4-16 5C-14 14-5 13-1 8L-5 19H5L1 8C5 13 14 14 16 5C18-4 5-11 0-18Z" fill="#f5dcd9" stroke="none" stroke-width="0"/></g>
+          <polygon points="-14,-24 -12,-21 -14,-18 -16,-21" fill="#f4dfB3"/>
+          <polygon points="14,18 16,21 14,24 12,21" fill="#f4dfB3"/>
+        </g>
+      
+      </g>
+          <line x1="46" y1="168" x2="104" y2="168" stroke="#f4dfB3" stroke-width="1.6" stroke-linecap="round"/>
+          <line x1="136" y1="168" x2="194" y2="168" stroke="#f4dfB3" stroke-width="1.6" stroke-linecap="round"/>
+          <polygon points="120,156 131,168 120,180 109,168" fill="#a57175" stroke="#f4dfB3" stroke-width="2"/>
+          <polygon points="120,162 125,168 120,174 115,168" fill="#f4dfB3"/>
+        
+</svg>

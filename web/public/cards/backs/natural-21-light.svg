@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="240" height="336" viewBox="0 0 240 336" role="img" aria-labelledby="title">
+  <title id="title">Natural 21 — light card back</title>
+  <defs>
+    <clipPath id="inner-natural-21-light"><rect x="16" y="16" width="208" height="304" rx="6"/></clipPath>
+    
+  </defs>
+  <rect width="240" height="336" rx="15" fill="#faf5ee"/>
+  <rect x="7" y="7" width="226" height="322" rx="10" fill="#d7c5b2"/>
+  
+          
+    <rect x="14" y="14" width="212" height="308" rx="8" fill="none" stroke="#3b2a24" stroke-width="2.3"/>
+    <rect x="20" y="20" width="200" height="296" rx="5" fill="none" stroke="#8f786a" stroke-width="1.1"/>
+  
+          <path d="M26 42V26H42 M198 26H214V42 M26 294V310H42 M198 310H214V294" fill="none" stroke="#3b2a24" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          <polygon points="34,29.2 37.6,34 34,38.8 30.4,34" fill="#874c4c"/><polygon points="206,29.2 209.6,34 206,38.8 202.4,34" fill="#874c4c"/><polygon points="34,297.2 37.6,302 34,306.8 30.4,302" fill="#874c4c"/><polygon points="206,297.2 209.6,302 206,306.8 202.4,302" fill="#874c4c"/>
+          <rect x="34" y="34" width="172" height="268" rx="86" fill="#c8b39e" stroke="#3b2a24" stroke-width="1.8"/>
+          <rect x="42" y="42" width="156" height="252" rx="78" fill="none" stroke="#3b2a24" stroke-opacity="0.38" stroke-width="1"/>
+          <g>
+        <path d="M84 56 H156 M96 46 H144" stroke="#3b2a24" stroke-opacity="0.55" stroke-width="1.2" stroke-linecap="round"/>
+        <text x="120" y="96" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="34" letter-spacing="3" fill="#3b2a24">21</text>
+        <path d="M88 106 Q120 116 152 106" fill="none" stroke="#874c4c" stroke-width="1.5" stroke-linecap="round"/>
+      </g><g transform="rotate(180 120 168)">
+        <path d="M84 56 H156 M96 46 H144" stroke="#3b2a24" stroke-opacity="0.55" stroke-width="1.2" stroke-linecap="round"/>
+        <text x="120" y="96" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif" font-weight="700" font-size="34" letter-spacing="3" fill="#3b2a24">21</text>
+        <path d="M88 106 Q120 116 152 106" fill="none" stroke="#874c4c" stroke-width="1.5" stroke-linecap="round"/>
+      </g>
+          <line x1="148.0" y1="168.0" x2="168.0" y2="168.0" stroke="#3b2a24" stroke-width="1.8" stroke-linecap="round"/><line x1="149.6" y1="180.2" x2="158.8" y2="184.1" stroke="#3b2a24" stroke-width="1.1" stroke-linecap="round"/><line x1="139.8" y1="187.8" x2="153.9" y2="201.9" stroke="#3b2a24" stroke-width="1.8" stroke-linecap="round"/><line x1="132.2" y1="197.6" x2="136.1" y2="206.8" stroke="#3b2a24" stroke-width="1.1" stroke-linecap="round"/><line x1="120.0" y1="196.0" x2="120.0" y2="216.0" stroke="#3b2a24" stroke-width="1.8" stroke-linecap="round"/><line x1="107.8" y1="197.6" x2="103.9" y2="206.8" stroke="#3b2a24" stroke-width="1.1" stroke-linecap="round"/><line x1="100.2" y1="187.8" x2="86.1" y2="201.9" stroke="#3b2a24" stroke-width="1.8" stroke-linecap="round"/><line x1="90.4" y1="180.2" x2="81.2" y2="184.1" stroke="#3b2a24" stroke-width="1.1" stroke-linecap="round"/><line x1="92.0" y1="168.0" x2="72.0" y2="168.0" stroke="#3b2a24" stroke-width="1.8" stroke-linecap="round"/><line x1="90.4" y1="155.8" x2="81.2" y2="151.9" stroke="#3b2a24" stroke-width="1.1" stroke-linecap="round"/><line x1="100.2" y1="148.2" x2="86.1" y2="134.1" stroke="#3b2a24" stroke-width="1.8" stroke-linecap="round"/><line x1="107.8" y1="138.4" x2="103.9" y2="129.2" stroke="#3b2a24" stroke-width="1.1" stroke-linecap="round"/><line x1="120.0" y1="140.0" x2="120.0" y2="120.0" stroke="#3b2a24" stroke-width="1.8" stroke-linecap="round"/><line x1="132.2" y1="138.4" x2="136.1" y2="129.2" stroke="#3b2a24" stroke-width="1.1" stroke-linecap="round"/><line x1="139.8" y1="148.2" x2="153.9" y2="134.1" stroke="#3b2a24" stroke-width="1.8" stroke-linecap="round"/><line x1="149.6" y1="155.8" x2="158.8" y2="151.9" stroke="#3b2a24" stroke-width="1.1" stroke-linecap="round"/>
+          <circle cx="120" cy="168" r="27" fill="#d7c5b2" stroke="#3b2a24" stroke-width="2"/>
+          <circle cx="120" cy="168" r="22" fill="none" stroke="#874c4c" stroke-width="1" stroke-dasharray="2.5 2.5"/>
+          <g transform="translate(120 168) rotate(0) scale(0.85)"><path d="M0-18C-5-11-18-4-16 5C-14 14-5 13-1 8L-5 19H5L1 8C5 13 14 14 16 5C18-4 5-11 0-18Z" fill="#faf5ee" stroke="none" stroke-width="0"/></g>
+        
+</svg>

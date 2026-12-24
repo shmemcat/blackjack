@@ -1,0 +1,24 @@
+import { StrictMode } from "react";
+import { createRoot } from "react-dom/client";
+import { BrowserRouter } from "react-router-dom";
+import "./styles/tokens.css";
+import "./styles/base.css";
+import "./styles/shell.css";
+import "./styles/components.css";
+import { AppProvider } from "./context/AppContext";
+import { ThemeProvider } from "./context/ThemeContext";
+import { App } from "./App";
+
+const rawBase = import.meta.env.BASE_URL.replace(/\/$/, "");
+
+createRoot(document.getElementById("root")!).render(
+  <StrictMode>
+    <BrowserRouter basename={rawBase || undefined}>
+      <ThemeProvider>
+        <AppProvider>
+          <App />
+        </AppProvider>
+      </ThemeProvider>
+    </BrowserRouter>
+  </StrictMode>,
+);
