@@ -9,11 +9,23 @@ import {
   type ReactNode,
 } from "react";
 import type { IconName } from "../components/iconData";
+import {
+  accountClient,
+  type AccountSession,
+  type AccountUser,
+  type ProfileUpdate,
+} from "../lib/account";
+import {
+  ACHIEVEMENT_UPDATED_EVENT,
+  fetchActiveRooms,
+  invalidateBlackjackSession,
+  sendRoomCommand,
+  syncGameSession,
+  unlockServerAchievement,
+} from "../lib/blackjackApi";
 import { normalizeCardBack } from "../lib/cardBacks";
 import {
-  DEFAULT_DEMO_USER,
   DEFAULT_USER_OPTIONS,
-  SAMPLE_IN_PROGRESS_GAMES,
   type DemoUser,
   type SavedGame,
   type UserOptions,
@@ -22,22 +34,87 @@ import {
   requestMusicPlayback,
   shuffleMusicRotation,
 } from "../lib/musicPlayback";
-import { TURN_SOUNDS } from "../lib/turnSound";
+import { normalizeTurnSound, TURN_SOUNDS } from "../lib/turnSound";
 
 export interface ToastMessage {
   id: string;
   title: string;
   message?: string;
   icon?: IconName;
+  achievementId?: string;
 }
 
 const OPTIONS_KEY = "blackjack.options.v1";
-const USER_KEY = "blackjack.demoUser.v1";
 const MOTION_KEY = "blackjack.motionOverride.v1";
 const SFX_VOL_KEY = "blackjack.sfx-volume.v1";
 const SFX_MUTED_KEY = "blackjack.sfx-muted.v1";
 const MUSIC_VOL_KEY = "blackjack.music-volume.v1";
 const MUSIC_MUTED_KEY = "blackjack.music-muted.v1";
+export const MUSIC_ACHIEVEMENT_KEY_PREFIX = "blackjack.music-achievement.v1:";
+export const ACHIEVEMENTS_SEEN_KEY_PREFIX = "blackjack.achievements-seen.v1:";
+
+const MAX_VISIBLE_TOASTS = 3;
+const TOAST_AUTO_DISMISS_MS = 3600;
+
+const memorySeenAchievements = new Map<string, Set<string>>();
+
+export function musicAchievementStorageKey(userId: string): string {
+  return `${MUSIC_ACHIEVEMENT_KEY_PREFIX}${encodeURIComponent(userId)}`;
+}
+
+export function achievementsSeenStorageKey(userId: string): string {
+  return `${ACHIEVEMENTS_SEEN_KEY_PREFIX}${encodeURIComponent(userId)}`;
+}
+
+/**
+ * Records an achievement toast as seen for the given user across browser tabs.
+ * Returns `true` if the achievement has NOT been seen before (toast should show),
+ * or `false` if it was already announced in this or another tab.
+ */
+export function claimAchievementToast(
+  userId: string | null | undefined,
+  achievementId: string,
+): boolean {
+  const scope = userId ? encodeURIComponent(userId) : "guest";
+  const key = `${ACHIEVEMENTS_SEEN_KEY_PREFIX}${scope}`;
+  let memSet = memorySeenAchievements.get(scope);
+  if (!memSet) {
+    memSet = new Set<string>();
+    memorySeenAchievements.set(scope, memSet);
+  }
+  const seen = new Set<string>(memSet);
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (typeof item === "string") seen.add(item);
+        }
+      }
+    }
+  } catch {
+    // Fall back to in-memory dedup if storage is unavailable
+  }
+
+  if (seen.has(achievementId)) {
+    memSet.add(achievementId);
+    return false;
+  }
+
+  seen.add(achievementId);
+  memSet.add(achievementId);
+  try {
+    localStorage.setItem(key, JSON.stringify([...seen]));
+  } catch {
+    // Ignore storage write errors
+  }
+  return true;
+}
+
+export function resetMemorySeenAchievements(): void {
+  memorySeenAchievements.clear();
+}
 
 function readNumberStorage(key: string, fallback: number): number {
   try {
@@ -79,7 +156,8 @@ function loadStoredOptions(): UserOptions {
         parsed.cardBackDisplay === "host" ||
         parsed.cardBackDisplay === "players"
           ? "host"
-          : parsed.cardBackDisplay === "mine"
+          : parsed.cardBackDisplay === "mine" ||
+              parsed.cardBackDisplay === "uniform"
             ? "mine"
             : DEFAULT_USER_OPTIONS.cardBackDisplay;
       const showHandTotal =
@@ -126,23 +204,94 @@ function loadStoredOptions(): UserOptions {
   return DEFAULT_USER_OPTIONS;
 }
 
-function loadStoredUser(): DemoUser | null {
-  try {
-    const raw = sessionStorage.getItem(USER_KEY);
-    if (raw) return JSON.parse(raw) as DemoUser;
-  } catch {
-    // Ignore storage errors
+function sameAppUser(a: DemoUser | null, b: DemoUser | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.email === b.email &&
+    a.emailVerified === b.emailVerified &&
+    a.profileIcon === b.profileIcon
+  );
+}
+
+function toAppUser(accountUser: AccountUser | null): DemoUser | null {
+  if (!accountUser) return null;
+  return {
+    id: accountUser.id,
+    name: accountUser.name,
+    email: accountUser.email ?? "",
+    emailVerified: Boolean(accountUser.email_verified),
+    profileIcon: accountUser.profile_icon || "crown",
+    memberSince: "",
+  };
+}
+
+function mergeAccountPreferences(
+  prev: UserOptions,
+  accountUser: AccountUser | null,
+): UserOptions {
+  if (!accountUser) return prev;
+  const next = { ...prev };
+  let changed = false;
+
+  const remoteBack = accountUser.card_backs?.blackjack;
+  if (typeof remoteBack === "string" && remoteBack.length > 0) {
+    const normalized = normalizeCardBack(remoteBack);
+    if (normalized !== next.cardBack) {
+      next.cardBack = normalized;
+      changed = true;
+    }
   }
-  return null;
+
+  const remoteDisplay = accountUser.card_back_display?.blackjack;
+  if (remoteDisplay === "players" || remoteDisplay === "host") {
+    if (next.cardBackDisplay !== "host") {
+      next.cardBackDisplay = "host";
+      changed = true;
+    }
+  } else if (remoteDisplay === "uniform" || remoteDisplay === "mine") {
+    if (next.cardBackDisplay !== "mine") {
+      next.cardBackDisplay = "mine";
+      changed = true;
+    }
+  }
+
+  const remoteTurnEnabled = accountUser.turn_sound?.blackjack;
+  if (typeof remoteTurnEnabled === "boolean") {
+    if (next.turnSoundEnabled !== remoteTurnEnabled) {
+      next.turnSoundEnabled = remoteTurnEnabled;
+      changed = true;
+    }
+  }
+
+  const remoteTurnOpts = accountUser.turn_sound_options?.blackjack;
+  if (remoteTurnOpts && typeof remoteTurnOpts === "object") {
+    const normalizedTurn = normalizeTurnSound(remoteTurnOpts);
+    if (normalizedTurn.sound !== next.turnSoundChoice) {
+      next.turnSoundChoice = normalizedTurn.sound;
+      changed = true;
+    }
+    if (normalizedTurn.volume !== next.turnSoundVolume) {
+      next.turnSoundVolume = normalizedTurn.volume;
+      changed = true;
+    }
+  }
+
+  return changed ? next : prev;
 }
 
 export interface AppContextValue {
   user: DemoUser | null;
-  signIn: (username?: string) => void;
-  signOut: () => void;
+  authLoading: boolean;
+  signIn: (username: string, password: string) => Promise<void>;
+  signOut: () => Promise<void>;
   updateProfile: (
     patch: Partial<Pick<DemoUser, "profileIcon" | "email" | "emailVerified">>,
-  ) => void;
+  ) => Promise<void>;
+  deleteAccount: (password: string) => Promise<void>;
+  refreshAccount: () => Promise<void>;
 
   options: UserOptions;
   updateOptions: (patch: Partial<UserOptions>) => void;
@@ -158,8 +307,8 @@ export interface AppContextValue {
   toggleMusicMuted: () => void;
 
   savedGames: SavedGame[];
-  concedeSavedGame: (id: string) => void;
-  restoreSampleGames: () => void;
+  refreshSavedGames: () => Promise<void>;
+  concedeSavedGame: (id: string) => Promise<void>;
 
   toasts: ToastMessage[];
   pushToast: (toast: Omit<ToastMessage, "id">) => void;
@@ -169,8 +318,17 @@ export interface AppContextValue {
 const AppContext = createContext<AppContextValue | null>(null);
 
 export function AppProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<DemoUser | null>(loadStoredUser);
+  const [user, setUser] = useState<DemoUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const accountCsrfRef = useRef<string>("");
+  const identityRef = useRef<string | null>(null);
+  const authGenerationRef = useRef(0);
+  const authWorkingRef = useRef(false);
+
   const [options, setOptions] = useState<UserOptions>(loadStoredOptions);
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const turnSoundSyncTimerRef = useRef<number | null>(null);
 
   const [sfxVolume, setSfxVolumeState] = useState(() =>
     readNumberStorage(SFX_VOL_KEY, 0.7),
@@ -194,6 +352,168 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const musicVolumeRef = useRef(musicVolume);
   musicVolumeRef.current = musicVolume;
 
+  const [savedGames, setSavedGames] = useState<SavedGame[]>([]);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+  const toastCounter = useRef(0);
+  const geezerSyncingRef = useRef<string | null>(null);
+  const geezerSyncedUsersRef = useRef<Set<string>>(new Set());
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const pushToast = useCallback((toast: Omit<ToastMessage, "id">) => {
+    if (toast.achievementId) {
+      const fresh = claimAchievementToast(
+        identityRef.current,
+        toast.achievementId,
+      );
+      if (!fresh) return;
+    }
+    const id = `toast-${++toastCounter.current}`;
+    setToasts((prev) => [...prev, { ...toast, id }]);
+  }, []);
+
+  // Auto-dismiss visible toast batch (up to MAX_VISIBLE_TOASTS at a time)
+  useEffect(() => {
+    if (!toasts.length) return;
+    const timer = window.setTimeout(() => {
+      setToasts((prev) => prev.slice(MAX_VISIBLE_TOASTS));
+    }, TOAST_AUTO_DISMISS_MS);
+    return () => window.clearTimeout(timer);
+  }, [toasts]);
+
+  const refreshSavedGames = useCallback(async () => {
+    try {
+      const rooms = await fetchActiveRooms();
+      setSavedGames(rooms);
+    } catch {
+      // Keep current list if API is temporarily unreachable
+    }
+  }, []);
+
+  const applyAccountSession = useCallback((sess: AccountSession) => {
+    accountCsrfRef.current = sess.csrf_token;
+    const nextUser = toAppUser(sess.user);
+    const nextId = nextUser?.id ?? null;
+    if (identityRef.current !== nextId) {
+      identityRef.current = nextId;
+      invalidateBlackjackSession();
+      if (turnSoundSyncTimerRef.current !== null) {
+        window.clearTimeout(turnSoundSyncTimerRef.current);
+        turnSoundSyncTimerRef.current = null;
+      }
+    }
+    setUser((prev) => (sameAppUser(prev, nextUser) ? prev : nextUser));
+    if (sess.user) {
+      setOptions((prev) => mergeAccountPreferences(prev, sess.user));
+    }
+  }, []);
+
+  const refreshAccount = useCallback(
+    async (signal?: AbortSignal) => {
+      if (authWorkingRef.current) return;
+      const version = ++authGenerationRef.current;
+      try {
+        const sess = await accountClient.session(signal);
+        if (signal?.aborted || version !== authGenerationRef.current) return;
+        applyAccountSession(sess);
+      } catch {
+        if (signal?.aborted || version !== authGenerationRef.current) return;
+        // Standalone guest mode when Cards accounts service is not running locally
+        if (identityRef.current !== null) {
+          identityRef.current = null;
+          invalidateBlackjackSession();
+        }
+        setUser(null);
+      } finally {
+        if (!signal?.aborted && version === authGenerationRef.current) {
+          setAuthLoading(false);
+        }
+      }
+      if (signal?.aborted || version !== authGenerationRef.current) return;
+      try {
+        await syncGameSession();
+      } catch {
+        // Ignore if backend is offline
+      }
+      if (signal?.aborted || version !== authGenerationRef.current) return;
+      await refreshSavedGames();
+    },
+    [applyAccountSession, refreshSavedGames],
+  );
+
+  // Initial session load + cross-tab wake refresh (focus, visibilitychange, pageshow)
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshAccount(controller.signal);
+
+    const onWake = () => {
+      if (document.visibilityState === "hidden") return;
+      void refreshAccount(controller.signal);
+    };
+
+    window.addEventListener("focus", onWake);
+    window.addEventListener("pageshow", onWake);
+    document.addEventListener("visibilitychange", onWake);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", onWake);
+      window.removeEventListener("pageshow", onWake);
+      document.removeEventListener("visibilitychange", onWake);
+    };
+  }, [refreshAccount]);
+
+  // Persistent retry queue for the shared "Locked in" (geezer) music-off achievement
+  const syncPendingMusicAchievement = useCallback(async (userId: string) => {
+    const key = musicAchievementStorageKey(userId);
+    let pending = false;
+    try {
+      pending = localStorage.getItem(key) === "true";
+    } catch {
+      return;
+    }
+    if (!pending || geezerSyncingRef.current === userId) return;
+    geezerSyncingRef.current = userId;
+    try {
+      await unlockServerAchievement("geezer", userId);
+      geezerSyncedUsersRef.current.add(userId);
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // Ignore storage errors
+      }
+      if (identityRef.current === userId) {
+        window.dispatchEvent(new CustomEvent(ACHIEVEMENT_UPDATED_EVENT));
+      }
+    } catch {
+      // Retain queued localStorage flag and retry on focus/online/next sign-in
+    } finally {
+      if (geezerSyncingRef.current === userId) {
+        geezerSyncingRef.current = null;
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const uid = user?.id;
+    if (!uid) return;
+    void syncPendingMusicAchievement(uid);
+    const retry = () => {
+      if (document.visibilityState === "hidden") return;
+      void syncPendingMusicAchievement(uid);
+    };
+    window.addEventListener("focus", retry);
+    window.addEventListener("online", retry);
+    document.addEventListener("visibilitychange", retry);
+    return () => {
+      window.removeEventListener("focus", retry);
+      window.removeEventListener("online", retry);
+      document.removeEventListener("visibilitychange", retry);
+    };
+  }, [user?.id, syncPendingMusicAchievement]);
+
+  // Background music player
   useEffect(() => {
     const loadNextTrack = (autoplay: boolean) => {
       if (queueRef.current.length === 0) {
@@ -272,7 +592,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     } catch {
       // Ignore storage errors
     }
-  }, [musicVolume, musicMuted]);
+
+    // Queue shared Cards-family "Locked in" (geezer) achievement when music is turned off
+    const turnedOff = musicMuted || musicVolume === 0;
+    const uid = user?.id;
+    if (turnedOff && uid && !geezerSyncedUsersRef.current.has(uid)) {
+      try {
+        localStorage.setItem(musicAchievementStorageKey(uid), "true");
+      } catch {
+        // Ignore storage errors
+      }
+      void syncPendingMusicAchievement(uid);
+    }
+  }, [musicVolume, musicMuted, user?.id, syncPendingMusicAchievement]);
 
   useEffect(() => {
     try {
@@ -302,13 +634,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, [musicMuted, musicVolume]);
 
-  const [savedGames, setSavedGames] = useState<SavedGame[]>([
-    ...SAMPLE_IN_PROGRESS_GAMES,
-  ]);
-
-  const [toasts, setToasts] = useState<ToastMessage[]>([]);
-  const toastCounter = useRef(0);
-
   useEffect(() => {
     try {
       localStorage.setItem(OPTIONS_KEY, JSON.stringify(options));
@@ -324,70 +649,249 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [options]);
 
   useEffect(() => {
-    try {
-      if (user) {
-        sessionStorage.setItem(USER_KEY, JSON.stringify(user));
-      } else {
-        sessionStorage.removeItem(USER_KEY);
+    return () => {
+      if (turnSoundSyncTimerRef.current !== null) {
+        window.clearTimeout(turnSoundSyncTimerRef.current);
       }
-    } catch {
-      // Ignore storage errors
-    }
-  }, [user]);
-
-  const dismissToast = useCallback((id: string) => {
-    setToasts((prev) => prev.filter((item) => item.id !== id));
+    };
   }, []);
 
-  const pushToast = useCallback(
-    (toast: Omit<ToastMessage, "id">) => {
-      const id = `toast-${++toastCounter.current}`;
-      setToasts((prev) => [...prev, { ...toast, id }]);
-      window.setTimeout(() => {
-        setToasts((prev) => prev.filter((item) => item.id !== id));
-      }, 3600);
+  const syncAccountOptionPayload = useCallback(
+    async (expectedUserId: string, payload: ProfileUpdate) => {
+      try {
+        const fresh = await accountClient.session();
+        if (!fresh.user || fresh.user.id !== expectedUserId) {
+          applyAccountSession(fresh);
+          return;
+        }
+        const next = await accountClient.updateProfile(
+          payload,
+          fresh.csrf_token,
+        );
+        if (identityRef.current === expectedUserId) {
+          accountCsrfRef.current = next.csrf_token;
+          if (next.user) {
+            setUser(toAppUser(next.user));
+          }
+        }
+      } catch {
+        // Gracefully tolerate standalone mode or older Cards account services
+      }
     },
-    [],
+    [applyAccountSession],
   );
 
   const signIn = useCallback(
-    (username?: string) => {
-      const trimmed = username?.trim();
-      const nextUser: DemoUser = {
-        ...DEFAULT_DEMO_USER,
-        name: trimmed || DEFAULT_DEMO_USER.name,
-      };
-      setUser(nextUser);
-      pushToast({
-        title: `Welcome, ${nextUser.name}`,
-        message: "Signed into the Velvet Espresso salon preview.",
-        icon: "crown-solid",
-      });
+    async (username: string, password: string) => {
+      authWorkingRef.current = true;
+      const version = ++authGenerationRef.current;
+      try {
+        const fresh = await accountClient.session();
+        const sess = await accountClient.login(
+          username.trim(),
+          password,
+          fresh.csrf_token,
+        );
+        if (version === authGenerationRef.current) {
+          applyAccountSession(sess);
+        }
+        try {
+          await syncGameSession();
+        } catch {
+          // Ignore if game server is starting up
+        }
+        await refreshSavedGames();
+        const signedInUser = toAppUser(sess.user);
+        if (signedInUser) {
+          pushToast({
+            title: `Welcome, ${signedInUser.name}`,
+            message: "Signed into your shared Cards account.",
+            icon: "crown-solid",
+          });
+        }
+      } finally {
+        authWorkingRef.current = false;
+      }
     },
-    [pushToast],
+    [applyAccountSession, pushToast, refreshSavedGames],
   );
 
-  const signOut = useCallback(() => {
-    setUser(null);
+  const signOut = useCallback(async () => {
+    authWorkingRef.current = true;
+    const version = ++authGenerationRef.current;
+    try {
+      const fresh = await accountClient.session();
+      const sess = await accountClient.logout(fresh.csrf_token);
+      if (version === authGenerationRef.current) {
+        applyAccountSession(sess);
+      }
+    } catch {
+      // Clear local auth view even if accounts endpoint already expired
+      if (version === authGenerationRef.current) {
+        identityRef.current = null;
+        setUser(null);
+        invalidateBlackjackSession();
+      }
+    } finally {
+      authWorkingRef.current = false;
+    }
+    try {
+      await syncGameSession();
+    } catch {
+      // Ignore
+    }
+    await refreshSavedGames();
     pushToast({
       title: "Signed out",
       message: "You are now browsing as Guest.",
       icon: "user",
     });
-  }, [pushToast]);
+  }, [applyAccountSession, pushToast, refreshSavedGames]);
 
   const updateProfile = useCallback(
-    (
+    async (
       patch: Partial<Pick<DemoUser, "profileIcon" | "email" | "emailVerified">>,
     ) => {
-      setUser((prev) => (prev ? { ...prev, ...patch } : prev));
+      if (authWorkingRef.current) {
+        throw new Error("Please wait for your account to finish updating.");
+      }
+      authWorkingRef.current = true;
+      const expectedUserId = identityRef.current;
+      const version = ++authGenerationRef.current;
+      try {
+        const fresh = await accountClient.session();
+        if (!expectedUserId || fresh.user?.id !== expectedUserId) {
+          if (version === authGenerationRef.current) {
+            applyAccountSession(fresh);
+          }
+          throw new Error("Your account changed. Please refresh and try again.");
+        }
+        const payload: ProfileUpdate = {};
+        if (patch.profileIcon !== undefined) {
+          payload.profile_icon = patch.profileIcon;
+        }
+        if (patch.email !== undefined) {
+          payload.email = patch.email;
+        }
+        const sess = await accountClient.updateProfile(
+          payload,
+          fresh.csrf_token,
+        );
+        if (version === authGenerationRef.current) {
+          applyAccountSession(sess);
+        }
+      } finally {
+        authWorkingRef.current = false;
+      }
     },
-    [],
+    [applyAccountSession],
   );
 
-  const updateOptions = useCallback((patch: Partial<UserOptions>) => {
-    setOptions((prev) => ({ ...prev, ...patch }));
-  }, []);
+  const deleteAccount = useCallback(
+    async (password: string) => {
+      if (authWorkingRef.current) {
+        throw new Error("Please wait for your account to finish updating.");
+      }
+      authWorkingRef.current = true;
+      const expectedUserId = identityRef.current;
+      const version = ++authGenerationRef.current;
+      try {
+        const fresh = await accountClient.session();
+        if (!expectedUserId || fresh.user?.id !== expectedUserId) {
+          if (version === authGenerationRef.current) {
+            applyAccountSession(fresh);
+          }
+          throw new Error("Your account changed. Please refresh and try again.");
+        }
+        const sess = await accountClient.deleteAccount(
+          password,
+          fresh.csrf_token,
+        );
+        if (version === authGenerationRef.current) {
+          applyAccountSession(sess);
+        }
+        await refreshSavedGames();
+        pushToast({
+          title: "Account deleted",
+          message: "Your shared Cards account has been permanently removed.",
+          icon: "check-circle",
+        });
+      } finally {
+        authWorkingRef.current = false;
+      }
+    },
+    [applyAccountSession, pushToast, refreshSavedGames],
+  );
+
+  const updateOptions = useCallback(
+    (patch: Partial<UserOptions>) => {
+      const next: UserOptions = { ...optionsRef.current, ...patch };
+      optionsRef.current = next;
+      setOptions(next);
+
+      const expectedUserId = identityRef.current;
+      if (!expectedUserId) return;
+
+      const cardBackChanged =
+        patch.cardBack !== undefined || patch.cardBackDisplay !== undefined;
+      if (cardBackChanged) {
+        const cardBackPayload: NonNullable<ProfileUpdate["card_back"]> = {
+          game: "blackjack",
+        };
+        if (patch.cardBack !== undefined) {
+          cardBackPayload.design = normalizeCardBack(next.cardBack);
+        }
+        if (patch.cardBackDisplay !== undefined) {
+          cardBackPayload.display =
+            next.cardBackDisplay === "host" ? "players" : "uniform";
+        }
+        void syncAccountOptionPayload(expectedUserId, {
+          card_back: cardBackPayload,
+        });
+      }
+
+      const turnSoundChanged =
+        patch.turnSoundEnabled !== undefined ||
+        patch.turnSoundChoice !== undefined ||
+        patch.turnSoundVolume !== undefined;
+      if (turnSoundChanged) {
+        const sendTurnSound = () => {
+          const latest = optionsRef.current;
+          const normalized = normalizeTurnSound({
+            sound: latest.turnSoundChoice,
+            volume: latest.turnSoundVolume,
+          });
+          void syncAccountOptionPayload(expectedUserId, {
+            turn_sound: {
+              game: "blackjack",
+              enabled: latest.turnSoundEnabled,
+              sound: normalized.sound,
+              volume: normalized.volume,
+            },
+          });
+        };
+
+        if (turnSoundSyncTimerRef.current !== null) {
+          window.clearTimeout(turnSoundSyncTimerRef.current);
+          turnSoundSyncTimerRef.current = null;
+        }
+        // Debounce rapid volume slider drags to stay well within account rate limits
+        if (
+          patch.turnSoundVolume !== undefined &&
+          patch.turnSoundEnabled === undefined &&
+          patch.turnSoundChoice === undefined
+        ) {
+          turnSoundSyncTimerRef.current = window.setTimeout(() => {
+            turnSoundSyncTimerRef.current = null;
+            if (identityRef.current === expectedUserId) sendTurnSound();
+          }, 250);
+        } else {
+          sendTurnSound();
+        }
+      }
+    },
+    [syncAccountOptionPayload],
+  );
 
   const setSfxVolume = useCallback((v: number) => {
     const clamped = Math.max(0, Math.min(1, v));
@@ -416,27 +920,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [musicVolume]);
 
   const concedeSavedGame = useCallback(
-    (id: string) => {
-      setSavedGames((prev) => prev.filter((g) => g.id !== id));
-      pushToast({
-        title: "Table conceded",
-        message: "Removed from your in-progress tables.",
-        icon: "check-circle",
-      });
+    async (id: string) => {
+      try {
+        await sendRoomCommand(id, { action: "leave" });
+        setSavedGames((prev) => prev.filter((g) => g.id !== id));
+        pushToast({
+          title: "Table left",
+          message: "Removed from your in-progress tables.",
+          icon: "check-circle",
+        });
+      } catch (err) {
+        pushToast({
+          title: "Could not leave table",
+          message:
+            err instanceof Error ? err.message : "Please try again.",
+          icon: "triangle-exclamation",
+        });
+      }
     },
     [pushToast],
   );
 
-  const restoreSampleGames = useCallback(() => {
-    setSavedGames([...SAMPLE_IN_PROGRESS_GAMES]);
-  }, []);
-
   const value = useMemo<AppContextValue>(
     () => ({
       user,
+      authLoading,
       signIn,
       signOut,
       updateProfile,
+      deleteAccount,
+      refreshAccount,
       options,
       updateOptions,
       sfxVolume,
@@ -448,17 +961,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setMusicVolume,
       toggleMusicMuted,
       savedGames,
+      refreshSavedGames,
       concedeSavedGame,
-      restoreSampleGames,
       toasts,
       pushToast,
       dismissToast,
     }),
     [
       user,
+      authLoading,
       signIn,
       signOut,
       updateProfile,
+      deleteAccount,
+      refreshAccount,
       options,
       updateOptions,
       sfxVolume,
@@ -470,8 +986,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       setMusicVolume,
       toggleMusicMuted,
       savedGames,
+      refreshSavedGames,
       concedeSavedGame,
-      restoreSampleGames,
       toasts,
       pushToast,
       dismissToast,

@@ -1,0 +1,6 @@
+{
+  "component": "blackjack-web",
+  "image": "ghcr.io/shmemcat/blackjack-web",
+  "tagPrefix": "web-v",
+  "schemaRevision": null
+}

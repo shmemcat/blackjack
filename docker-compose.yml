@@ -1,0 +1,27 @@
+services:
+  api:
+    build: ./api
+    environment:
+      BLACKJACK_DATABASE_URL: sqlite:////app/.local/blackjack.sqlite
+      BLACKJACK_AUTO_CREATE_SCHEMA: "1"
+      BLACKJACK_REQUIRE_ACCOUNTS: "0"
+    volumes:
+      - blackjack-data:/app/.local
+    ports:
+      - "127.0.0.1:5105:5105"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5105/ready', timeout=2)"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    ports:
+      - "127.0.0.1:3005:80"
+    depends_on:
+      api:
+        condition: service_healthy
+volumes:
+  blackjack-data:

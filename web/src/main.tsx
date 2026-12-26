@@ -5,6 +5,7 @@ import "./styles/tokens.css";
 import "./styles/base.css";
 import "./styles/shell.css";
 import "./styles/components.css";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { AppProvider } from "./context/AppContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { App } from "./App";
@@ -29,9 +30,11 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter basename={rawBase || undefined}>
       <ThemeProvider>
-        <AppProvider>
-          <App />
-        </AppProvider>
+        <ErrorBoundary>
+          <AppProvider>
+            <App />
+          </AppProvider>
+        </ErrorBoundary>
       </ThemeProvider>
     </BrowserRouter>
   </StrictMode>,

@@ -1,0 +1,12 @@
+**/node_modules
+**/.venv
+**/.local
+**/__pycache__
+**/.pytest_cache
+**/*.egg-info
+**/dist
+.git
+.env
+.env.*
+release-artifacts
+docs

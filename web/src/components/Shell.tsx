@@ -1,14 +1,11 @@
 import { useEffect, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useApp } from "../context/AppContext";
+import { cardsHome } from "../lib/links";
 import { GearOverlay } from "./GearOverlay";
 import { ArtistSignature, Icon } from "./Icon";
 import { Navbar } from "./Navbar";
 import { ToastNotifications } from "./ToastNotifications";
-
-const CARDS_HUB_URL = import.meta.env.DEV
-  ? "http://localhost:3000/"
-  : "https://cards.shmem.dev/";
 
 const ROUTE_TITLES: Record<string, string> = {
   "/play": "Play",
@@ -35,6 +32,8 @@ export function Shell({ children }: { children: ReactNode }) {
       pageLabel = "";
     } else if (!pageLabel && pathname === "/user") {
       pageLabel = user ? "Account" : "Sign In";
+    } else if (!pageLabel && pathname.startsWith("/game/lobby/")) {
+      pageLabel = "Game Lobby";
     } else if (!pageLabel && pathname.startsWith("/room/")) {
       pageLabel = `Room ${pathname.replace("/room/", "").toUpperCase()}`;
     } else if (!pageLabel) {
@@ -70,7 +69,7 @@ export function Shell({ children }: { children: ReactNode }) {
         {isHome && (
           <a
             className="cards-hub-link"
-            href={CARDS_HUB_URL}
+            href={cardsHome}
             aria-label="Cards hub"
             title="Back to Cards Hub"
           >
@@ -78,18 +77,16 @@ export function Shell({ children }: { children: ReactNode }) {
           </a>
         )}
 
-        {!isTable && (
-          <a
-            className="artist-signature-link"
-            href="https://github.com/shmemcat"
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="shmemcat on GitHub"
-            title="shmemcat on GitHub"
-          >
-            <ArtistSignature />
-          </a>
-        )}
+        <a
+          className="artist-signature-link"
+          href="https://github.com/shmemcat"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="shmemcat on GitHub"
+          title="shmemcat on GitHub"
+        >
+          <ArtistSignature />
+        </a>
       </div>
 
       <ToastNotifications />

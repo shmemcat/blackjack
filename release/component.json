@@ -1,0 +1,7 @@
+{
+  "component": "blackjack-game",
+  "image": "ghcr.io/shmemcat/blackjack-game-api",
+  "tagPrefix": "game-v",
+  "schemaRevision": "blackjack_001",
+  "package": "blackjack_server"
+}

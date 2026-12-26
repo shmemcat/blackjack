@@ -415,46 +415,55 @@
 }
 
 /* ==========================================================================
-   Login Warning ("Pssst" Callout)
+   Login Warning ("Pssst" Callout — Matches Golf & Hand & Foot)
    ========================================================================== */
 .login-warning {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
-  width: min(460px, 100%);
-  margin: 28px auto 0;
-  padding: 18px 22px;
-  border-radius: 16px;
-  background: var(--surface);
-  border: 1px solid var(--line);
-  text-align: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 16px;
   color: var(--text);
+  line-height: 1.5;
+  text-align: center;
 }
 
-.login-warning-title {
-  display: inline-flex;
+.login-warning h2 {
+  display: flex;
   align-items: center;
   gap: 10px;
-  font-family: var(--font-display);
-  font-size: 18px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
+  margin: 0;
   color: var(--text);
+  font-size: 24px;
+  letter-spacing: 0.04em;
+  text-transform: none;
 }
 
-.login-warning-icon {
-  width: 20px;
-  height: 20px;
-  color: var(--warning);
-  animation: login-warning-shake 2.4s ease-in-out infinite;
+.login-warning svg {
+  width: 24px;
+  height: 24px;
+  color: var(--link);
+  animation: login-warning-shake 1s linear infinite;
+  flex-shrink: 0;
 }
 
-.login-warning-copy {
-  font-size: 14px;
-  color: var(--muted);
-  line-height: 1.55;
+.login-warning > span {
+  max-width: 100%;
+}
+
+.login-warning a {
+  white-space: nowrap;
+}
+
+.btn-stack > .login-warning {
+  margin-top: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(:root:not([data-motion-override="true"])) .login-warning svg {
+    animation: none;
+  }
 }
 
 /* ==========================================================================
@@ -685,6 +694,65 @@
   font-size: 13px;
   color: var(--muted);
   line-height: 1.4;
+}
+
+.toast-more {
+  margin-top: 4px;
+  font-family: var(--font-display);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--link);
+}
+
+/* ==========================================================================
+   Global Error Boundary Fallback UI
+   ========================================================================== */
+.error-boundary-shell {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--outer);
+  color: var(--text);
+}
+
+.error-boundary-card {
+  width: min(460px, 100%);
+  padding: 32px 28px;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  text-align: center;
+}
+
+.error-boundary-card h1 {
+  margin: 0 0 10px;
+  font-size: 26px;
+  letter-spacing: 0.12em;
+}
+
+.error-boundary-copy {
+  margin: 0 0 12px;
+  color: var(--muted);
+  font-size: 15px;
+  line-height: 1.6;
+}
+
+.error-boundary-detail {
+  margin: 0 0 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.error-boundary-actions {
+  margin-top: 20px;
 }
 
 .toast-dismiss {

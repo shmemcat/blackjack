@@ -174,12 +174,12 @@ export const LEADERBOARD_DATA: Record<
     unit: "Unlocked",
     monthly: [],
     allTime: [
-      { rank: 1, name: "shmemcat", icon: "cat", score: "32 / 32" },
-      { rank: 2, name: "VelvetAce", icon: "crown", score: "29 / 32" },
-      { rank: 3, name: "NightOwl", icon: "owl", score: "26 / 32" },
-      { rank: 4, name: "RoastMaster", icon: "coffee", score: "24 / 32" },
-      { rank: 5, name: "RoseGold", icon: "gem", score: "21 / 32" },
-      { rank: 6, name: "CloverJack", icon: "clover", score: "18 / 32" },
+      { rank: 1, name: "shmemcat", icon: "cat", score: "44 / 44" },
+      { rank: 2, name: "VelvetAce", icon: "crown", score: "39 / 44" },
+      { rank: 3, name: "NightOwl", icon: "owl", score: "35 / 44" },
+      { rank: 4, name: "RoastMaster", icon: "coffee", score: "31 / 44" },
+      { rank: 5, name: "RoseGold", icon: "gem", score: "27 / 44" },
+      { rank: 6, name: "CloverJack", icon: "clover", score: "23 / 44" },
     ],
   },
 };
@@ -271,6 +271,48 @@ export interface Achievement {
 }
 
 export type AchievementItem = Achievement;
+
+export const PRACTICE_STREAK_TIERS = [
+  { tier: "bronze" as const, name: "Sharp Study", target: 10 },
+  { tier: "silver" as const, name: "Card Scholar", target: 25 },
+  { tier: "gold" as const, name: "Parlor Savant", target: 50 },
+];
+
+export function buildPracticeStreakAchievement(
+  bestStreak: number,
+): AchievementItem {
+  const safeBest = Math.max(0, Math.floor(bestStreak));
+  let current: (typeof PRACTICE_STREAK_TIERS)[number] | undefined;
+  for (const level of PRACTICE_STREAK_TIERS) {
+    if (safeBest >= level.target) current = level;
+  }
+  const next = PRACTICE_STREAK_TIERS.find((level) => safeBest < level.target);
+  const displayed = current ?? PRACTICE_STREAK_TIERS[0];
+
+  return {
+    id: "practice_streak",
+    name: displayed.name,
+    description:
+      "Reach a Strategy Practice streak in a row. Bronze: 10 · Silver: 25 · Gold: 50.",
+    flavor: "Every correct drill sharpens your instinct at the felt.",
+    tier: current?.tier,
+    icon: "graduation-cap",
+    unlocked: Boolean(current),
+    secret: false,
+    progress: next
+      ? `${safeBest} / ${next.target} · Next: ${next.name}`
+      : `${safeBest} in a row · Gold achieved`,
+  };
+}
+
+export function getUserAchievements(bestPracticeStreak: number): AchievementItem[] {
+  const practiceBadge = buildPracticeStreakAchievement(bestPracticeStreak);
+  return [
+    ...ACHIEVEMENTS.slice(0, 4),
+    practiceBadge,
+    ...ACHIEVEMENTS.slice(4),
+  ];
+}
 
 export const ACHIEVEMENTS: readonly AchievementItem[] = [
   // Shared Cards-family regular progression achievements (Hearts / Euchre / Golf)
@@ -431,8 +473,112 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
     secret: false,
     progress: { current: 34, target: 100 },
   },
+  {
+    id: "insurance_payoff",
+    name: "Safety Net",
+    description:
+      "Take insurance when the dealer has Blackjack and save your stack.",
+    flavor: "Read the dealer's Ace like an open book.",
+    icon: "shield",
+    unlocked: true,
+    secret: false,
+  },
+  {
+    id: "even_money",
+    name: "Bird in the Hand",
+    description:
+      "Accept Even Money on a natural Blackjack against a dealer Ace.",
+    flavor: "A guaranteed 1:1 beats a coin flip for zero.",
+    icon: "scale-balanced",
+    unlocked: true,
+    secret: false,
+  },
+  {
+    id: "triple_split",
+    name: "Rule of Three",
+    description:
+      "Split to three hands in a single round and win at least two.",
+    flavor: "Three lanes of velvet, all moving your way.",
+    icon: "layer-group",
+    unlocked: false,
+    secret: false,
+  },
+  {
+    id: "fresh_shoe",
+    name: "Cut Card",
+    description:
+      "Play deep enough into a 6-deck shoe to trigger a fresh reshuffle.",
+    flavor: "Right past the yellow cut card.",
+    icon: "shuffle",
+    unlocked: true,
+    secret: false,
+  },
+  {
+    id: "high_roller_bet",
+    name: "High Roller",
+    description: "Win a hand with a $500 or larger wager on the felt.",
+    flavor: "Heavy ivory chips, steady pulse.",
+    icon: "sack-dollar",
+    unlocked: false,
+    secret: false,
+  },
+  {
+    id: "double_after_split",
+    name: "Double Indemnity",
+    description: "Double down on a split hand and win.",
+    flavor: "Pressing the edge after splitting the pair.",
+    icon: "chart-line",
+    unlocked: true,
+    secret: false,
+  },
+  {
+    id: "soft_double",
+    name: "Velvet Touch",
+    description: "Double down on a soft hand and beat the dealer.",
+    flavor: "Turning an Ace into extra leverage.",
+    icon: "wand-magic-sparkles",
+    unlocked: true,
+    secret: false,
+  },
 
-  // Shared Cards-family secret achievements (verified across Hearts, Euchre, Golf, Hand & Foot)
+  // Blackjack & Cards-family secret achievements
+  {
+    id: "comeback_rebuy",
+    name: "House Credit",
+    description:
+      "Top up your bankroll after running out of chips and win the very next hand.",
+    flavor: "Back in the chair with a fresh stack.",
+    icon: "piggy-bank",
+    unlocked: false,
+    secret: true,
+  },
+  {
+    id: "push_streak",
+    name: "Standoff",
+    description: "Push with the dealer three hands in a row.",
+    flavor: "Polite deadlock across the felt.",
+    icon: "handshake",
+    unlocked: false,
+    secret: true,
+  },
+  {
+    id: "close_call",
+    name: "Close Call",
+    description: "Stand on 12 and win when the dealer busts.",
+    flavor: "Didn't even need to draw.",
+    icon: "bullseye",
+    unlocked: true,
+    secret: true,
+  },
+  {
+    id: "tragic_twenty",
+    name: "Tragic Twenty",
+    description: "Hold a 20 and lose to a dealer 21.",
+    flavor: "So close you could taste the espresso.",
+    icon: "heart-crack",
+    unlocked: false,
+    secret: true,
+  },
   {
     id: "photo_finish",
     name: "Photo Finish",

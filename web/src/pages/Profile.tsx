@@ -11,12 +11,14 @@ import {
 import "../styles/profile.css";
 
 export function Profile() {
-  const { user, signIn, updateProfile, pushToast } = useApp();
+  const { user, updateProfile, pushToast } = useApp();
 
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   const [emailInput, setEmailInput] = useState(user?.email ?? "");
   const [statusMessage, setStatusMessage] = useState("");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setEmailInput(user?.email ?? "");
@@ -46,9 +48,9 @@ export function Profile() {
           </div>
 
           <div className="btn-stack profile-actions">
-            <Button label="Demo Sign In" onClick={() => signIn()} />
-            <ButtonLink to="/user" label="Back" />
-            <ButtonLink to="/" label="Home" />
+            <ButtonLink to="/user?returnTo=%2Fprofile" label="Sign In" />
+            <ButtonLink to="/user" label="Back" variant="secondary" />
+            <ButtonLink to="/" label="Home" variant="secondary" />
           </div>
         </div>
       </section>
@@ -63,29 +65,47 @@ export function Profile() {
     trimmedEmail.length > 0 &&
     trimmedEmail.toLowerCase() !== (user.email ?? "").toLowerCase();
 
-  const handleSelectIcon = (key: string, label: string) => {
-    if (key === currentIconKey) return;
-    updateProfile({ profileIcon: key });
-    setStatusMessage(`Profile icon updated to ${label}.`);
-    pushToast({
-      title: "Profile icon updated",
-      message: `Now wearing ${label}.`,
-      icon: "check-circle",
-    });
+  const handleSelectIcon = async (key: string, label: string) => {
+    if (key === currentIconKey || saving) return;
+    setSaving(true);
+    setErrorMessage("");
+    try {
+      await updateProfile({ profileIcon: key });
+      setStatusMessage(`Profile icon updated to ${label}.`);
+      pushToast({
+        title: "Profile icon updated",
+        message: `Now wearing ${label}.`,
+        icon: "check-circle",
+      });
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not update profile icon.",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const handleSaveEmail = (e: FormEvent) => {
+  const handleSaveEmail = async (e: FormEvent) => {
     e.preventDefault();
-    if (!emailDirty) return;
-    updateProfile({ email: trimmedEmail, emailVerified: false });
-    setStatusMessage(
-      "Email updated. Verification notice queued in preview mode.",
-    );
-    pushToast({
-      title: "Email updated",
-      message: "Verification notice queued in preview mode.",
-      icon: "check-circle",
-    });
+    if (!emailDirty || saving) return;
+    setSaving(true);
+    setErrorMessage("");
+    try {
+      await updateProfile({ email: trimmedEmail });
+      setStatusMessage("Email updated. Please check your inbox to verify.");
+      pushToast({
+        title: "Email updated",
+        message: "Verification email sent.",
+        icon: "check-circle",
+      });
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : "Could not update email.",
+      );
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -140,9 +160,10 @@ export function Profile() {
                             title={icon.label}
                             aria-label={icon.label}
                             aria-pressed={currentIconKey === icon.key}
-                            onClick={() =>
-                              handleSelectIcon(icon.key, icon.label)
-                            }
+                            disabled={saving}
+                            onClick={() => {
+                              void handleSelectIcon(icon.key, icon.label);
+                            }}
                           >
                             <ProfileIconSvg iconKey={icon.key} />
                           </button>
@@ -167,7 +188,12 @@ export function Profile() {
         >
           <h2 id="profile-email-heading">Email</h2>
 
-          <form className="profile-email-row" onSubmit={handleSaveEmail}>
+          <form
+            className="profile-email-row"
+            onSubmit={(e) => {
+              void handleSaveEmail(e);
+            }}
+          >
             <label className="sr-only" htmlFor="profile-email">
               Email address
             </label>
@@ -182,14 +208,15 @@ export function Profile() {
               onChange={(e) => {
                 setEmailInput(e.target.value);
                 if (statusMessage) setStatusMessage("");
+                if (errorMessage) setErrorMessage("");
               }}
             />
             <Button
               type="submit"
-              label="Save"
+              label={saving ? "Saving…" : "Save"}
               size="compact"
               className="profile-email-save"
-              disabled={!emailDirty}
+              disabled={!emailDirty || saving}
             />
           </form>
 
@@ -205,6 +232,12 @@ export function Profile() {
             <span>{user.emailVerified ? "Verified" : "Not verified"}</span>
           </p>
         </section>
+
+        {errorMessage && (
+          <p className="account-error" role="alert">
+            {errorMessage}
+          </p>
+        )}
 
         {statusMessage && (
           <p className="profile-status-msg" role="status">

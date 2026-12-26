@@ -1,4 +1,4 @@
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import { useApp } from "../context/AppContext";
 import { Icon } from "./Icon";
 
@@ -6,30 +6,31 @@ export interface LoginWarningProps {
   forceShow?: boolean;
 }
 
+// Shared Cards LoginWarning, matching Golf and Hand & Foot.
 export function LoginWarning({ forceShow = false }: LoginWarningProps) {
   const { user } = useApp();
+  const location = useLocation();
 
   if (user && !forceShow) return null;
 
   return (
-    <aside className="login-warning" aria-label="Guest notice">
-      <div className="login-warning-title">
-        <Icon
-          name="exclamation-circle"
-          size={20}
-          className="login-warning-icon"
-        />
-        <span>Pssst</span>
-      </div>
-      <p className="login-warning-copy">
-        We noticed you&apos;re playing as Guest. If you&apos;d like to save your
-        bankroll history, statistics, and achievements across Cards games,
+    <div className="login-warning">
+      <h2>
+        <Icon name="exclamation-circle" size={24} />
+        Pssst
+      </h2>
+      <span>We noticed you&apos;re not signed in!</span>
+      <span>
+        If you wish to save your game data,
+        <br />
         don&apos;t forget to{" "}
-        <Link to="/user" className="link">
-          sign in
+        <Link
+          className="link"
+          to={`/user?returnTo=${encodeURIComponent(location.pathname)}`}
+        >
+          sign in.
         </Link>
-        .
-      </p>
-    </aside>
+      </span>
+    </div>
   );
 }

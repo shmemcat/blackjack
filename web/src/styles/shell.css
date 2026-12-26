@@ -16,9 +16,13 @@
   padding-bottom: 120px;
 }
 
-.site-frame.table-frame {
+.site-frame:has(.table-page) {
   width: min(1180px, 95vw);
   padding-bottom: 24px;
+}
+
+.site-frame:has(.table-page) .artist-signature-link {
+  display: none;
 }
 
 .site-frame > main {
@@ -155,8 +159,8 @@
 }
 
 .nav-user-icon {
-  width: 17px;
-  height: 17px;
+  width: 18px;
+  height: 18px;
   color: var(--primary);
   flex-shrink: 0;
 }
@@ -526,14 +530,30 @@
 /* Mobile Responsive Shell */
 @media (max-width: 768px) {
   .site-frame,
-  .site-frame.site-home,
-  .site-frame.table-frame {
+  .site-frame.site-home {
     width: 100%;
     min-height: 100dvh;
     margin: 0;
     padding: 20px 20px 32px;
     border-radius: 0;
     box-shadow: none;
+  }
+
+  .site-frame.table-frame,
+  .site-frame:has(.table-page) {
+    width: 100%;
+    height: 100dvh;
+    min-height: 0;
+    overflow: clip;
+    margin: 0;
+    padding: 6px 18px max(10px, env(safe-area-inset-bottom));
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  .site-frame:has(.table-page) .site-nav {
+    flex: 0 0 42px;
+    min-height: 42px;
   }
 
   .site-frame.site-home {

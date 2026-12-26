@@ -55,7 +55,7 @@ export function Navbar() {
         >
           <ProfileIconSvg
             iconKey={user?.profileIcon}
-            size={17}
+            size={18}
             className="nav-user-icon"
           />
           <span>{user?.name ?? "Guest"}</span>

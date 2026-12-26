@@ -1,0 +1,214 @@
+import { act, renderHook, waitFor } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AccountSession } from "../lib/account";
+import {
+  AppProvider,
+  musicAchievementStorageKey,
+  useApp,
+} from "./AppContext";
+
+const accountMocks = vi.hoisted(() => ({
+  session: vi.fn(),
+  login: vi.fn(),
+  logout: vi.fn(),
+  updateProfile: vi.fn(),
+  deleteAccount: vi.fn(),
+}));
+
+const apiMocks = vi.hoisted(() => ({
+  fetchActiveRooms: vi.fn(),
+  invalidateBlackjackSession: vi.fn(),
+  sendRoomCommand: vi.fn(),
+  syncGameSession: vi.fn(),
+  unlockServerAchievement: vi.fn(),
+}));
+
+vi.mock("../lib/account", () => ({
+  accountClient: accountMocks,
+}));
+
+vi.mock("../lib/blackjackApi", () => ({
+  ACHIEVEMENT_UPDATED_EVENT: "blackjack:achievements-updated",
+  fetchActiveRooms: apiMocks.fetchActiveRooms,
+  invalidateBlackjackSession: apiMocks.invalidateBlackjackSession,
+  sendRoomCommand: apiMocks.sendRoomCommand,
+  syncGameSession: apiMocks.syncGameSession,
+  unlockServerAchievement: apiMocks.unlockServerAchievement,
+}));
+
+vi.mock("../lib/musicPlayback", () => ({
+  requestMusicPlayback: vi.fn(() => () => {}),
+  shuffleMusicRotation: vi.fn(() => ["track.mp3"]),
+}));
+
+const aliceSession: AccountSession = {
+  user: {
+    id: "alice-1",
+    name: "Alice",
+    profile_icon: "crown",
+    card_backs: { blackjack: "velvet-martini" },
+    card_back_display: { blackjack: "players" },
+    turn_sound: { blackjack: false },
+    turn_sound_options: { blackjack: { sound: "ding", volume: 0.4 } },
+  },
+  csrf_token: "csrf-alice",
+};
+
+const bobSession: AccountSession = {
+  user: {
+    id: "bob-2",
+    name: "Bob",
+    profile_icon: "cat",
+  },
+  csrf_token: "csrf-bob",
+};
+
+function wrapper({ children }: { children: ReactNode }) {
+  return <AppProvider>{children}</AppProvider>;
+}
+
+beforeEach(() => {
+  accountMocks.session.mockReset().mockResolvedValue(aliceSession);
+  accountMocks.login.mockReset();
+  accountMocks.logout.mockReset();
+  accountMocks.updateProfile.mockReset().mockResolvedValue(aliceSession);
+  accountMocks.deleteAccount
+    .mockReset()
+    .mockResolvedValue({ user: null, csrf_token: "csrf-after-delete" });
+  apiMocks.fetchActiveRooms.mockReset().mockResolvedValue([]);
+  apiMocks.invalidateBlackjackSession.mockReset();
+  apiMocks.sendRoomCommand.mockReset();
+  apiMocks.syncGameSession
+    .mockReset()
+    .mockResolvedValue({ csrf_token: "game-csrf", accounts_enabled: true });
+  apiMocks.unlockServerAchievement
+    .mockReset()
+    .mockResolvedValue({ unlocks: ["geezer"] });
+});
+
+describe("AppContext", () => {
+  it("hydrates blackjack card_back and turn_sound from Cards session and syncs updates", async () => {
+    const { result } = renderHook(() => useApp(), { wrapper });
+
+    await waitFor(() => expect(result.current.user?.id).toBe("alice-1"));
+    expect(result.current.options.cardBack).toBe("velvet-martini");
+    expect(result.current.options.cardBackDisplay).toBe("host");
+    expect(result.current.options.turnSoundEnabled).toBe(false);
+    expect(result.current.options.turnSoundChoice).toBe("ding");
+    expect(result.current.options.turnSoundVolume).toBe(0.4);
+
+    act(() => {
+      result.current.updateOptions({
+        cardBack: "crown-crest",
+        cardBackDisplay: "mine",
+      });
+    });
+
+    await waitFor(() => {
+      expect(accountMocks.updateProfile).toHaveBeenCalledWith(
+        {
+          card_back: {
+            game: "blackjack",
+            design: "crown-crest",
+            display: "uniform",
+          },
+        },
+        "csrf-alice",
+      );
+    });
+
+    act(() => {
+      result.current.updateOptions({
+        turnSoundEnabled: true,
+        turnSoundChoice: "chime",
+      });
+    });
+
+    await waitFor(() => {
+      expect(accountMocks.updateProfile).toHaveBeenCalledWith(
+        {
+          turn_sound: {
+            game: "blackjack",
+            enabled: true,
+            sound: "chime",
+            volume: 0.4,
+          },
+        },
+        "csrf-alice",
+      );
+    });
+  });
+
+  it("blocks updateProfile and deleteAccount when another tab switched the active user", async () => {
+    const { result } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => expect(result.current.user?.id).toBe("alice-1"));
+
+    // Another tab switched session to Bob before Alice clicks Save
+    accountMocks.session.mockResolvedValueOnce(bobSession);
+    let profileError: unknown;
+    await act(async () => {
+      try {
+        await result.current.updateProfile({ profileIcon: "owl" });
+      } catch (err) {
+        profileError = err;
+      }
+    });
+    expect((profileError as Error)?.message).toContain("Your account changed");
+    expect(accountMocks.updateProfile).not.toHaveBeenCalled();
+
+    await waitFor(() => expect(result.current.user?.id).toBe("bob-2"));
+
+    // Another tab signed out before Bob confirms deletion
+    accountMocks.session.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest",
+    });
+    let deleteError: unknown;
+    await act(async () => {
+      try {
+        await result.current.deleteAccount("pw");
+      } catch (err) {
+        deleteError = err;
+      }
+    });
+    expect((deleteError as Error)?.message).toContain("Your account changed");
+    expect(accountMocks.deleteAccount).not.toHaveBeenCalled();
+  });
+
+  it("queues geezer music-off unlock in localStorage and retries on focus until synced", async () => {
+    apiMocks.unlockServerAchievement.mockRejectedValueOnce(
+      new Error("Temporary offline"),
+    );
+
+    const { result } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => expect(result.current.user?.id).toBe("alice-1"));
+
+    act(() => {
+      result.current.setMusicVolume(0);
+    });
+
+    const key = musicAchievementStorageKey("alice-1");
+    await waitFor(() => {
+      expect(apiMocks.unlockServerAchievement).toHaveBeenCalledWith(
+        "geezer",
+        "alice-1",
+      );
+    });
+    // Still queued in localStorage because the first call failed
+    expect(localStorage.getItem(key)).toBe("true");
+
+    // Retry succeeds on focus
+    apiMocks.unlockServerAchievement.mockResolvedValueOnce({
+      unlocks: ["geezer"],
+    });
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+
+    await waitFor(() => {
+      expect(localStorage.getItem(key)).toBeNull();
+    });
+    expect(apiMocks.unlockServerAchievement).toHaveBeenCalledTimes(2);
+  });
+});

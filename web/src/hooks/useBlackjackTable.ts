@@ -1,0 +1,916 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  canDoubleHand,
+  canSplitHand,
+  canTakeInsurance,
+  createInitialTableState,
+  DEFAULT_DECKS,
+  getDealerUpcard,
+  MIN_BET,
+  summarizeSeatSettlement,
+} from "../game/engine";
+import { getBasicStrategyRecommendation } from "../game/strategy";
+import {
+  getPeerActionCueDurationMs,
+  getPeerActionCueFromEvent,
+  type PeerActionCue,
+} from "../game/peerActionCue";
+import type {
+  PlayerActionType,
+  PlayingCardData,
+  TableEvent,
+  TableMode,
+  TablePhase,
+  TableSeat,
+  TableState,
+} from "../game/types";
+import type { ActiveCardFlight } from "../components/CardFlightLayer";
+import { useReducedMotion } from "../lib/motionPreference";
+import {
+  ACHIEVEMENT_UPDATED_EVENT,
+  BlackjackApiError,
+  connectBlackjackSocket,
+  createSoloRoom,
+  fetchRoomState,
+  sendRoomCommand,
+  type ServerRoomView,
+  type UnlockedAchievementNotice,
+} from "../lib/blackjackApi";
+import { resumeOnWake } from "../lib/socketResume";
+import { playTableSound } from "../lib/soundEffects";
+import { createTurnSoundPlayer } from "../lib/turnSound";
+import { useApp } from "../context/AppContext";
+
+const CARD_FLIGHT_MS = 520;
+const SPLIT_CARD_STAGGER_MS = 55;
+
+function getFlightsFromEvent(
+  evt: TableEvent | null,
+  mySeatId: string,
+  reducedMotion: boolean,
+): ActiveCardFlight[] {
+  if (reducedMotion || !evt) return [];
+  if (
+    evt.kind !== "deal_card" &&
+    evt.kind !== "hit_card" &&
+    evt.kind !== "dealer_hit" &&
+    evt.kind !== "bust" &&
+    evt.kind !== "split"
+  ) {
+    return [];
+  }
+
+  const cardEntries =
+    evt.cards && evt.cards.length > 0
+      ? evt.cards
+      : evt.card && evt.cardId
+        ? [
+            {
+              cardId: evt.cardId,
+              card: evt.card,
+              handId: evt.handId,
+              faceDown: evt.faceDown,
+            },
+          ]
+        : [];
+
+  if (cardEntries.length === 0) return [];
+
+  const isPeer =
+    evt.seatId !== undefined &&
+    evt.seatId !== "dealer" &&
+    evt.seatId !== mySeatId;
+
+  return cardEntries.map((entry, idx) => ({
+    id: entry.cardId,
+    card: entry.card,
+    faceDown: Boolean(entry.faceDown),
+    size: isPeer ? "sm" : "lg",
+    durationMs: CARD_FLIGHT_MS,
+    delayMs: idx * SPLIT_CARD_STAGGER_MS,
+  }));
+}
+
+function serverViewToTableState(view: ServerRoomView): TableState {
+  const phase: TablePhase =
+    view.phase === "lobby" ? "betting" : view.phase;
+  const seats: TableSeat[] = view.seats.map((s) => ({
+    id: s.id,
+    name: s.name,
+    displayName: s.displayName,
+    iconKey: s.iconKey,
+    isBot: s.isBot,
+    bankroll: s.bankroll,
+    bet: s.bet,
+    lastBet: s.lastBet,
+    betLocked: s.betLocked,
+    insuranceBet: s.insuranceBet,
+    insuranceDecided: s.insuranceDecided,
+    hands: s.hands,
+    activeHandIndex: s.activeHandIndex,
+    history: s.history ?? [],
+    botStyle: s.botStyle,
+  }));
+
+  const dealerCards: PlayingCardData[] = view.dealer.cards.map((c) => ({
+    id: c.id,
+    rank: (c.rank ?? "A") as PlayingCardData["rank"],
+    suit: (c.suit ?? "spades") as PlayingCardData["suit"],
+    faceDown: Boolean(c.faceDown || !c.rank || !c.suit),
+  }));
+
+  return {
+    id: view.id,
+    mode: view.mode,
+    roomCode: view.code,
+    revision: view.revision,
+    phase,
+    decks: view.decks,
+    shoe: [],
+    shoeRemaining: view.shoeRemaining,
+    shoeTotal: view.shoeTotal,
+    shoeNumber: view.shoeNumber,
+    cutCardRemaining: view.cutCardRemaining,
+    needsShuffle: view.needsShuffle,
+    roundNumber: view.roundNumber,
+    spectating: view.spectating,
+    hostCardBack: view.hostCardBack,
+    actionTokens: view.actionTokens,
+    dealer: {
+      cards: dealerCards,
+      holeRevealed: view.dealer.holeRevealed,
+    },
+    seats,
+    activeSeatIndex: view.activeSeatIndex,
+    dealingStep: view.dealingStep,
+    dealQueue: [],
+    history: view.history ?? [],
+    strategyStats: view.strategyStats,
+    statusMessage: view.statusMessage,
+    lastEvent: view.lastEvent,
+  };
+}
+
+function buildPlaceholderState(
+  mode: TableMode,
+  roomCode: string | null,
+  playerName: string,
+  iconKey: string,
+  bankroll: number,
+): TableState {
+  const defaultBet = Math.min(50, bankroll >= 50 ? 50 : MIN_BET);
+  const seat: TableSeat = {
+    id: "self",
+    name: playerName.toLowerCase().replace(/\s+/g, "") || "guest",
+    displayName: playerName || "Guest",
+    iconKey: iconKey || "user",
+    isBot: false,
+    bankroll,
+    bet: defaultBet,
+    lastBet: defaultBet,
+    betLocked: false,
+    insuranceBet: 0,
+    insuranceDecided: false,
+    hands: [],
+    activeHandIndex: 0,
+    history: [],
+  };
+  const initial = createInitialTableState({
+    id: `${mode}-${roomCode ?? "pending"}`,
+    mode,
+    roomCode,
+    seats: [seat],
+    decks: DEFAULT_DECKS,
+  });
+  return {
+    ...initial,
+    shoeRemaining: initial.shoe.length,
+    statusMessage: "Connecting to table…",
+  };
+}
+
+interface UseBlackjackTableOptions {
+  mode: TableMode;
+  roomCode: string | null;
+  startingBankroll: number;
+  serverRoom?: ServerRoomView | null;
+  onRoomCodeAllocated?: (code: string) => void;
+}
+
+export function useBlackjackTable({
+  mode,
+  roomCode,
+  startingBankroll,
+  serverRoom,
+  onRoomCodeAllocated,
+}: UseBlackjackTableOptions) {
+  const { user, options, sfxVolume, sfxMuted, pushToast, refreshSavedGames } =
+    useApp();
+  const reducedMotion = useReducedMotion();
+  const playerName = user?.name ?? "Guest";
+  const playerIcon = user?.profileIcon ?? "user";
+
+  const [activeCode, setActiveCode] = useState<string | null>(
+    serverRoom?.code ?? roomCode ?? null,
+  );
+  const [mySeatId, setMySeatId] = useState<string>(
+    serverRoom?.mySeatId ?? "self",
+  );
+  const [loading, setLoading] = useState<boolean>(!serverRoom);
+  const [loadError, setLoadError] = useState<string>("");
+  const [retryCount, setRetryCount] = useState<number>(0);
+  const [shuffling, setShuffling] = useState<boolean>(false);
+  const [holeCardFlipping, setHoleCardFlipping] = useState<boolean>(false);
+  const [peerActionCue, setPeerActionCue] = useState<PeerActionCue | null>(
+    null,
+  );
+  const [flights, setFlights] = useState<ActiveCardFlight[]>([]);
+  const [wagerPulseKey, setWagerPulseKey] = useState<number>(0);
+
+  const holeFlipTimerRef = useRef<number | null>(null);
+  const peerActionTimerRef = useRef<number | null>(null);
+  const completedFlightIdsRef = useRef<Set<string>>(new Set());
+
+  const [state, setState] = useState<TableState>(() =>
+    serverRoom
+      ? serverViewToTableState(serverRoom)
+      : buildPlaceholderState(
+          mode,
+          roomCode,
+          playerName,
+          playerIcon,
+          startingBankroll,
+        ),
+  );
+
+  const stateRef = useRef(state);
+  stateRef.current = state;
+  const activeCodeRef = useRef(activeCode);
+  activeCodeRef.current = activeCode;
+  const onRoomCodeAllocatedRef = useRef(onRoomCodeAllocated);
+  onRoomCodeAllocatedRef.current = onRoomCodeAllocated;
+  const turnSoundPlayerRef = useRef(createTurnSoundPlayer());
+  const seenEventIdRef = useRef<string | null>(state.lastEvent?.id ?? null);
+  const prevIsMyTurnRef = useRef<boolean>(false);
+
+  const applyServerView = useCallback((view: ServerRoomView) => {
+    setActiveCode(view.code);
+    if (view.mySeatId) {
+      setMySeatId(view.mySeatId);
+    } else if (view.seats[0]) {
+      setMySeatId(view.seats[0].id);
+    }
+    setState((prev) => {
+      if (
+        prev.roomCode === view.code &&
+        prev.revision > view.revision
+      ) {
+        return prev;
+      }
+      return serverViewToTableState(view);
+    });
+    setLoading(false);
+    setLoadError("");
+  }, []);
+
+  // Clean up timers on unmount
+  useEffect(() => {
+    const player = turnSoundPlayerRef.current;
+    return () => {
+      player.stop();
+      if (holeFlipTimerRef.current !== null) {
+        window.clearTimeout(holeFlipTimerRef.current);
+      }
+      if (peerActionTimerRef.current !== null) {
+        window.clearTimeout(peerActionTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Bootstrap: load existing server room by code, or create a fresh Solo server room
+  useEffect(() => {
+    let active = true;
+    const requestedCode = serverRoom?.code ?? roomCode;
+
+    if (serverRoom) {
+      applyServerView(serverRoom);
+      return;
+    }
+
+    async function bootstrap() {
+      setLoading(true);
+      setLoadError("");
+      try {
+        if (requestedCode) {
+          const view = await fetchRoomState(requestedCode);
+          if (active) applyServerView(view);
+        } else {
+          const created = await createSoloRoom(startingBankroll || 1000);
+          if (active) {
+            applyServerView(created);
+            void refreshSavedGames();
+            onRoomCodeAllocatedRef.current?.(created.code);
+          }
+        }
+      } catch (err) {
+        if (!active) return;
+        setLoadError(
+          err instanceof Error
+            ? err.message
+            : "Could not load this Blackjack table.",
+        );
+        setLoading(false);
+      }
+    }
+
+    void bootstrap();
+    return () => {
+      active = false;
+    };
+  }, [
+    roomCode,
+    serverRoom,
+    startingBankroll,
+    retryCount,
+    applyServerView,
+    refreshSavedGames,
+  ]);
+
+  // Live Socket.IO subscription with wake resilience & 3s HTTP polling fallback
+  useEffect(() => {
+    if (!activeCode) return;
+    const code = activeCode.toUpperCase();
+    let alive = true;
+    let removed = false;
+    let socketConnected = false;
+    let socketLive = false;
+    let reconnectTimer: number | undefined;
+    let pollingInFlight = false;
+
+    const pollRoom = async () => {
+      if (!alive || removed || pollingInFlight) return;
+      pollingInFlight = true;
+      try {
+        const fresh = await fetchRoomState(code);
+        if (alive && !removed) applyServerView(fresh);
+      } catch (err) {
+        if (!alive || removed) return;
+        if (
+          err instanceof BlackjackApiError &&
+          (err.code === "NOT_SEATED" || err.code === "ACCOUNT_DELETED")
+        ) {
+          removed = true;
+          socketLive = false;
+          socket.disconnect();
+          setLoadError(
+            err.code === "ACCOUNT_DELETED" || err.reason === "account_deleted"
+              ? "This account has been deleted."
+              : err.reason === "removed_by_host"
+                ? "The host removed you from this table."
+                : err.message || "You are no longer seated at this table.",
+          );
+          void refreshSavedGames();
+        }
+      } finally {
+        pollingInFlight = false;
+      }
+    };
+
+    const pollInterval = window.setInterval(() => {
+      if (!socketLive && !removed) {
+        void pollRoom();
+      }
+    }, 3000);
+
+    const socket = connectBlackjackSocket({
+      onAuthError: () => {
+        socketLive = false;
+      },
+    });
+
+    const joinRoom = () => {
+      if (!alive || removed) return;
+      socket.emit(
+        "blackjack:join",
+        { code },
+        (ack?: {
+          room?: ServerRoomView;
+          error?: string;
+          code?: string;
+          reason?: string;
+        }) => {
+          if (!alive || removed) return;
+          if (ack?.room) {
+            socketLive = true;
+            applyServerView(ack.room);
+          } else if (
+            ack?.code === "NOT_SEATED" ||
+            ack?.code === "ACCOUNT_DELETED"
+          ) {
+            removed = true;
+            socketLive = false;
+            socket.disconnect();
+            setLoadError(
+              ack.code === "ACCOUNT_DELETED" || ack.reason === "account_deleted"
+                ? "This account has been deleted."
+                : ack.reason === "removed_by_host"
+                  ? "The host removed you from this table."
+                  : ack.error || "You are no longer seated at this table.",
+            );
+            void refreshSavedGames();
+          } else {
+            socketLive = false;
+          }
+        },
+      );
+    };
+
+    socket.on("connect", () => {
+      if (reconnectTimer !== undefined) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
+      socketConnected = true;
+      joinRoom();
+    });
+    socket.on("disconnect", () => {
+      socketConnected = false;
+      socketLive = false;
+    });
+    socket.on("connect_error", () => {
+      socketConnected = false;
+      socketLive = false;
+      if (alive && !removed && !socket.active && reconnectTimer === undefined) {
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = undefined;
+          if (alive && !removed) socket.connect();
+        }, 2000);
+      }
+    });
+    socket.on("blackjack:state", (incoming: ServerRoomView) => {
+      if (!alive || removed || incoming.code !== code) return;
+      applyServerView(incoming);
+    });
+    socket.on(
+      "blackjack:achievements",
+      (payload?: { achievements?: UnlockedAchievementNotice[] }) => {
+        if (!alive) return;
+        const list = payload?.achievements ?? [];
+        if (!list.length) return;
+        window.dispatchEvent(new CustomEvent(ACHIEVEMENT_UPDATED_EVENT));
+        for (const ach of list) {
+          pushToast({
+            title: `Achievement Unlocked: ${ach.name}`,
+            message: ach.description,
+            icon: "trophy",
+            achievementId: ach.tier ? `${ach.id}_${ach.tier}` : ach.id,
+          });
+        }
+      },
+    );
+    socket.on(
+      "blackjack:removed",
+      (info?: { code?: string; reason?: string }) => {
+        if (!alive || (info?.code && info.code !== code)) return;
+        if (
+          info?.reason === "removed_by_host" ||
+          info?.reason === "account_deleted"
+        ) {
+          removed = true;
+          socketLive = false;
+          socket.disconnect();
+          setLoadError(
+            info.reason === "account_deleted"
+              ? "This account has been deleted."
+              : "The host removed you from this table.",
+          );
+        }
+        void refreshSavedGames();
+      },
+    );
+
+    if (socket.connected) {
+      socketConnected = true;
+      joinRoom();
+    }
+
+    const stopWake = resumeOnWake(
+      () => {
+        if (!alive || removed) return;
+        socketLive = false;
+        socket.disconnect();
+        socket.connect();
+        void pollRoom();
+      },
+      () => {
+        if (!alive || removed) return;
+        if (socketConnected && socket.connected) joinRoom();
+        else socket.connect();
+        void pollRoom();
+      },
+    );
+
+    return () => {
+      alive = false;
+      socketConnected = false;
+      socketLive = false;
+      window.clearInterval(pollInterval);
+      if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
+      stopWake();
+      socket.emit("blackjack:leave", { code });
+      socket.removeAllListeners();
+      socket.disconnect();
+    };
+  }, [activeCode, applyServerView, pushToast, refreshSavedGames]);
+
+  // Authoritative server command sender with automatic 409 STALE_STATE reconciliation
+  const sendCommand = useCallback(
+    async (action: string, extra: Record<string, unknown> = {}) => {
+      const code = activeCodeRef.current;
+      if (!code) return;
+      const cur = stateRef.current;
+      const token = cur.actionTokens?.[action];
+      try {
+        const updated = await sendRoomCommand(code, {
+          action,
+          revision: cur.revision,
+          ...(token ? { actionToken: token } : {}),
+          ...extra,
+        });
+        applyServerView(updated);
+      } catch (err) {
+        if (err instanceof BlackjackApiError && err.state) {
+          applyServerView(err.state);
+          return;
+        }
+        if (err instanceof Error) {
+          pushToast({
+            title: "Action unavailable",
+            message: err.message,
+            icon: "triangle-exclamation",
+          });
+        }
+      }
+    },
+    [applyServerView, pushToast],
+  );
+
+  // =========================================================================
+  // Visual & Audio Event Reactions (Flights, Shuffle Flutter, SFX, Turn Chime)
+  // =========================================================================
+  const handleFlightComplete = useCallback((flightId: string) => {
+    completedFlightIdsRef.current.add(flightId);
+    if (completedFlightIdsRef.current.size > 64) {
+      const oldest = completedFlightIdsRef.current.values().next().value;
+      if (oldest) completedFlightIdsRef.current.delete(oldest);
+    }
+    setFlights((prev) => prev.filter((item) => item.id !== flightId));
+  }, []);
+
+  useEffect(() => {
+    const evt = state.lastEvent;
+    if (!evt || evt.id === seenEventIdRef.current) return;
+    seenEventIdRef.current = evt.id;
+
+    const nextCue = getPeerActionCueFromEvent(evt, mySeatId, state.mode);
+    if (nextCue) {
+      if (peerActionTimerRef.current !== null) {
+        window.clearTimeout(peerActionTimerRef.current);
+      }
+      setPeerActionCue(nextCue);
+      peerActionTimerRef.current = window.setTimeout(() => {
+        peerActionTimerRef.current = null;
+        setPeerActionCue(null);
+      }, getPeerActionCueDurationMs(nextCue.action, reducedMotion));
+    }
+
+    if (evt.kind === "stand") return;
+
+    if (evt.kind === "shuffle") {
+      if (reducedMotion) {
+        playTableSound("shuffle", sfxVolume, sfxMuted);
+      } else {
+        setShuffling(true);
+        window.setTimeout(
+          () => playTableSound("shuffle", sfxVolume, sfxMuted),
+          150,
+        );
+        window.setTimeout(() => setShuffling(false), 1520);
+      }
+      return;
+    }
+
+    if (evt.kind === "chip_bet") {
+      if (evt.amount) {
+        playTableSound("chip", sfxVolume, sfxMuted);
+        if (evt.seatId === mySeatId) {
+          setWagerPulseKey((k) => k + 1);
+        }
+      }
+      return;
+    }
+
+    if (
+      evt.kind === "deal_card" ||
+      evt.kind === "hit_card" ||
+      evt.kind === "dealer_hit" ||
+      evt.kind === "bust" ||
+      evt.kind === "split"
+    ) {
+      const hasCards =
+        (evt.cards && evt.cards.length > 0) || Boolean(evt.card && evt.cardId);
+      if (hasCards) {
+        playTableSound("deal", sfxVolume, sfxMuted);
+        const nextFlights = getFlightsFromEvent(
+          evt,
+          mySeatId,
+          reducedMotion,
+        ).filter((f) => !completedFlightIdsRef.current.has(f.id));
+        if (nextFlights.length > 0) {
+          setFlights((prev) => {
+            const existingIds = new Set(prev.map((item) => item.id));
+            const unique = nextFlights.filter((f) => !existingIds.has(f.id));
+            return unique.length > 0 ? [...prev.slice(-14), ...unique] : prev;
+          });
+        }
+      }
+      return;
+    }
+
+    if (evt.kind === "insurance_lost") {
+      const me = state.seats.find((s) => s.id === mySeatId);
+      if (me && me.insuranceBet > 0) {
+        pushToast({
+          title: "No Dealer Blackjack",
+          message: "Insurance bet collected — play continues.",
+          icon: "shield-check",
+        });
+      }
+      return;
+    }
+
+    if (evt.kind === "dealer_flip") {
+      playTableSound("flip", sfxVolume, sfxMuted);
+      if (!reducedMotion) {
+        setHoleCardFlipping(true);
+        if (holeFlipTimerRef.current !== null) {
+          window.clearTimeout(holeFlipTimerRef.current);
+        }
+        holeFlipTimerRef.current = window.setTimeout(() => {
+          holeFlipTimerRef.current = null;
+          setHoleCardFlipping(false);
+        }, 560);
+      }
+      return;
+    }
+
+    if (evt.kind === "blackjack" || evt.kind === "settle") {
+      const me = state.seats.find((s) => s.id === mySeatId);
+      if (me && me.hands.length > 0) {
+        const summary = summarizeSeatSettlement(me, state.dealer.cards);
+        if (summary) {
+          if (summary.status === "blackjack" || summary.totalNet > 0) {
+            playTableSound("win", sfxVolume, sfxMuted);
+          } else if (summary.totalNet < 0) {
+            playTableSound("loss", sfxVolume, sfxMuted);
+          } else {
+            playTableSound("push", sfxVolume, sfxMuted);
+          }
+        }
+      }
+      window.dispatchEvent(new CustomEvent(ACHIEVEMENT_UPDATED_EVENT));
+    }
+  }, [
+    state.lastEvent,
+    state.seats,
+    state.dealer.cards,
+    state.mode,
+    mySeatId,
+    sfxVolume,
+    sfxMuted,
+    reducedMotion,
+    pushToast,
+  ]);
+
+  useEffect(() => {
+    if (
+      state.phase !== "player_turn" &&
+      state.phase !== "dealer_turn" &&
+      peerActionCue !== null
+    ) {
+      if (peerActionTimerRef.current !== null) {
+        window.clearTimeout(peerActionTimerRef.current);
+        peerActionTimerRef.current = null;
+      }
+      setPeerActionCue(null);
+    }
+  }, [state.phase, peerActionCue]);
+
+  const unseenLastEvent =
+    state.lastEvent && state.lastEvent.id !== seenEventIdRef.current
+      ? state.lastEvent
+      : null;
+  const pendingPeerActionCue = getPeerActionCueFromEvent(
+    unseenLastEvent,
+    mySeatId,
+    state.mode,
+  );
+  const activePeerActionCue =
+    state.phase === "player_turn" || state.phase === "dealer_turn"
+      ? (pendingPeerActionCue ?? peerActionCue)
+      : null;
+
+  const activeSeat = state.seats[state.activeSeatIndex] ?? null;
+  const isSpectating = Boolean(state.spectating);
+  const isMyTurn =
+    !isSpectating &&
+    state.phase === "player_turn" &&
+    activeSeat?.id === mySeatId &&
+    !activePeerActionCue;
+
+  useEffect(() => {
+    const becameMyTurn = isMyTurn && !prevIsMyTurnRef.current;
+    prevIsMyTurnRef.current = isMyTurn;
+    if (becameMyTurn && options.turnSoundEnabled) {
+      turnSoundPlayerRef.current.play(
+        options.turnSoundChoice,
+        options.turnSoundVolume,
+      );
+    }
+  }, [
+    isMyTurn,
+    options.turnSoundEnabled,
+    options.turnSoundChoice,
+    options.turnSoundVolume,
+  ]);
+
+  const mySeat =
+    state.seats.find((s) => s.id === mySeatId) ?? state.seats[0];
+
+  const mySettlement = useMemo(() => {
+    if (state.phase !== "settled" || !mySeat) return null;
+    return summarizeSeatSettlement(mySeat, state.dealer.cards);
+  }, [state.phase, mySeat, state.dealer.cards]);
+
+  const lastRoundDelta = useMemo(() => {
+    if (!mySettlement) return null;
+    return {
+      key: state.roundNumber,
+      amount: mySettlement.totalNet,
+      tone: mySettlement.tone,
+      label: mySettlement.shortLabel,
+      headline: mySettlement.headline,
+      soloHeadline: mySettlement.soloHeadline,
+    };
+  }, [mySettlement, state.roundNumber]);
+
+  const peerSeats = useMemo(() => {
+    if (!mySeat) return state.seats;
+    const myIdx = state.seats.findIndex((s) => s.id === mySeat.id);
+    if (myIdx < 0) return state.seats.filter((s) => s.id !== mySeat.id);
+    const ordered: TableSeat[] = [];
+    for (let offset = 1; offset < state.seats.length; offset += 1) {
+      ordered.push(state.seats[(myIdx + offset) % state.seats.length]);
+    }
+    return ordered;
+  }, [state.seats, mySeat]);
+
+  const activeHand =
+    mySeat?.hands[mySeat.activeHandIndex] ?? mySeat?.hands[0] ?? null;
+
+  const canHit = isMyTurn && activeHand?.status === "active";
+  const canStand = isMyTurn && activeHand?.status === "active";
+  const canDouble =
+    isMyTurn && Boolean(mySeat && activeHand && canDoubleHand(mySeat, activeHand));
+  const canSplit =
+    isMyTurn && Boolean(mySeat && activeHand && canSplitHand(mySeat, activeHand));
+  const needsInsuranceDecision =
+    !isSpectating &&
+    state.phase === "insurance" &&
+    Boolean(mySeat && canTakeInsurance(mySeat, state));
+
+  const strategyRecommendation = useMemo(() => {
+    if (state.phase !== "player_turn" || !isMyTurn || !activeHand) return null;
+    return getBasicStrategyRecommendation(
+      activeHand.cards,
+      getDealerUpcard(state.dealer),
+      { canDouble, canSplit },
+    );
+  }, [state.phase, isMyTurn, activeHand, state.dealer, canDouble, canSplit]);
+
+  const isHoleCardFlipping =
+    holeCardFlipping ||
+    (!reducedMotion &&
+      state.lastEvent?.kind === "dealer_flip" &&
+      state.lastEvent.id !== seenEventIdRef.current);
+
+  const pendingFlights = getFlightsFromEvent(
+    unseenLastEvent,
+    mySeatId,
+    reducedMotion,
+  ).filter((f) => !completedFlightIdsRef.current.has(f.id));
+
+  const allFlights = useMemo(() => {
+    if (pendingFlights.length === 0) return flights;
+    const existingIds = new Set(flights.map((f) => f.id));
+    const extras = pendingFlights.filter((f) => !existingIds.has(f.id));
+    return extras.length > 0 ? [...flights, ...extras] : flights;
+  }, [flights, pendingFlights]);
+
+  const flyingCardIds = useMemo(
+    () => new Set(allFlights.map((f) => f.id)),
+    [allFlights],
+  );
+
+  const connectedPeers = useMemo(
+    () => state.seats.filter((s) => !s.isBot).length,
+    [state.seats],
+  );
+
+  // Action handlers exposed to TablePage
+  const addChip = useCallback(
+    (amount: number) => {
+      void sendCommand("add_chip", { amount });
+    },
+    [sendCommand],
+  );
+
+  const clearBet = useCallback(() => {
+    void sendCommand("clear_bet");
+  }, [sendCommand]);
+
+  const rebet = useCallback(() => {
+    void sendCommand("rebet", { amount: mySeat?.lastBet || 50 });
+  }, [sendCommand, mySeat?.lastBet]);
+
+  const lockBet = useCallback(() => {
+    void sendCommand("lock_bet");
+  }, [sendCommand]);
+
+  const performAction = useCallback(
+    (action: PlayerActionType) => {
+      void sendCommand(action);
+    },
+    [sendCommand],
+  );
+
+  const nextRound = useCallback(
+    (autoRebet = false) => {
+      void sendCommand("next_round", { autoRebet });
+    },
+    [sendCommand],
+  );
+
+  const rebuy = useCallback(
+    (amount = startingBankroll || 1000) => {
+      void sendCommand("rebuy", { amount }).then(() => {
+        pushToast({
+          title: "Bankroll topped up",
+          message: `Added $${amount.toLocaleString()} to your parlor stack.`,
+          icon: "coins",
+        });
+      });
+    },
+    [sendCommand, startingBankroll, pushToast],
+  );
+
+  const retry = useCallback(() => {
+    setLoadError("");
+    setRetryCount((n) => n + 1);
+  }, []);
+
+  return {
+    state,
+    loading,
+    loadError,
+    retry,
+    mySeat,
+    peerSeats,
+    activeSeat,
+    activeHand,
+    isMyTurn,
+    canHit,
+    canStand,
+    canDouble,
+    canSplit,
+    needsInsuranceDecision,
+    strategyRecommendation,
+    connectedPeers,
+    shuffling,
+    holeCardFlipping: isHoleCardFlipping,
+    peerActionCue: activePeerActionCue,
+    flights: allFlights,
+    flyingCardIds,
+    wagerPulseKey,
+    lastRoundDelta,
+    reducedMotion,
+    handleFlightComplete,
+    addChip,
+    clearBet,
+    rebet,
+    lockBet,
+    performAction,
+    nextRound,
+    rebuy,
+  };
+}

@@ -1,0 +1,2 @@
+CREATE ROLE blackjack_runtime LOGIN PASSWORD 'split-blackjack-local' NOSUPERUSER NOCREATEDB NOCREATEROLE NOINHERIT;
+GRANT USAGE ON SCHEMA public TO blackjack_runtime;

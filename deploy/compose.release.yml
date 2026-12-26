@@ -1,0 +1,50 @@
+# Overlay for Cards' disposable pinned-image PostgreSQL rehearsal.
+x-blackjack-env: &blackjack-env
+  BLACKJACK_DATABASE_URL: postgresql://blackjack_runtime:split-blackjack-local@db:5432/${SPLIT_DATABASE_NAME}${SPLIT_DATABASE_OPTIONS:-}
+  BLACKJACK_SECRET_KEY: ${SPLIT_BLACKJACK_SECRET:?}
+  CARDS_PUBLIC_URL: ${SPLIT_PUBLIC_URL:?}
+  CORS_ORIGINS: ${SPLIT_PUBLIC_URL:?}
+  CARDS_ACCOUNTS_URL: http://accounts:5001
+  CARDS_SERVICE_ID: blackjack-game
+  CARDS_SERVICE_TOKEN: ${SPLIT_BLACKJACK_READ:?}
+  CARDS_GAME_ACCOUNT_TOKENS: '{"blackjack":"${SPLIT_BLACKJACK_CALLBACK:?}"}'
+services:
+  db:
+    volumes:
+      - ${SPLIT_BLACKJACK_DIR}/roles.sql:/docker-entrypoint-initdb.d/03-blackjack.sql:ro
+  accounts:
+    environment:
+      CARDS_INTERNAL_CLIENTS: >-
+        {"hearts-game":{"token":"${SPLIT_HEARTS_READ}","scopes":["sessions.validate","profiles.read"]},"euchre-game":{"token":"${SPLIT_EUCHRE_READ}","scopes":["sessions.validate","profiles.read"]},"golf-game":{"token":"${SPLIT_GOLF_READ}","scopes":["sessions.validate","profiles.read"]},"handandfoot-game":{"token":"${SPLIT_HANDANDFOOT_READ}","scopes":["sessions.validate","profiles.read"]},"blackjack-game":{"token":"${SPLIT_BLACKJACK_READ}","scopes":["sessions.validate","profiles.read"]}}
+      CARDS_GAME_SERVICES: >-
+        {"hearts":{"url":"http://hearts:5001","token":"${SPLIT_HEARTS_CALLBACK}"},"euchre":{"url":"http://euchre:5002","token":"${SPLIT_EUCHRE_CALLBACK}"},"golf":{"url":"http://golf:5003","token":"${SPLIT_GOLF_CALLBACK}"},"handandfoot":{"url":"http://handandfoot:5104","token":"${SPLIT_HANDANDFOOT_CALLBACK}"},"blackjack":{"url":"http://blackjack:5105","token":"${SPLIT_BLACKJACK_CALLBACK}"}}
+  blackjack-migrate:
+    image: ${BLACKJACK_IMAGE:?}
+    environment:
+      <<: *blackjack-env
+      BLACKJACK_DATABASE_URL: postgresql://migrator:split-migration-local@db:5432/${SPLIT_DATABASE_NAME}${SPLIT_DATABASE_OPTIONS:-}
+    command: [python, -m, blackjack_server.schema, upgrade]
+    depends_on:
+      handandfoot-grants: {condition: service_completed_successfully}
+  blackjack-grants:
+    image: postgres:18-alpine
+    environment:
+      PGPASSWORD: split-migration-local
+      PGOPTIONS: ${SPLIT_PGOPTIONS:-}
+    volumes: ["${SPLIT_BLACKJACK_DIR}/grants.sql:/blackjack-grants.sql:ro"]
+    command: [psql, -h, db, -U, migrator, -d, "${SPLIT_DATABASE_NAME}", -f, /blackjack-grants.sql]
+    depends_on:
+      blackjack-migrate: {condition: service_completed_successfully}
+  blackjack:
+    image: ${BLACKJACK_IMAGE:?}
+    environment: *blackjack-env
+    depends_on:
+      blackjack-grants: {condition: service_completed_successfully}
+  blackjack-web:
+    image: ${BLACKJACK_WEB_IMAGE:?}
+  gateway:
+    volumes:
+      - ${SPLIT_BLACKJACK_PROXY_FILE:?}:/etc/nginx/cards-proxy.conf:ro
+    depends_on:
+      blackjack: {condition: service_healthy}
+      blackjack-web: {condition: service_healthy}

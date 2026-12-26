@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Link } from "react-router-dom";
 import { ButtonLink } from "../components/Buttons";
 import { Icon } from "../components/Icon";
@@ -7,7 +8,11 @@ import { useApp } from "../context/AppContext";
 import "../styles/play.css";
 
 export function Play() {
-  const { savedGames, concedeSavedGame, restoreSampleGames } = useApp();
+  const { savedGames, refreshSavedGames, concedeSavedGame } = useApp();
+
+  useEffect(() => {
+    void refreshSavedGames();
+  }, [refreshSavedGames]);
 
   return (
     <section className="page play-page">
@@ -19,8 +24,8 @@ export function Play() {
             <Icon name="crown-solid" size={32} className="play-choice-icon" />
             <span className="play-choice-title">Create Game</span>
             <span className="play-choice-desc">
-              Deal a solo practice shoe against the house or host a private
-              friends table.
+              Deal a solo shoe against the house or host a private friends
+              table.
             </span>
           </Link>
 
@@ -34,19 +39,36 @@ export function Play() {
           </Link>
         </div>
 
-        <InProgressGames games={savedGames} onConcede={concedeSavedGame} />
+        <Link
+          to="/table?mode=practice"
+          className="play-choice play-practice-banner"
+        >
+          <Icon
+            name="graduation-cap"
+            size={24}
+            className="play-choice-icon play-practice-icon"
+          />
+          <span className="play-practice-copy">
+            <span className="play-choice-title play-practice-title">
+              Strategy Practice
+            </span>
+            <span className="play-choice-desc play-practice-desc">
+              Drill two-card basic strategy decisions and build your streak.
+            </span>
+          </span>
+          <Icon
+            name="chevron-right"
+            size={16}
+            className="play-practice-chevron"
+          />
+        </Link>
 
-        {savedGames.length === 0 && (
-          <div className="play-restore-wrap">
-            <button
-              type="button"
-              className="play-restore-btn"
-              onClick={restoreSampleGames}
-            >
-              Restore sample saved tables
-            </button>
-          </div>
-        )}
+        <InProgressGames
+          games={savedGames}
+          onConcede={(id) => {
+            void concedeSavedGame(id);
+          }}
+        />
 
         <div className="play-footer">
           <ButtonLink to="/" label="Home" />

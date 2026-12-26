@@ -1,87 +1,77 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import {
   useLocation,
   useNavigate,
   useParams,
   useSearchParams,
 } from "react-router-dom";
-import { Button } from "../components/Buttons";
+import { AnimatedCurrency } from "../components/AnimatedNumber";
+import { Button, ButtonLink } from "../components/Buttons";
 import { Card } from "../components/Card";
+import { CardFlightLayer } from "../components/CardFlightLayer";
+import { FlipCard } from "../components/FlipCard";
 import { Icon, ProfileIconSvg } from "../components/Icon";
+import { PageTitle } from "../components/PageTitle";
+import { StrategyPracticeBoard } from "../components/StrategyPracticeBoard";
 import { useApp } from "../context/AppContext";
-import type { PlayingCardData, TableScenarioId } from "../lib/mockData";
+import {
+  CHIP_DENOMINATIONS,
+  evaluateDealerVisible,
+  evaluateHand,
+  formatCardShort,
+  formatCurrency,
+  formatSignedCurrency,
+  getDealerUpcard,
+  MIN_BET,
+  summarizeSeatSettlement,
+} from "../game/engine";
+import {
+  DEALER_UPCARDS,
+  HARD_STRATEGY,
+  PAIR_STRATEGY,
+  SOFT_STRATEGY,
+  type StrategyTabId,
+} from "../game/strategy";
+import type {
+  PastBetEntry,
+  PlayerHand,
+  PlayingCardData,
+  TableSeat,
+} from "../game/types";
+import { useBlackjackTable } from "../hooks/useBlackjackTable";
+import { useCardSlideFlip } from "../hooks/useCardSlideFlip";
+import { useInactivityNudge } from "../hooks/useInactivityNudge";
+import {
+  seatOffset,
+  useMobileSeatCarousel,
+} from "../hooks/useMobileSeatCarousel";
+import { useTwentyOneCelebration } from "../hooks/useTwentyOneCelebration";
+import { normalizeCardBack, type CardBackId } from "../lib/cardBacks";
+import { computeAdaptiveOverlapPx } from "../lib/cardFanLayout";
+import type { ServerRoomView } from "../lib/blackjackApi";
 import type { CreateTableRouteState, TableMode } from "./CreateGame";
 import "../styles/table.css";
 
-interface SkeletonHand {
-  id: string;
-  label: string;
-  cards: readonly PlayingCardData[];
-  totalLabel: string;
-  wager: number;
-  active?: boolean;
-  winner?: boolean;
-  payoutLabel?: string;
-}
-
-interface SkeletonState {
-  id: TableScenarioId;
-  tabLabel: string;
-  dealerCards: readonly PlayingCardData[];
-  dealerScoreLabel: string;
-  hands: readonly SkeletonHand[];
-  coachTip: string;
-  canSplit: boolean;
-  canDouble: boolean;
-}
-
 type QuadrantPopover = "strategy" | "menu";
 type TableOverlay = QuadrantPopover | "past-bets" | "rules" | null;
-type StrategyTabId = "hard" | "soft" | "pairs";
-type StratCode = "H" | "S" | "D" | "P";
-
-interface StrategyRow {
-  hand: string;
-  moves: readonly StratCode[];
-}
-
-interface PastBetEntry {
-  handNumber: number;
-  status: "win" | "blackjack" | "loss" | "push" | "active";
-  yourCards: string;
-  dealerCards: string;
-  bet: number;
-  betNote?: string;
-  net: number | null;
-  outcomeLabel: string;
-}
-
-type PeerSeatId = "claire" | "marcus" | "luna" | "theo" | "nora";
-type ActiveSeatId = "self" | PeerSeatId;
 type PeerStatusTone = "default" | "gold" | "success" | "danger" | "muted";
-
-interface PeerSeatSnapshot {
-  id: PeerSeatId;
-  name: string;
-  displayName: string;
-  iconKey: string;
-  bankroll: number;
-  wager: number;
-  showBet: boolean;
-  cards: readonly PlayingCardData[];
-  statusLabel?: string;
-  statusTone?: PeerStatusTone;
-  statusTitle?: string;
-}
 
 export interface PlayerSeatBadgeProps {
   name: string;
   iconKey?: string;
+  isBot?: boolean;
   bankroll: number;
   wager?: number;
   showBet?: boolean;
   active?: boolean;
   compact?: boolean;
+  liveHuman?: boolean;
   onClick?: () => void;
   title?: string;
 }
@@ -89,11 +79,13 @@ export interface PlayerSeatBadgeProps {
 export function PlayerSeatBadge({
   name,
   iconKey,
+  isBot = false,
   bankroll,
   wager = 0,
   showBet = false,
   active = false,
   compact = false,
+  liveHuman = false,
   onClick,
   title,
 }: PlayerSeatBadgeProps) {
@@ -106,18 +98,29 @@ export function PlayerSeatBadge({
     <>
       <span className="player-seat-turn-ring" aria-hidden="true" />
       <span className="player-seat-name">
-        <ProfileIconSvg
-          iconKey={iconKey}
-          size={compact ? 13 : 15}
-          className="player-seat-icon"
-        />
+        {isBot ? (
+          <Icon
+            name="robot"
+            size={compact ? 13 : 15}
+            className="player-seat-icon"
+          />
+        ) : (
+          <ProfileIconSvg
+            iconKey={iconKey}
+            size={compact ? 13 : 15}
+            className="player-seat-icon"
+          />
+        )}
         <span className="player-seat-name-text" title={name}>
           {name}
         </span>
+        {liveHuman && (
+          <span className="player-seat-live-dot" title="Live player" />
+        )}
       </span>
       <span className="player-seat-meta">
         <strong className="player-seat-bankroll">
-          ${bankroll.toLocaleString()}
+          <AnimatedCurrency value={bankroll} />
         </strong>
         {hasVisibleBet && (
           <>
@@ -125,7 +128,7 @@ export function PlayerSeatBadge({
               |
             </span>
             <span className="player-seat-bet">
-              ${wager.toLocaleString()} bet
+              {formatCurrency(wager)} bet
             </span>
           </>
         )}
@@ -160,413 +163,17 @@ export function PlayerSeatBadge({
   );
 }
 
-const ONLINE_PEER_SEATS: Record<TableScenarioId, readonly PeerSeatSnapshot[]> =
-  {
-    betting: [
-      {
-        id: "claire",
-        name: "claire",
-        displayName: "Claire",
-        iconKey: "cat",
-        bankroll: 980,
-        wager: 25,
-        showBet: true,
-        cards: [],
-      },
-      {
-        id: "marcus",
-        name: "marcus",
-        displayName: "Marcus",
-        iconKey: "owl",
-        bankroll: 1420,
-        wager: 100,
-        showBet: false,
-        cards: [],
-      },
-      {
-        id: "luna",
-        name: "luna",
-        displayName: "Luna",
-        iconKey: "moon",
-        bankroll: 2150,
-        wager: 50,
-        showBet: true,
-        cards: [],
-      },
-      {
-        id: "theo",
-        name: "theo",
-        displayName: "Theo",
-        iconKey: "mug-hot",
-        bankroll: 740,
-        wager: 25,
-        showBet: true,
-        cards: [],
-      },
-      {
-        id: "nora",
-        name: "nora",
-        displayName: "Nora",
-        iconKey: "clover",
-        bankroll: 1680,
-        wager: 50,
-        showBet: false,
-        cards: [],
-      },
-    ],
-    playing: [
-      {
-        id: "claire",
-        name: "claire",
-        displayName: "Claire",
-        iconKey: "cat",
-        bankroll: 980,
-        wager: 25,
-        showBet: true,
-        cards: [
-          { id: "pl-claire-1", rank: "K", suit: "diamonds" },
-          { id: "pl-claire-2", rank: "Q", suit: "clubs" },
-        ],
-        statusLabel: "20",
-        statusTone: "default",
-      },
-      {
-        id: "marcus",
-        name: "marcus",
-        displayName: "Marcus",
-        iconKey: "owl",
-        bankroll: 1420,
-        wager: 100,
-        showBet: true,
-        cards: [
-          { id: "pl-marcus-1", rank: "A", suit: "clubs" },
-          { id: "pl-marcus-2", rank: "6", suit: "diamonds" },
-        ],
-        statusLabel: "Soft 17",
-        statusTone: "default",
-      },
-      {
-        id: "luna",
-        name: "luna",
-        displayName: "Luna",
-        iconKey: "moon",
-        bankroll: 2150,
-        wager: 50,
-        showBet: true,
-        cards: [
-          { id: "pl-luna-1", rank: "A", suit: "hearts" },
-          { id: "pl-luna-2", rank: "J", suit: "spades" },
-        ],
-        statusLabel: "21!",
-        statusTone: "gold",
-      },
-      {
-        id: "theo",
-        name: "theo",
-        displayName: "Theo",
-        iconKey: "mug-hot",
-        bankroll: 740,
-        wager: 25,
-        showBet: true,
-        cards: [
-          { id: "pl-theo-1", rank: "10", suit: "hearts" },
-          { id: "pl-theo-2", rank: "6", suit: "spades" },
-          { id: "pl-theo-3", rank: "8", suit: "diamonds" },
-        ],
-        statusLabel: "Bust",
-        statusTone: "danger",
-      },
-      {
-        id: "nora",
-        name: "nora",
-        displayName: "Nora",
-        iconKey: "clover",
-        bankroll: 1680,
-        wager: 50,
-        showBet: true,
-        cards: [
-          { id: "pl-nora-1", rank: "9", suit: "spades" },
-          { id: "pl-nora-2", rank: "10", suit: "clubs" },
-        ],
-        statusLabel: "19",
-        statusTone: "default",
-      },
-    ],
-    split: [
-      {
-        id: "claire",
-        name: "claire",
-        displayName: "Claire",
-        iconKey: "cat",
-        bankroll: 980,
-        wager: 25,
-        showBet: true,
-        cards: [
-          { id: "sp-claire-1", rank: "J", suit: "hearts" },
-          { id: "sp-claire-2", rank: "9", suit: "diamonds" },
-        ],
-        statusLabel: "19",
-        statusTone: "default",
-      },
-      {
-        id: "marcus",
-        name: "marcus",
-        displayName: "Marcus",
-        iconKey: "owl",
-        bankroll: 1320,
-        wager: 100,
-        showBet: true,
-        cards: [
-          { id: "sp-marcus-1", rank: "5", suit: "spades" },
-          { id: "sp-marcus-2", rank: "6", suit: "diamonds" },
-          { id: "sp-marcus-3", rank: "8", suit: "clubs" },
-        ],
-        statusLabel: "19",
-        statusTone: "default",
-      },
-      {
-        id: "luna",
-        name: "luna",
-        displayName: "Luna",
-        iconKey: "moon",
-        bankroll: 2150,
-        wager: 50,
-        showBet: true,
-        cards: [
-          { id: "sp-luna-1", rank: "A", suit: "diamonds" },
-          { id: "sp-luna-2", rank: "7", suit: "clubs" },
-        ],
-        statusLabel: "Soft 18",
-        statusTone: "default",
-      },
-      {
-        id: "theo",
-        name: "theo",
-        displayName: "Theo",
-        iconKey: "mug-hot",
-        bankroll: 740,
-        wager: 25,
-        showBet: true,
-        cards: [
-          { id: "sp-theo-1", rank: "Q", suit: "spades" },
-          { id: "sp-theo-2", rank: "K", suit: "hearts" },
-        ],
-        statusLabel: "20",
-        statusTone: "default",
-      },
-      {
-        id: "nora",
-        name: "nora",
-        displayName: "Nora",
-        iconKey: "clover",
-        bankroll: 1680,
-        wager: 50,
-        showBet: true,
-        cards: [
-          { id: "sp-nora-1", rank: "9", suit: "clubs" },
-          { id: "sp-nora-2", rank: "5", suit: "diamonds" },
-          { id: "sp-nora-3", rank: "10", suit: "hearts" },
-        ],
-        statusLabel: "Bust",
-        statusTone: "danger",
-      },
-    ],
-    result: [
-      {
-        id: "claire",
-        name: "claire",
-        displayName: "Claire",
-        iconKey: "cat",
-        bankroll: 1055,
-        wager: 50,
-        showBet: true,
-        cards: [
-          { id: "rs-claire-1", rank: "K", suit: "diamonds" },
-          { id: "rs-claire-2", rank: "Q", suit: "clubs" },
-        ],
-        statusLabel: "+$50",
-        statusTone: "success",
-        statusTitle: "20 · Win +$50",
-      },
-      {
-        id: "marcus",
-        name: "marcus",
-        displayName: "Marcus",
-        iconKey: "owl",
-        bankroll: 1670,
-        wager: 100,
-        showBet: true,
-        cards: [
-          { id: "rs-marcus-1", rank: "A", suit: "clubs" },
-          { id: "rs-marcus-2", rank: "J", suit: "spades" },
-        ],
-        statusLabel: "+$150 3:2",
-        statusTone: "gold",
-        statusTitle: "Natural 21 · Paid 3:2",
-      },
-      {
-        id: "luna",
-        name: "luna",
-        displayName: "Luna",
-        iconKey: "moon",
-        bankroll: 2200,
-        wager: 50,
-        showBet: true,
-        cards: [
-          { id: "rs-luna-1", rank: "9", suit: "hearts" },
-          { id: "rs-luna-2", rank: "9", suit: "diamonds" },
-        ],
-        statusLabel: "Push",
-        statusTone: "muted",
-        statusTitle: "18 · Push",
-      },
-      {
-        id: "theo",
-        name: "theo",
-        displayName: "Theo",
-        iconKey: "mug-hot",
-        bankroll: 715,
-        wager: 25,
-        showBet: true,
-        cards: [
-          { id: "rs-theo-1", rank: "10", suit: "hearts" },
-          { id: "rs-theo-2", rank: "6", suit: "spades" },
-          { id: "rs-theo-3", rank: "8", suit: "diamonds" },
-        ],
-        statusLabel: "−$25",
-        statusTone: "danger",
-        statusTitle: "Bust · −$25",
-      },
-      {
-        id: "nora",
-        name: "nora",
-        displayName: "Nora",
-        iconKey: "clover",
-        bankroll: 1780,
-        wager: 50,
-        showBet: true,
-        cards: [
-          { id: "rs-nora-1", rank: "9", suit: "spades" },
-          { id: "rs-nora-2", rank: "10", suit: "clubs" },
-        ],
-        statusLabel: "+$50",
-        statusTone: "success",
-        statusTitle: "19 · Win +$50",
-      },
-    ],
-  };
-
-const CHIP_DENOMINATIONS = [5, 25, 100, 500] as const;
-
-const STATE_TABS: readonly { id: TableScenarioId; label: string }[] = [
-  { id: "betting", label: "Betting" },
-  { id: "playing", label: "Your Turn" },
-  { id: "split", label: "Split Hands" },
-  { id: "result", label: "Round Result" },
-];
-
 const STRATEGY_TABS: readonly { id: StrategyTabId; label: string }[] = [
   { id: "hard", label: "Hard Totals" },
   { id: "soft", label: "Soft Totals" },
   { id: "pairs", label: "Pairs" },
 ];
 
-const DEALER_UPCARDS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "A"] as const;
-
-// Accurate 6-Deck H17 (Dealer Hits Soft 17) Basic Strategy
-const HARD_STRATEGY: readonly StrategyRow[] = [
-  { hand: "18+", moves: ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"] },
-  { hand: "17", moves: ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"] },
-  { hand: "16", moves: ["S", "S", "S", "S", "S", "H", "H", "H", "H", "H"] },
-  { hand: "15", moves: ["S", "S", "S", "S", "S", "H", "H", "H", "H", "H"] },
-  { hand: "13–14", moves: ["S", "S", "S", "S", "S", "H", "H", "H", "H", "H"] },
-  { hand: "12", moves: ["H", "H", "S", "S", "S", "H", "H", "H", "H", "H"] },
-  { hand: "11", moves: ["D", "D", "D", "D", "D", "D", "D", "D", "D", "D"] },
-  { hand: "10", moves: ["D", "D", "D", "D", "D", "D", "D", "D", "H", "H"] },
-  { hand: "9", moves: ["H", "D", "D", "D", "D", "H", "H", "H", "H", "H"] },
-  { hand: "8 or less", moves: ["H", "H", "H", "H", "H", "H", "H", "H", "H", "H"] },
-];
-
-const SOFT_STRATEGY: readonly StrategyRow[] = [
-  { hand: "A,9", moves: ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"] },
-  { hand: "A,8", moves: ["S", "S", "S", "S", "D", "S", "S", "S", "S", "S"] },
-  { hand: "A,7", moves: ["D", "D", "D", "D", "D", "S", "S", "H", "H", "H"] },
-  { hand: "A,6", moves: ["H", "D", "D", "D", "D", "H", "H", "H", "H", "H"] },
-  { hand: "A,4–A,5", moves: ["H", "H", "D", "D", "D", "H", "H", "H", "H", "H"] },
-  { hand: "A,2–A,3", moves: ["H", "H", "H", "D", "D", "H", "H", "H", "H", "H"] },
-];
-
-const PAIR_STRATEGY: readonly StrategyRow[] = [
-  { hand: "A,A", moves: ["P", "P", "P", "P", "P", "P", "P", "P", "P", "P"] },
-  { hand: "10,10", moves: ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"] },
-  { hand: "9,9", moves: ["P", "P", "P", "P", "P", "S", "P", "P", "S", "S"] },
-  { hand: "8,8", moves: ["P", "P", "P", "P", "P", "P", "P", "P", "P", "P"] },
-  { hand: "7,7", moves: ["P", "P", "P", "P", "P", "P", "H", "H", "H", "H"] },
-  { hand: "6,6", moves: ["P", "P", "P", "P", "P", "H", "H", "H", "H", "H"] },
-  { hand: "5,5", moves: ["D", "D", "D", "D", "D", "D", "D", "D", "H", "H"] },
-  { hand: "4,4", moves: ["H", "H", "H", "P", "P", "H", "H", "H", "H", "H"] },
-  { hand: "2,2–3,3", moves: ["P", "P", "P", "P", "P", "P", "H", "H", "H", "H"] },
-];
-
-const RECENT_PAST_BETS: readonly PastBetEntry[] = [
-  {
-    handNumber: 12,
-    status: "blackjack",
-    yourCards: "A♠ K♥ · 21",
-    dealerCards: "10♣ 8♦ · 18",
-    bet: 50,
-    net: 75,
-    outcomeLabel: "Natural 21",
-  },
-  {
-    handNumber: 11,
-    status: "win",
-    yourCards: "6♣ 5♦ 9♠ · 20",
-    dealerCards: "Q♥ 9♣ · 19",
-    bet: 100,
-    betNote: "Doubled",
-    net: 100,
-    outcomeLabel: "Win",
-  },
-  {
-    handNumber: 10,
-    status: "loss",
-    yourCards: "10♦ 6♣ 9♥ · Bust",
-    dealerCards: "J♠ 7♦ · 17",
-    bet: 50,
-    net: -50,
-    outcomeLabel: "Loss",
-  },
-  {
-    handNumber: 9,
-    status: "push",
-    yourCards: "J♣ 8♠ · 18",
-    dealerCards: "10♥ 8♣ · 18",
-    bet: 50,
-    net: 0,
-    outcomeLabel: "Push",
-  },
-];
-
-const BASE_HANDS_PLAYED = 12;
-
-function isValidScenario(value: string | null): value is TableScenarioId {
-  return (
-    value === "betting" ||
-    value === "playing" ||
-    value === "split" ||
-    value === "result"
-  );
-}
+const SPARKLE_PATH =
+  "M12 0L14.5 9.5L24 12L14.5 14.5L12 24L9.5 14.5L0 12L9.5 9.5Z";
 
 function isQuadrantPopover(overlay: TableOverlay): overlay is QuadrantPopover {
   return overlay === "strategy" || overlay === "menu";
-}
-
-function formatSignedCurrency(amount: number): string {
-  if (amount > 0) return `+$${amount.toLocaleString()}`;
-  if (amount < 0) return `−$${Math.abs(amount).toLocaleString()}`;
-  return "$0";
 }
 
 function modeDisplayLabel(mode: TableMode): string {
@@ -575,173 +182,474 @@ function modeDisplayLabel(mode: TableMode): string {
   return "Solo vs Dealer";
 }
 
-function buildSkeletonStates(
-  activeWager: number,
-): Record<TableScenarioId, SkeletonState> {
-  const safeBet = activeWager > 0 ? activeWager : 50;
-  const blackjackWin = Math.round(safeBet * 1.5);
+function peerStatusForSeat(
+  seat: TableSeat,
+  phase: string,
+  dealerCards: readonly PlayingCardData[],
+): { label: string; tone: PeerStatusTone; title: string } | null {
+  if (seat.hands.length === 0) {
+    if (phase === "betting" && seat.betLocked && seat.bet > 0) {
+      return {
+        label: "Bet Locked",
+        tone: "muted",
+        title: `${seat.displayName} bet ${formatCurrency(seat.bet)}`,
+      };
+    }
+    return null;
+  }
 
+  // Wait until at least one card has been dealt before showing a numeric total
+  const dealtCards = seat.hands.reduce((sum, h) => sum + h.cards.length, 0);
+  if (dealtCards === 0) return null;
+
+  if (phase === "settled") {
+    const summary = summarizeSeatSettlement(seat, dealerCards);
+    if (!summary) return null;
+    if (summary.status === "blackjack") {
+      return {
+        label: `${formatSignedCurrency(summary.totalNet)} 3:2`,
+        tone: "gold",
+        title: summary.headline,
+      };
+    }
+    if (summary.totalNet > 0) {
+      return {
+        label: formatSignedCurrency(summary.totalNet),
+        tone: "success",
+        title: summary.headline,
+      };
+    }
+    if (summary.totalNet < 0) {
+      return {
+        label: formatSignedCurrency(summary.totalNet),
+        tone: "danger",
+        title: summary.headline,
+      };
+    }
+    return {
+      label: summary.shortLabel,
+      tone: "muted",
+      title: summary.headline,
+    };
+  }
+
+  if (seat.hands.length > 1) {
+    const totals = seat.hands.map((h) => {
+      const e = evaluateHand(h.cards, h.isSplit);
+      return e.isBust ? "Bust" : String(e.total);
+    });
+    return {
+      label: totals.join(" · "),
+      tone: "default",
+      title: `${seat.displayName} split: ${totals.join(" / ")}`,
+    };
+  }
+
+  const hand = seat.hands[0];
+  const ev = evaluateHand(hand.cards, hand.isSplit);
+
+  if (ev.isBlackjack) {
+    return { label: "21!", tone: "gold", title: "Natural 21" };
+  }
+  if (ev.isBust) {
+    return { label: "Bust", tone: "danger", title: `Busted with ${ev.total}` };
+  }
+  if (hand.isDoubled) {
+    return {
+      label: `${ev.total} · 2×`,
+      tone: "default",
+      title: `Doubled to ${ev.total}`,
+    };
+  }
   return {
-    betting: {
-      id: "betting",
-      tabLabel: "Betting",
-      dealerCards: [],
-      dealerScoreLabel: "",
-      hands: [],
-      coachTip:
-        "Basic Strategy (6-Deck H17): Keep flat unit wagers around 2–5% of your bankroll for steady, low-variance shoes.",
-      canSplit: false,
-      canDouble: false,
-    },
-    playing: {
-      id: "playing",
-      tabLabel: "Your Turn",
-      dealerCards: [
-        { id: "d-10s", rank: "10", suit: "spades" },
-        { id: "d-hole", rank: "8", suit: "diamonds", faceDown: true },
-      ],
-      dealerScoreLabel: "Showing 10",
-      hands: [
-        {
-          id: "main",
-          label: "Your Hand",
-          cards: [
-            { id: "p-9h", rank: "9", suit: "hearts" },
-            { id: "p-7c", rank: "7", suit: "clubs" },
-          ],
-          totalLabel: "16",
-          wager: safeBet,
-          active: true,
-        },
-      ],
-      coachTip:
-        "Basic Strategy (6-Deck H17): Hit hard 16 against a dealer 10.",
-      canSplit: false,
-      canDouble: true,
-    },
-    split: {
-      id: "split",
-      tabLabel: "Split Hands",
-      dealerCards: [
-        { id: "sd-10c", rank: "10", suit: "clubs" },
-        { id: "sd-hole", rank: "7", suit: "hearts", faceDown: true },
-      ],
-      dealerScoreLabel: "Showing 10",
-      hands: [
-        {
-          id: "split-1",
-          label: "Hand 1",
-          cards: [
-            { id: "sp-8s", rank: "8", suit: "spades" },
-            { id: "sp-kd", rank: "K", suit: "diamonds" },
-          ],
-          totalLabel: "18",
-          wager: safeBet,
-          active: false,
-        },
-        {
-          id: "split-2",
-          label: "Hand 2 · Active",
-          cards: [
-            { id: "sp-8h", rank: "8", suit: "hearts" },
-            { id: "sp-3c", rank: "3", suit: "clubs" },
-          ],
-          totalLabel: "11",
-          wager: safeBet,
-          active: true,
-        },
-      ],
-      coachTip:
-        "Basic Strategy (6-Deck H17): Double Down on hard 11 against dealer 10.",
-      canSplit: false,
-      canDouble: true,
-    },
-    result: {
-      id: "result",
-      tabLabel: "Round Result",
-      dealerCards: [
-        { id: "rd-10s", rank: "10", suit: "spades" },
-        { id: "rd-8d", rank: "8", suit: "diamonds" },
-      ],
-      dealerScoreLabel: "18",
-      hands: [
-        {
-          id: "main",
-          label: "Your Hand",
-          cards: [
-            { id: "rp-as", rank: "A", suit: "spades" },
-            { id: "rp-kh", rank: "K", suit: "hearts" },
-          ],
-          totalLabel: "Natural 21!",
-          wager: safeBet,
-          winner: true,
-          payoutLabel: `+$${blackjackWin.toLocaleString()} (3:2)`,
-        },
-      ],
-      coachTip:
-        "Natural 21 settles immediately at 3:2 whenever the dealer does not also hold Blackjack.",
-      canSplit: false,
-      canDouble: false,
-    },
+    label: ev.label,
+    tone: "default",
+    title: `${seat.displayName}: ${ev.label}`,
   };
 }
 
-export function TablePage() {
+function handOutcomeBadge(hand: PlayerHand): {
+  label: string;
+  tone: "gold" | "success" | "danger" | "muted";
+} | null {
+  if (!hand.outcome) return null;
+  const net = hand.net ?? 0;
+  switch (hand.outcome) {
+    case "blackjack":
+      return {
+        label: `${formatSignedCurrency(net)} (3:2)`,
+        tone: "gold",
+      };
+    case "win":
+      return {
+        label: `${formatSignedCurrency(net)}`,
+        tone: "success",
+      };
+    case "push":
+      return { label: "Push", tone: "muted" };
+    case "bust":
+      return {
+        label: `${formatSignedCurrency(net)}`,
+        tone: "danger",
+      };
+    case "loss":
+      return {
+        label: `${formatSignedCurrency(net)}`,
+        tone: "danger",
+      };
+  }
+}
+
+type ScorePillTone =
+  | "default"
+  | "active"
+  | "gold"
+  | "success"
+  | "danger"
+  | "muted";
+
+/**
+ * Shared smooth horizontal expand/shrink score pill (zero opacity fade).
+ * Used for Dealer, Player, and Online Peer score/status pills so every pill
+ * grows cleanly from 0px, resizes smoothly when text changes, and shrinks
+ * back into nothing when cleared.
+ */
+function AnimatedScorePill({
+  label,
+  tone = "default",
+  variant = "player",
+  title,
+}: {
+  label: string;
+  tone?: ScorePillTone;
+  variant?: "dealer" | "player" | "peer";
+  title?: string;
+}) {
+  const open = label.length > 0;
+  const textRef = useRef<HTMLSpanElement>(null);
+  const [renderedLabel, setRenderedLabel] = useState(label);
+  const [renderedTone, setRenderedTone] = useState<ScorePillTone>(tone);
+  const [widthPx, setWidthPx] = useState(0);
+
+  if (open && label !== renderedLabel) {
+    setRenderedLabel(label);
+  }
+  if (open && tone !== renderedTone) {
+    setRenderedTone(tone);
+  }
+
+  useLayoutEffect(() => {
+    if (!open) {
+      setWidthPx(0);
+      return;
+    }
+    const textWidth = textRef.current?.getBoundingClientRect().width ?? 0;
+    // Peer pills have 9px horizontal padding (+2px border = 20px); score pills have 12px (+2px = 26px)
+    const horizontalChrome = variant === "peer" ? 20 : 26;
+    setWidthPx(Math.ceil(textWidth) + horizontalChrome);
+  }, [open, renderedLabel, variant]);
+
+  const baseClass =
+    variant === "peer"
+      ? `peer-status-pill peer-status-pill-anim${
+          renderedTone !== "default" ? ` peer-status-${renderedTone}` : ""
+        }`
+      : `score-pill animated-score-pill${
+          variant === "dealer" ? " dealer-score-pill" : " player-score-pill"
+        }${renderedTone !== "default" ? ` score-pill-${renderedTone}` : ""}`;
+
+  return (
+    <span
+      className={baseClass}
+      data-open={open ? "true" : "false"}
+      aria-hidden={!open || undefined}
+      title={open ? title : undefined}
+      style={{ width: `${widthPx}px` }}
+    >
+      <span ref={textRef} className="animated-score-pill-text">
+        {renderedLabel}
+      </span>
+    </span>
+  );
+}
+
+/**
+ * Overflow-safe peer card fan: keeps cards at comfortable default overlap until
+ * the next drawn/split card would hit the outer edge of the peer slot, then
+ * squishes only as much as needed while never covering the top-left rank/suit.
+ */
+function PeerCardsFan({
+  peer,
+  phase,
+  flyingCardIds,
+  statusTone,
+  backDesign,
+}: {
+  peer: TableSeat;
+  phase: string;
+  flyingCardIds: ReadonlySet<string>;
+  statusTone?: string;
+  backDesign?: CardBackId;
+}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const peerCards = peer.hands.flatMap((h) => h.cards);
+  const isSplit = peer.hands.length > 1;
+  const isDoubledSingle = !isSplit && Boolean(peer.hands[0]?.isDoubled);
+  const handCountsKey = peer.hands
+    .map((h) => `${h.isDoubled ? "d" : "n"}${h.cards.length}`)
+    .join(",");
+
+  useLayoutEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const updateOverlap = () => {
+      const slotWidth = el.parentElement?.clientWidth ?? el.clientWidth;
+      const availableWidth = Math.max(0, slotWidth - 6);
+      const firstCard = el.querySelector<HTMLElement>(".playing-card");
+      const cardW = firstCard?.offsetWidth || (window.innerWidth <= 768 ? 44 : 52);
+      // On Double, spread cards wider apart (clamped by availableWidth so they never overflow)
+      const defaultOverlap = isDoubledSingle
+        ? cardW >= 64
+          ? 8
+          : cardW <= 46
+            ? 8
+            : 10
+        : cardW >= 64
+          ? 20
+          : cardW <= 46
+            ? 17
+            : 22;
+      // Preserve top-left rank ("10" + corner inset + 2px breathing room)
+      const minStep = cardW >= 64 ? 22 : cardW <= 46 ? 17 : 19;
+      const overlapPx = computeAdaptiveOverlapPx({
+        availableWidth,
+        cardWidth: cardW,
+        defaultOverlap,
+        minVisibleStep: minStep,
+        handCardCounts: peer.hands.map((h) => h.cards.length),
+        splitGap: 8,
+      });
+
+      el.style.setProperty("--peer-card-overlap", `${overlapPx}px`);
+    };
+
+    updateOverlap();
+    if (typeof ResizeObserver === "undefined") return;
+    const target = el.parentElement ?? el;
+    const observer = new ResizeObserver(updateOverlap);
+    observer.observe(target);
+    return () => observer.disconnect();
+  }, [handCountsKey, isDoubledSingle, peer.hands]);
+
+  return (
+    <div
+      ref={containerRef}
+      className={`peer-seat-cards${isSplit ? " peer-seat-cards-split" : ""}`}
+      data-celebrate-hand={!isSplit && peer.hands[0] ? peer.hands[0].id : undefined}
+      aria-label={`${peer.displayName}'s cards`}
+    >
+      {isSplit ? (
+        peer.hands.map((hand) => (
+          <div
+            key={hand.id}
+            className="peer-split-group"
+            data-celebrate-hand={hand.id}
+          >
+            {hand.cards.map((card) => (
+              <div
+                key={card.id}
+                className="peer-card-item"
+                data-card-slot={card.id}
+                data-flying={flyingCardIds.has(card.id) ? "true" : undefined}
+              >
+                <Card
+                  card={card}
+                  backDesign={backDesign}
+                  size="sm"
+                  highlight={phase === "settled" && hand.outcome === "blackjack"}
+                />
+              </div>
+            ))}
+          </div>
+        ))
+      ) : (
+        <>
+          {peerCards.map((card) => (
+            <div
+              key={card.id}
+              className="peer-card-item"
+              data-card-slot={card.id}
+              data-flying={flyingCardIds.has(card.id) ? "true" : undefined}
+            >
+              <Card
+                card={card}
+                backDesign={backDesign}
+                size="sm"
+                highlight={phase === "settled" && statusTone === "gold"}
+              />
+            </div>
+          ))}
+          {phase === "dealing" && peerCards.length === 1 && (
+            <div
+              className="peer-card-item peer-card-spacer"
+              aria-hidden="true"
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function TablePage({
+  serverRoom,
+}: { serverRoom?: ServerRoomView } = {}) {
   const { code } = useParams<{ code?: string }>();
   const [searchParams] = useSearchParams();
   const location = useLocation();
-  const navigate = useNavigate();
-  const { user, options, pushToast } = useApp();
 
   const routeState = (location.state as CreateTableRouteState | null) ?? null;
+  const initialRoom = serverRoom ?? routeState?.room ?? null;
 
-  const queryScenario = searchParams.get("scenario");
-  const initialScenario: TableScenarioId = isValidScenario(queryScenario)
-    ? queryScenario
-    : routeState
-      ? "betting"
-      : "playing";
+  const resolvedMode: TableMode = initialRoom
+    ? initialRoom.mode
+    : routeState?.mode
+      ? routeState.mode
+      : searchParams.get("mode") === "practice"
+        ? "practice"
+        : searchParams.get("mode") === "online"
+          ? "online"
+          : code
+            ? "online"
+            : "solo";
 
-  const initialTableMode: TableMode = code
-    ? "online"
-    : (routeState?.mode ??
-      (searchParams.get("mode") === "practice" ? "practice" : "solo"));
+  if (resolvedMode === "practice") {
+    return <StrategyPracticeBoard />;
+  }
 
-  const [tableMode, setTableMode] = useState<TableMode>(initialTableMode);
+  return (
+    <LiveTableBoard
+      resolvedMode={resolvedMode}
+      code={initialRoom?.code ?? code}
+      serverRoom={initialRoom}
+    />
+  );
+}
 
-  useEffect(() => {
-    setTableMode(initialTableMode);
-  }, [initialTableMode]);
+function LiveTableBoard({
+  resolvedMode,
+  code,
+  serverRoom,
+}: {
+  resolvedMode: TableMode;
+  code?: string;
+  serverRoom: ServerRoomView | null;
+}) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { options, pushToast, sfxVolume, sfxMuted } = useApp();
 
-  const isOnlineMode = tableMode === "online";
-  const isPracticeMode = tableMode === "practice";
+  const routeState = (location.state as CreateTableRouteState | null) ?? null;
+  const startingBankroll =
+    serverRoom?.startingBankroll ?? routeState?.bankroll ?? 1000;
 
-  const decks = 6;
-  const shoeTotal = 312;
-  const shoeRemaining = 248;
-  const totalChips = routeState ? routeState.bankroll : 1300;
-  const roomCode = code
-    ? code.toUpperCase()
-    : isOnlineMode
-      ? "VELVET"
-      : null;
+  const table = useBlackjackTable({
+    mode: resolvedMode,
+    roomCode: serverRoom?.code ?? (code ? code.toUpperCase() : null),
+    startingBankroll,
+    serverRoom,
+    onRoomCodeAllocated: (allocatedCode) => {
+      if (!code) {
+        navigate(`/room/${allocatedCode}`, { replace: true });
+      }
+    },
+  });
 
-  const [activeStateId, setActiveStateId] =
-    useState<TableScenarioId>(initialScenario);
-  const [activeTurnSeat, setActiveTurnSeat] = useState<ActiveSeatId>("self");
-  const [betAmount, setBetAmount] = useState<number>(50);
-  const [lastBetAmount, setLastBetAmount] = useState<number>(50);
-  const [betPlaced, setBetPlaced] = useState<boolean>(false);
+  const {
+    state,
+    mySeat,
+    peerSeats,
+    activeSeat,
+    isMyTurn,
+    canHit,
+    canStand,
+    canDouble,
+    canSplit,
+    needsInsuranceDecision,
+    strategyRecommendation,
+    connectedPeers,
+    shuffling,
+    holeCardFlipping,
+    peerActionCue,
+    flights,
+    flyingCardIds,
+    wagerPulseKey,
+    lastRoundDelta,
+    reducedMotion,
+    handleFlightComplete,
+    addChip,
+    clearBet,
+    lockBet,
+    performAction,
+    nextRound,
+    rebuy,
+  } = table;
+
+  const effectiveMode: TableMode = state.mode;
+  const isOnlineMode = effectiveMode === "online";
+  const isPracticeMode = effectiveMode === "practice";
+  const isSpectating = Boolean(state.spectating);
+  const roomCode = isOnlineMode ? (state.roomCode ?? code?.toUpperCase() ?? null) : null;
+  const tableCardBack: CardBackId =
+    options.cardBackDisplay === "host" && state.hostCardBack
+      ? normalizeCardBack(state.hostCardBack)
+      : options.cardBack;
+
   const [activeOverlay, setActiveOverlay] = useState<TableOverlay>(null);
   const [strategyTab, setStrategyTab] = useState<StrategyTabId>("hard");
 
+  const boardRef = useRef<HTMLDivElement>(null);
   const quadrantRef = useRef<HTMLDivElement>(null);
   const popoverPanelRef = useRef<HTMLDivElement>(null);
   const pastBetsBtnRef = useRef<HTMLButtonElement>(null);
   const strategyBtnRef = useRef<HTMLButtonElement>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
 
+  const cardLayoutKey = `${state.phase}|${state.dealer.cards
+    .map((c) => c.id)
+    .join(",")}|${state.seats
+    .map((s) =>
+      s.hands
+        .map(
+          (h) =>
+            `${h.isDoubled ? "d:" : ""}${h.cards.map((c) => c.id).join(",")}`,
+        )
+        .join(";"),
+    )
+    .join("/")}`;
+
+  useCardSlideFlip(boardRef, cardLayoutKey, flyingCardIds, reducedMotion);
+
+  useTwentyOneCelebration({
+    state,
+    mySeatId: mySeat.id,
+    flyingCardIds,
+    holeCardFlipping,
+    boardRef,
+    reducedMotion,
+    sfxVolume,
+    sfxMuted,
+  });
+
   const popoverOpen = isQuadrantPopover(activeOverlay);
+
+  // Sync Strategy popover tab to the active hand's category when opened
+  useEffect(() => {
+    if (activeOverlay === "strategy" && strategyRecommendation) {
+      setStrategyTab(strategyRecommendation.tab);
+    }
+  }, [activeOverlay, strategyRecommendation]);
 
   function closePopover(restoreFocus = false) {
     const previous = activeOverlay;
@@ -756,7 +664,7 @@ export function TablePage() {
     if (restoreFocus) pastBetsBtnRef.current?.focus();
   }
 
-  // Hand & Foot anchored popover viewport/frame max-height clamping (useGameMenuPopover pattern)
+  // Hand & Foot anchored popover viewport/frame max-height clamping
   useLayoutEffect(() => {
     if (!popoverOpen) return;
     const container = quadrantRef.current;
@@ -797,7 +705,6 @@ export function TablePage() {
     };
 
     updateHeight();
-
     const observer =
       typeof ResizeObserver === "undefined"
         ? null
@@ -814,6 +721,7 @@ export function TablePage() {
     };
   }, [popoverOpen, activeOverlay]);
 
+  // Overlay Escape & outside click
   useEffect(() => {
     if (!activeOverlay) return;
 
@@ -847,88 +755,213 @@ export function TablePage() {
     };
   }, [activeOverlay]);
 
-  const states = buildSkeletonStates(betAmount);
-  const current = states[activeStateId];
-  const showPlayerHandTotal =
-    activeStateId === "result" || options.showHandTotal;
+  // Desktop keyboard shortcuts (H / S / D / P / Enter)
+  useEffect(() => {
+    if (activeOverlay || isSpectating || table.loadError) return;
 
-  const safeBet = betAmount > 0 ? betAmount : 50;
-  const displayedWager =
-    activeStateId === "betting"
-      ? betAmount
-      : activeStateId === "split"
-        ? safeBet * 2
-        : safeBet;
+    function handleKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-  const blackjackWin = Math.round(safeBet * 1.5);
+      const key = e.key.toLowerCase();
+      if (state.phase === "player_turn" && isMyTurn) {
+        if (key === "h" && canHit) {
+          e.preventDefault();
+          performAction("hit");
+        } else if (key === "s" && canStand) {
+          e.preventDefault();
+          performAction("stand");
+        } else if (key === "d" && canDouble) {
+          e.preventDefault();
+          performAction("double");
+        } else if (key === "p" && canSplit) {
+          e.preventDefault();
+          performAction("split");
+        }
+      } else if (state.phase === "betting" && !mySeat.betLocked) {
+        if (key === "enter" && mySeat.bet >= MIN_BET) {
+          e.preventDefault();
+          lockBet();
+        }
+      } else if (state.phase === "settled") {
+        if (key === "enter") {
+          e.preventDefault();
+          nextRound(false);
+        }
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [
+    activeOverlay,
+    isSpectating,
+    table.loadError,
+    state.phase,
+    isMyTurn,
+    canHit,
+    canStand,
+    canDouble,
+    canSplit,
+    mySeat.bet,
+    mySeat.betLocked,
+    performAction,
+    lockBet,
+    nextRound,
+  ]);
+
+  const anyCardInMotion = flyingCardIds.size > 0 || holeCardFlipping;
+  const needsRebuy =
+    !isSpectating &&
+    (state.phase === "betting" || state.phase === "settled") &&
+    mySeat.bankroll < MIN_BET;
+
+  const canActMultiplayer =
+    isOnlineMode &&
+    !isSpectating &&
+    !table.loadError &&
+    !activeOverlay &&
+    !anyCardInMotion &&
+    (isMyTurn ||
+      needsInsuranceDecision ||
+      (state.phase === "betting" && !mySeat.betLocked && !needsRebuy));
+
+  const nudgeDecision = `${state.roomCode ?? ""}:${state.revision}:${state.phase}:${mySeat.activeHandIndex}:${mySeat.hands[mySeat.activeHandIndex]?.cards.length ?? 0}`;
+  const nudge = useInactivityNudge(canActMultiplayer, nudgeDecision);
+
+  const showSettledUI = state.phase === "settled" && !anyCardInMotion;
+  const landedDealer = {
+    ...state.dealer,
+    holeRevealed: state.dealer.holeRevealed && !holeCardFlipping,
+    cards: state.dealer.cards.filter((c) => !flyingCardIds.has(c.id)),
+  };
+  const dealerDisplay = evaluateDealerVisible(landedDealer);
+  const showPlayerHandTotal = showSettledUI || options.showHandTotal;
+
+  // Track dealer hole card reveal transition so the hole card rises from z-index 1 -> 3
+  // at the 90deg vertical midpoint of its 520ms 3D flip (landing on top of the left card).
+  const [animatedRevealCardId, setAnimatedRevealCardId] = useState<string | null>(
+    null,
+  );
+  const prevHoleRevealedRef = useRef<boolean>(state.dealer.holeRevealed);
+  useEffect(() => {
+    if (state.dealer.holeRevealed && !prevHoleRevealedRef.current) {
+      setAnimatedRevealCardId(state.dealer.cards[0]?.id ?? null);
+    } else if (!state.dealer.holeRevealed) {
+      setAnimatedRevealCardId(null);
+    }
+    prevHoleRevealedRef.current = state.dealer.holeRevealed;
+  }, [state.dealer.holeRevealed, state.dealer.cards]);
+
+  const activeWager =
+    state.phase === "betting"
+      ? mySeat.bet
+      : mySeat.hands.reduce((sum, h) => sum + h.wager, 0);
+
+  const availableChipsForBetting =
+    state.phase === "betting"
+      ? Math.max(0, mySeat.bankroll - mySeat.bet)
+      : mySeat.bankroll;
+
   const displayBankroll =
-    activeStateId === "result"
-      ? totalChips + blackjackWin
-      : Math.max(0, totalChips - displayedWager);
+    state.phase === "betting"
+      ? Math.max(0, mySeat.bankroll - mySeat.bet)
+      : mySeat.bankroll;
 
-  const shoePercent = Math.round((shoeRemaining / shoeTotal) * 100);
+  const shoeRemaining = state.shoeRemaining ?? state.shoe.length;
+  const shoePercent = Math.round((shoeRemaining / state.shoeTotal) * 100);
 
-  const peerSeats = ONLINE_PEER_SEATS[activeStateId];
-  const isTurnScenario =
-    activeStateId === "playing" || activeStateId === "split";
-  const canToggleTurnSeats = isOnlineMode && isTurnScenario;
-  const effectiveTurnSeat: ActiveSeatId = canToggleTurnSeats
-    ? activeTurnSeat
-    : "self";
-  const isOtherPlayersTurn =
-    canToggleTurnSeats && effectiveTurnSeat !== "self";
-  const activePeerSeat = isOtherPlayersTurn
-    ? (peerSeats.find((seat) => seat.id === effectiveTurnSeat) ?? null)
-    : null;
+  const isPlayerSeatActive =
+    !isSpectating &&
+    ((state.phase === "betting" && !mySeat.betLocked) ||
+      needsInsuranceDecision ||
+      isMyTurn);
 
   const showBetOnSeatBadge =
-    (activeStateId !== "betting" || betPlaced) && displayedWager > 0;
-  const isPlayerSeatActive =
-    (isTurnScenario && !isOtherPlayersTurn) ||
-    (activeStateId === "betting" && !betPlaced);
+    (state.phase !== "betting" || mySeat.betLocked) && activeWager > 0;
 
-  const currentHandEntry: PastBetEntry | null =
-    activeStateId === "result"
+  const orderedSeats = isOnlineMode ? [mySeat, ...peerSeats] : [mySeat];
+  const seatCount = orderedSeats.length;
+  const activeTurnCarouselIndex = (() => {
+    if (!isOnlineMode) return 0;
+    if (peerActionCue) {
+      const idx = orderedSeats.findIndex((s) => s.id === peerActionCue.seatId);
+      if (idx >= 0) return idx;
+    }
+    if (state.phase === "player_turn" && activeSeat) {
+      const idx = orderedSeats.findIndex((s) => s.id === activeSeat.id);
+      if (idx >= 0) return idx;
+    }
+    return 0;
+  })();
+  const carousel = useMobileSeatCarousel(seatCount, activeTurnCarouselIndex);
+  const { mobile, cycled, viewedSeat, following } = carousel;
+  const mobileLayout = mobile
+    ? cycled
+      ? "cycle"
+      : seatCount === 1
+        ? "solo"
+        : "overview"
+    : undefined;
+  const viewedSeatObj = orderedSeats[viewedSeat] ?? mySeat;
+  const needOwnSeat =
+    !isSpectating && cycled && viewedSeat !== 0 && isPlayerSeatActive;
+
+  // Build live Past Bets list (prepend active round row while cards are in play)
+  const liveHandEntry: PastBetEntry | null =
+    state.phase !== "betting" &&
+    state.phase !== "settled" &&
+    mySeat.hands.length > 0 &&
+    mySeat.hands[0].cards.length > 0
       ? {
-          handNumber: BASE_HANDS_PLAYED + 1,
-          status: "blackjack",
-          yourCards: "A♠ K♥ · 21",
-          dealerCards: "10♠ 8♦ · 18",
-          bet: safeBet,
-          net: blackjackWin,
-          outcomeLabel: "Natural 21",
+          id: `live-r${state.roundNumber}`,
+          handNumber: state.roundNumber,
+          status: "active",
+          yourCards:
+            mySeat.hands.length > 1
+              ? `${mySeat.hands
+                  .map((h) => {
+                    const ev = evaluateHand(h.cards, h.isSplit);
+                    return ev.isBust ? "Bust" : String(ev.total);
+                  })
+                  .join(" · ")} (Split)`
+              : `${mySeat.hands[0].cards.map(formatCardShort).join(" ")} · ${
+                  evaluateHand(mySeat.hands[0].cards, false).label
+                }`,
+          dealerCards: state.dealer.holeRevealed
+            ? state.dealer.cards.map(formatCardShort).join(" ")
+            : getDealerUpcard(state.dealer)
+              ? `? ${formatCardShort(getDealerUpcard(state.dealer)!)}`
+              : "—",
+          bet: activeWager,
+          betNote:
+            mySeat.hands.length > 1
+              ? `${mySeat.hands.length} Hands`
+              : mySeat.hands.some((h) => h.isDoubled)
+                ? "Doubled"
+                : undefined,
+          net: null,
+          outcomeLabel: "In Progress",
         }
-      : activeStateId === "split"
-        ? {
-            handNumber: BASE_HANDS_PLAYED + 1,
-            status: "active",
-            yourCards: "18 · 11 (Split)",
-            dealerCards: "10♣ ?",
-            bet: safeBet * 2,
-            betNote: "2 Hands",
-            net: null,
-            outcomeLabel: "In Progress",
-          }
-        : activeStateId === "playing"
-          ? {
-              handNumber: BASE_HANDS_PLAYED + 1,
-              status: "active",
-              yourCards: "9♥ 7♣ · 16",
-              dealerCards: "10♠ ?",
-              bet: safeBet,
-              net: null,
-              outcomeLabel: "In Progress",
-            }
-          : null;
+      : null;
 
-  const pastBets: readonly PastBetEntry[] = currentHandEntry
-    ? [currentHandEntry, ...RECENT_PAST_BETS]
-    : RECENT_PAST_BETS;
+  const seatHistory = mySeat.history ?? state.history;
 
-  const handsPlayedCount =
-    activeStateId === "result" ? BASE_HANDS_PLAYED + 1 : BASE_HANDS_PLAYED;
+  const pastBets: readonly PastBetEntry[] = liveHandEntry
+    ? [liveHandEntry, ...seatHistory]
+    : seatHistory;
 
-  const sessionNet = pastBets.reduce(
+  const handsPlayedCount = seatHistory.length;
+  const sessionNet = seatHistory.reduce(
     (sum, entry) => sum + (entry.net ?? 0),
     0,
   );
@@ -940,76 +973,22 @@ export function TablePage() {
         ? SOFT_STRATEGY
         : PAIR_STRATEGY;
 
-  const playerDisplayName = user?.name ?? "Guest";
+  const strategyAccuracyPct =
+    state.strategyStats.decisions > 0
+      ? Math.round(
+          (state.strategyStats.optimal / state.strategyStats.decisions) * 100,
+        )
+      : null;
+
+  const insuranceCost =
+    mySeat.hands[0] ? Math.floor(mySeat.hands[0].wager / 2) : 0;
+  const isPlayerNaturalOnInsurance =
+    state.phase === "insurance" &&
+    mySeat.hands.length === 1 &&
+    evaluateHand(mySeat.hands[0].cards, false).isBlackjack;
 
   function togglePopover(target: QuadrantPopover) {
     setActiveOverlay((prev) => (prev === target ? null : target));
-  }
-
-  function handleSelectScenario(nextId: TableScenarioId) {
-    setActiveStateId(nextId);
-    if (nextId === "betting") {
-      setBetPlaced(false);
-    }
-    if (nextId === "betting" || nextId === "result") {
-      setActiveTurnSeat("self");
-    }
-  }
-
-  function handleSelectPreviewMode(nextMode: "solo" | "online") {
-    if (nextMode === "online") {
-      setTableMode("online");
-    } else {
-      setTableMode(initialTableMode === "practice" ? "practice" : "solo");
-      setActiveTurnSeat("self");
-    }
-    if (activeStateId === "betting") {
-      setBetPlaced(false);
-    }
-  }
-
-  function handleAddChip(value: number) {
-    if (value > displayBankroll) return;
-    setBetPlaced(false);
-    setBetAmount((prev) => prev + value);
-  }
-
-  function handleClearBet() {
-    setBetPlaced(false);
-    setBetAmount(0);
-  }
-
-  function handleRebet() {
-    const target = Math.min(lastBetAmount || 50, totalChips);
-    setBetPlaced(false);
-    setBetAmount(target);
-  }
-
-  function handlePrimaryBetAction() {
-    if (betAmount <= 0) return;
-    setLastBetAmount(betAmount);
-    setBetPlaced(true);
-    if (!isOnlineMode) {
-      setActiveStateId("playing");
-    }
-  }
-
-  function handleNextHandFromResult() {
-    setBetPlaced(false);
-    setActiveStateId("betting");
-  }
-
-  function handleRebetFromResult() {
-    const target = Math.min(lastBetAmount || 50, totalChips);
-    setBetAmount(target);
-    setLastBetAmount(target);
-    if (isOnlineMode) {
-      setBetPlaced(true);
-      setActiveStateId("betting");
-    } else {
-      setBetPlaced(true);
-      setActiveStateId("playing");
-    }
   }
 
   function handleCopyRoomCode() {
@@ -1019,165 +998,448 @@ export function TablePage() {
     }
     pushToast({
       title: `Room ${roomCode} copied`,
-      message: "Share this 6-letter code with friends to join the table.",
+      message:
+        "Open this room code in another browser tab to test live multi-seat play!",
       icon: "copy",
     });
   }
 
-  function handlePreviewAction(actionLabel: string, detail: string) {
-    pushToast({
-      title: actionLabel,
-      message: detail,
-      icon: "cards",
-    });
-  }
+  function renderPhaseHint() {
+    if (peerActionCue) {
+      return peerActionCue.label;
+    }
 
-  const wagerStageNode = (
-    <div className="wager-stage">
-      <div
-        className={`wager-circle ${
-          activeStateId === "result"
-            ? "wager-circle-win"
-            : displayedWager > 0
-              ? "wager-circle-filled"
-              : ""
-        }`}
-        aria-label={`Current wager $${displayedWager}`}
-      >
-        {activeStateId === "result" ? (
+    if (state.phase === "betting") {
+      if (isSpectating) {
+        return mobile ? (
           <>
-            <span className="wager-circle-amount">
-              +${blackjackWin.toLocaleString()}
-            </span>
-            <span className="wager-circle-caption">3:2 Win</span>
-          </>
-        ) : displayedWager > 0 ? (
-          <>
-            <span className="wager-circle-amount">
-              ${displayedWager.toLocaleString()}
-            </span>
-            <span className="wager-circle-caption">
-              {activeStateId === "split" ? "2 Hands" : "Wager"}
+            Waiting for bets
+            <span className="waiting-ellipsis" aria-hidden="true">
+              ...
             </span>
           </>
         ) : (
-          <span className="wager-circle-caption">Place Bet</span>
+          <>
+            Waiting for players to place wagers
+            <span className="waiting-ellipsis" aria-hidden="true">
+              ...
+            </span>
+          </>
+        );
+      }
+      if (needsRebuy) {
+        return mobile
+          ? "Out of chips — top up to deal."
+          : "Out of chips — top up your parlor stack to deal";
+      }
+      if (mySeat.betLocked) {
+        return mobile ? (
+          <>
+            Waiting for bets
+            <span className="waiting-ellipsis" aria-hidden="true">
+              ...
+            </span>
+          </>
+        ) : (
+          <>
+            Waiting for other wagers
+            <span className="waiting-ellipsis" aria-hidden="true">
+              ...
+            </span>
+          </>
+        );
+      }
+      if (mobile) {
+        return "Place your bet.";
+      }
+      return (
+        <>
+          {isOnlineMode ? "Place your bet for the next deal" : "Place your wager"}
+          <span className="waiting-ellipsis" aria-hidden="true">
+            ...
+          </span>
+        </>
+      );
+    }
+
+    if (state.phase === "dealing") {
+      if (mobile) {
+        return (
+          <>
+            {shuffling ? "Shuffling" : "Dealing"}
+            <span className="waiting-ellipsis" aria-hidden="true">
+              ...
+            </span>
+          </>
+        );
+      }
+      return (
+        <>
+          {shuffling ? `Shuffling fresh ${state.decks}-deck shoe` : "Dealing cards"}
+          <span className="waiting-ellipsis" aria-hidden="true">
+            ...
+          </span>
+        </>
+      );
+    }
+
+    if (state.phase === "insurance") {
+      if (!needsInsuranceDecision) return "Waiting for insurance…";
+      if (mobile) {
+        return isPlayerNaturalOnInsurance
+          ? "Dealer shows Ace. Even money?"
+          : "Dealer shows Ace. Insurance?";
+      }
+      return isPlayerNaturalOnInsurance
+        ? `Dealer shows Ace — Take Even Money (1:1) or play for 3:2?`
+        : `Dealer shows Ace — Take ${formatCurrency(insuranceCost)} Insurance (2:1)?`;
+    }
+
+    if (state.phase === "player_turn") {
+      if (!isMyTurn && activeSeat) {
+        return (
+          <>
+            {activeSeat.displayName}&apos;s turn
+            <span className="waiting-ellipsis" aria-hidden="true">
+              ...
+            </span>
+          </>
+        );
+      }
+      if (mySeat.hands.length > 1) {
+        return mobile
+          ? `Hand ${mySeat.activeHandIndex + 1} of ${mySeat.hands.length}.`
+          : `Your turn — Hand ${mySeat.activeHandIndex + 1} of ${mySeat.hands.length}`;
+      }
+      return mobile ? "Your turn." : "Your turn";
+    }
+
+    if (state.phase === "dealer_turn" || !showSettledUI) {
+      if (holeCardFlipping || !state.dealer.holeRevealed) {
+        return (
+          <>
+            Dealer reveals hole card
+            <span className="waiting-ellipsis" aria-hidden="true">
+              ...
+            </span>
+          </>
+        );
+      }
+      if (dealerDisplay.eval?.isBust) {
+        return `Dealer busts with ${dealerDisplay.eval.total}!`;
+      }
+      if (dealerDisplay.eval?.isBlackjack) {
+        return "Dealer reveals Blackjack!";
+      }
+      return (
+        <>
+          Dealer reveals {dealerDisplay.label}
+          <span className="waiting-ellipsis" aria-hidden="true">
+            ...
+          </span>
+        </>
+      );
+    }
+
+    if (isSpectating) {
+      return state.statusMessage;
+    }
+
+    return isOnlineMode
+      ? (lastRoundDelta?.headline ?? state.statusMessage)
+      : (lastRoundDelta?.soloHeadline ?? state.statusMessage);
+  }
+
+  const wagerCircleTone =
+    showSettledUI && lastRoundDelta
+      ? lastRoundDelta.tone === "gold" || lastRoundDelta.tone === "success"
+        ? "wager-circle-win"
+        : lastRoundDelta.tone === "danger"
+          ? "wager-circle-loss"
+          : "wager-circle-filled"
+      : activeWager > 0
+        ? "wager-circle-filled"
+        : "";
+
+  const wagerCircleNode = (
+    <div className="wager-circle-wrap">
+      <div
+        key={wagerPulseKey}
+        className={`wager-circle ${wagerCircleTone}${
+          wagerPulseKey > 0 ? " wager-circle-pulse" : ""
+        }`}
+        aria-label={`Current wager ${formatCurrency(activeWager)}`}
+      >
+        {showSettledUI && lastRoundDelta ? (
+          <>
+            <span className="wager-circle-amount">
+              {lastRoundDelta.amount === 0
+                ? lastRoundDelta.label === "Insured"
+                  ? "$0"
+                  : "Push"
+                : formatSignedCurrency(lastRoundDelta.amount)}
+            </span>
+            {lastRoundDelta.label && lastRoundDelta.label !== "Push" && (
+              <span className="wager-circle-caption">
+                {lastRoundDelta.label}
+              </span>
+            )}
+          </>
+        ) : activeWager > 0 ? (
+          <>
+            <span className="wager-circle-amount">
+              {formatCurrency(activeWager)}
+            </span>
+            <span className="wager-circle-caption">
+              {mySeat.hands.length > 1
+                ? `${mySeat.hands.length} Hands`
+                : mySeat.insuranceBet > 0 && state.phase !== "betting"
+                  ? `+${formatCurrency(mySeat.insuranceBet)} Ins.`
+                  : mySeat.betLocked && state.phase === "betting"
+                    ? "Locked"
+                    : "Wager"}
+            </span>
+          </>
+        ) : (
+          <span className="wager-circle-caption">
+            {isSpectating ? "Watching" : "Place Bet"}
+          </span>
         )}
       </div>
-
-      {activeStateId === "betting" && (
-        <div
-          className="chip-tray"
-          role="group"
-          aria-label="Parlor chip denominations"
-        >
-          {CHIP_DENOMINATIONS.map((denom) => (
-            <button
-              key={denom}
-              type="button"
-              className={`parlor-chip chip-${denom}`}
-              disabled={denom > displayBankroll}
-              onClick={() => handleAddChip(denom)}
-              aria-label={`Add $${denom} chip`}
-            >
-              ${denom}
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   );
 
-  const coachBannerNode = isPracticeMode ? (
-    <aside className="coach-banner" aria-label="Strategy practice hint">
-      <Icon name="shield-check" size={16} className="coach-banner-icon" />
-      <span>{current.coachTip}</span>
-    </aside>
-  ) : null;
+  const chipTrayNode =
+    !isSpectating && state.phase === "betting" && !mySeat.betLocked && !needsRebuy ? (
+      <div
+        key="chip-tray"
+        className="chip-tray"
+        role="group"
+        aria-label="Parlor chip denominations"
+      >
+        {CHIP_DENOMINATIONS.map((denom) => (
+          <button
+            key={denom}
+            type="button"
+            className={`parlor-chip chip-${denom}`}
+            disabled={denom > availableChipsForBetting}
+            onClick={() => {
+              nudge.reset();
+              addChip(denom);
+            }}
+            aria-label={`Add $${denom} chip`}
+          >
+            <span className="parlor-chip-label">${denom}</span>
+          </button>
+        ))}
+      </div>
+    ) : null;
+
+  const onlineWagerStageNode = (
+    <div key="wager-stage" className="wager-stage">
+      {wagerCircleNode}
+      {chipTrayNode ??
+        (mobile && state.phase === "betting" ? (
+          <div className="chip-tray-spacer" aria-hidden="true" />
+        ) : null)}
+    </div>
+  );
+
+  // Live Strategy Practice Coach Banner
+  const coachBannerText = (() => {
+    if (!isPracticeMode) return null;
+    if (strategyRecommendation) {
+      return strategyRecommendation.tip;
+    }
+    if (state.phase === "betting") {
+      return "Basic Strategy (6-Deck H17): Keep flat unit wagers around 2–5% of your bankroll for steady, low-variance shoes.";
+    }
+    if (state.strategyStats.lastFeedback) {
+      const fb = state.strategyStats.lastFeedback;
+      return fb.correct
+        ? `Optimal play! (${strategyAccuracyPct ?? 100}% session accuracy · ${state.strategyStats.currentStreak} streak)`
+        : `Tip: ${fb.explanation} (${strategyAccuracyPct ?? 0}% session accuracy)`;
+    }
+    if (state.phase === "settled") {
+      return lastRoundDelta?.headline ?? state.statusMessage;
+    }
+    return "Basic Strategy (6-Deck H17): Watch the dealer's upcard to guide each decision.";
+  })();
+
+  const coachBannerNode =
+    isPracticeMode && coachBannerText ? (
+      <aside className="coach-banner" aria-label="Strategy practice hint">
+        <Icon name="shield-check" size={16} className="coach-banner-icon" />
+        <span>{coachBannerText}</span>
+      </aside>
+    ) : null;
 
   const playerZoneNode = (
-    <section className="player-zone" aria-label="Player hands">
-      {isOnlineMode && activeStateId === "betting" && wagerStageNode}
+    <section
+      className="player-zone"
+      aria-label="Player hands"
+      data-carousel-seat={cycled ? 0 : undefined}
+      data-offscreen={cycled && viewedSeat !== 0 ? "true" : undefined}
+      aria-hidden={cycled && viewedSeat !== 0 ? true : undefined}
+      ref={(node) => {
+        if (node) node.inert = cycled && viewedSeat !== 0;
+      }}
+      style={
+        cycled
+          ? ({
+              "--seat-offset": seatOffset(0, viewedSeat, seatCount),
+            } as CSSProperties)
+          : undefined
+      }
+    >
+      <div className="player-hand-stage">
+        {state.phase === "betting" ? (
+          isOnlineMode || mobile ? (
+            onlineWagerStageNode
+          ) : (
+            chipTrayNode
+          )
+        ) : (
+          mySeat.hands.length > 0 && (
+            <div
+              key="hands-row"
+              className={`hands-row ${
+                mySeat.hands.length > 1 ? "hands-row-split" : ""
+              }`}
+            >
+              {mySeat.hands.map((hand, handIndex) => {
+                const landedHandCards = hand.cards.filter(
+                  (c) => !flyingCardIds.has(c.id),
+                );
+                const handHasFlyingCard = landedHandCards.length < hand.cards.length;
+                const ev = evaluateHand(landedHandCards, hand.isSplit);
+                const isSplitHand = mySeat.hands.length > 1;
+                const isActiveSplitHand =
+                  isSplitHand &&
+                  isMyTurn &&
+                  handIndex === mySeat.activeHandIndex &&
+                  hand.status === "active";
+                const isInactiveSplitHand =
+                  isSplitHand &&
+                  isMyTurn &&
+                  handIndex !== mySeat.activeHandIndex;
+                const isWinner =
+                  showSettledUI &&
+                  (hand.outcome === "blackjack" || hand.outcome === "win");
+                const isNaturalWinner =
+                  showSettledUI && hand.outcome === "blackjack";
+                const isBusted = ev.isBust;
+                const outcomeInfo = showSettledUI ? handOutcomeBadge(hand) : null;
+                const needsDealSpacer =
+                  state.phase === "dealing" && hand.cards.length === 1;
 
-      {current.hands.length > 0 && (
-        <div
-          className={`hands-row ${
-            current.hands.length > 1 ? "hands-row-split" : ""
-          }`}
-        >
-          {current.hands.map((hand) => {
-            const isSplitHand = current.hands.length > 1;
-            const isActiveSplitHand =
-              isSplitHand && hand.active && !isOtherPlayersTurn;
-            const isInactiveSplitHand =
-              isSplitHand && !hand.active && !isOtherPlayersTurn;
-            const hasMeta = showPlayerHandTotal || Boolean(hand.payoutLabel);
-
-            return (
-              <div
-                key={hand.id}
-                className={`hand-panel ${
-                  isActiveSplitHand ? "hand-panel-active" : ""
-                } ${isInactiveSplitHand ? "hand-panel-inactive" : ""} ${
-                  hand.winner ? "hand-panel-winner" : ""
-                }`}
-                data-active={
-                  isSplitHand ? (isActiveSplitHand ? "true" : "false") : undefined
-                }
-              >
-                <div className="card-fan">
-                  {hand.cards.map((card) => (
-                    <div key={card.id} className="card-fan-item">
-                      <Card
-                        card={card}
-                        size="lg"
-                        highlight={hand.winner}
-                      />
+                return (
+                  <div
+                    key={hand.id}
+                    className={`hand-panel ${
+                      isActiveSplitHand ? "hand-panel-active" : ""
+                    } ${isInactiveSplitHand ? "hand-panel-inactive" : ""} ${
+                      isWinner ? "hand-panel-winner" : ""
+                    } ${isBusted && !isWinner ? "hand-panel-busted" : ""}`}
+                    data-active={
+                      isSplitHand
+                        ? isActiveSplitHand
+                          ? "true"
+                          : "false"
+                        : undefined
+                    }
+                  >
+                    <div
+                      className={`card-fan${
+                        hand.isDoubled ? " card-fan-doubled" : ""
+                      }${isNaturalWinner ? " sparkle-container" : ""}`}
+                      data-celebrate-hand={hand.id}
+                    >
+                      {isNaturalWinner && (
+                        <>
+                          {[0, 1, 2, 3, 4].map((idx) => (
+                            <svg
+                              key={idx}
+                              className="sparkle-svg"
+                              viewBox="0 0 24 24"
+                              aria-hidden="true"
+                            >
+                              <path d={SPARKLE_PATH} />
+                            </svg>
+                          ))}
+                        </>
+                      )}
+                      {hand.cards.map((card) => (
+                        <div
+                          key={card.id}
+                          className="card-fan-item"
+                          data-card-slot={card.id}
+                          data-flying={
+                            flyingCardIds.has(card.id) ? "true" : undefined
+                          }
+                        >
+                          <Card card={card} size="lg" highlight={isWinner} />
+                        </div>
+                      ))}
+                      {needsDealSpacer && (
+                        <div
+                          className="card-fan-item card-fan-spacer"
+                          aria-hidden="true"
+                        />
+                      )}
                     </div>
-                  ))}
-                </div>
 
-                {hasMeta && (
-                  <div className="hand-meta-row">
-                    {showPlayerHandTotal && (
-                      <span
-                        className={`score-pill ${
-                          hand.winner
-                            ? "score-pill-gold"
-                            : hand.active && !isOtherPlayersTurn
-                              ? "score-pill-active"
-                              : ""
-                        }`}
-                      >
-                        {hand.totalLabel}
-                      </span>
-                    )}
-                    {hand.payoutLabel && (
-                      <span className="score-pill score-pill-success">
-                        {hand.payoutLabel}
-                      </span>
-                    )}
+                    <div className="hand-meta-row">
+                      <AnimatedScorePill
+                        variant="player"
+                        label={
+                          showPlayerHandTotal && landedHandCards.length > 0
+                            ? ev.label
+                            : ""
+                        }
+                        tone={
+                          isNaturalWinner
+                            ? "gold"
+                            : isBusted
+                              ? "danger"
+                              : isMyTurn &&
+                                  handIndex === mySeat.activeHandIndex &&
+                                  hand.status === "active"
+                                ? "active"
+                                : "default"
+                        }
+                      />
+                      {hand.isDoubled && !handHasFlyingCard && !showSettledUI && (
+                        <span className="score-pill score-pill-gold">2×</span>
+                      )}
+                      {outcomeInfo && (
+                        <span
+                          className={`score-pill score-pill-${outcomeInfo.tone}`}
+                        >
+                          {outcomeInfo.label}
+                        </span>
+                      )}
+                    </div>
                   </div>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+                );
+              })}
+            </div>
+          )
+        )}
+      </div>
 
       {/* Sister-Site Player Seat Badge (Centered Above Action Dock) */}
-      <div className="seats-rail seats-rail-solo" aria-label="Your seat">
+      <div
+        className="seats-rail seats-rail-solo"
+        aria-label={isSpectating ? `${mySeat.displayName}'s seat` : "Your seat"}
+      >
         <PlayerSeatBadge
-          name={playerDisplayName}
-          iconKey={user?.profileIcon}
+          name={mySeat.displayName}
+          iconKey={mySeat.iconKey}
           bankroll={displayBankroll}
-          wager={displayedWager}
+          wager={activeWager}
           showBet={showBetOnSeatBadge}
           active={isPlayerSeatActive}
-          onClick={
-            canToggleTurnSeats ? () => setActiveTurnSeat("self") : undefined
-          }
-          title={canToggleTurnSeats ? "Preview your turn" : undefined}
         />
       </div>
 
@@ -1185,28 +1447,105 @@ export function TablePage() {
     </section>
   );
 
+  if (table.loadError) {
+    return (
+      <section
+        className="page table-error-page"
+        aria-label="Blackjack table unavailable"
+      >
+        <PageTitle title="TABLE UNAVAILABLE" longTitle />
+        <div className="page-body table-error-body">
+          <p role="alert" className="table-error-message">
+            {table.loadError}
+          </p>
+          <div className="btn-stack table-error-actions">
+            <Button label="Try Again" onClick={table.retry} />
+            <ButtonLink
+              to="/play"
+              label="Back to Play"
+              variant="secondary"
+            />
+            <ButtonLink to="/" label="Home" variant="secondary" />
+          </div>
+        </div>
+      </section>
+    );
+  }
+
   return (
-    <section className="table-page" aria-label="Blackjack playing table">
+    <section
+      className="table-page"
+      data-mobile-layout={mobileLayout}
+      aria-label="Blackjack playing table"
+    >
       {/* Parlor Table Surface — starts directly beneath the navbar */}
       <div
+        ref={boardRef}
         className="table-arena"
         data-online={isOnlineMode || undefined}
+        data-mobile-layout={mobileLayout}
         data-popover-open={popoverOpen || undefined}
       >
         <div className="table-arena-backdrop" aria-hidden="true" />
 
-        {/* Upper-Right Quadrant Inside the Board (Past Bets + Receipt + Hamburger) */}
+        {/* Upper-Left Parlor Shoe Anchor + Upper-Right Quadrant Controls */}
         <div
           className="table-arena-top"
           data-popover-open={popoverOpen || undefined}
         >
-          {isPracticeMode && (
-            <span className="rules-pill table-practice-pill">Practice</span>
-          )}
+          <div className="table-top-left">
+            <div
+              className="table-shoe"
+              data-shuffling={shuffling ? "true" : "false"}
+              title={`${state.decks}-deck shoe · ${shoeRemaining} of ${state.shoeTotal} cards remaining`}
+              aria-label={`Card shoe with ${shoeRemaining} cards remaining`}
+            >
+              <span className="table-shoe-stack" data-shoe-anchor="true">
+                <Card
+                  faceDown
+                  backDesign={tableCardBack}
+                  className="table-shoe-card"
+                />
+                {shuffling && (
+                  <>
+                    <span className="table-shoe-shuffle-card" aria-hidden="true">
+                      <Card
+                        faceDown
+                        backDesign={tableCardBack}
+                        className="table-shoe-card"
+                      />
+                    </span>
+                    <span className="table-shoe-shuffle-card" aria-hidden="true">
+                      <Card
+                        faceDown
+                        backDesign={tableCardBack}
+                        className="table-shoe-card"
+                      />
+                    </span>
+                  </>
+                )}
+              </span>
+              <span className="table-shoe-label">
+                Shoe <small>{shoeRemaining}</small>
+              </span>
+            </div>
+
+            {isSpectating && (
+              <span className="rules-pill table-spectator-pill" role="status">
+                Watching · {roomCode ?? state.roomCode ?? "Table"}
+              </span>
+            )}
+
+            {isPracticeMode && (
+              <span className="rules-pill table-practice-pill">
+                Practice
+                {strategyAccuracyPct !== null ? ` · ${strategyAccuracyPct}%` : ""}
+              </span>
+            )}
+          </div>
 
           <div
             className="table-quadrant-controls"
-            ref={quadrantRef}
             data-popover-open={popoverOpen || undefined}
           >
             <button
@@ -1229,7 +1568,7 @@ export function TablePage() {
               </span>
             </button>
 
-            <div className="table-quadrant-icons">
+            <div className="table-quadrant-icons" ref={quadrantRef}>
               <button
                 ref={strategyBtnRef}
                 type="button"
@@ -1241,15 +1580,7 @@ export function TablePage() {
                 aria-expanded={activeOverlay === "strategy"}
                 onClick={() => togglePopover("strategy")}
               >
-                <Icon
-                  name="receipt"
-                  size={21}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={1.7}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
+                <Icon name="receipt" size={18} />
               </button>
 
               <button
@@ -1263,18 +1594,10 @@ export function TablePage() {
                 aria-expanded={activeOverlay === "menu"}
                 onClick={() => togglePopover("menu")}
               >
-                <Icon
-                  name="bars"
-                  size={21}
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth={1.7}
-                  strokeLinecap="round"
-                />
+                <Icon name="bars" size={18} />
               </button>
-            </div>
 
-            {/* Anchored Popup 1: Basic Strategy Tables (Top-anchored, zero backdrop blur) */}
+              {/* Anchored Popup 1: Basic Strategy Tables */}
             {activeOverlay === "strategy" && (
               <div
                 ref={popoverPanelRef}
@@ -1292,16 +1615,7 @@ export function TablePage() {
                     aria-label="Close basic strategy"
                     onClick={() => closePopover(true)}
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      strokeLinecap="round"
-                      aria-hidden="true"
-                    >
-                      <path d="m6 6 12 12M6 18 18 6" />
-                    </svg>
+                    <Icon name="xmark" size={16} />
                   </button>
                 </div>
 
@@ -1362,14 +1676,24 @@ export function TablePage() {
                       {activeStrategyRows.map((row) => (
                         <tr key={`${strategyTab}-${row.hand}`}>
                           <th scope="row">{row.hand}</th>
-                          {row.moves.map((move, idx) => (
-                            <td
-                              key={`${row.hand}-${DEALER_UPCARDS[idx]}`}
-                              className={`table-strat-cell table-strat-${move}`}
-                            >
-                              {move}
-                            </td>
-                          ))}
+                          {row.moves.map((move, idx) => {
+                            const isCurrentCell =
+                              strategyRecommendation?.tab === strategyTab &&
+                              strategyRecommendation?.rowHand === row.hand &&
+                              strategyRecommendation?.dealerIndex === idx;
+                            return (
+                              <td
+                                key={`${row.hand}-${DEALER_UPCARDS[idx]}`}
+                                className={`table-strat-cell table-strat-${move}${
+                                  isCurrentCell
+                                    ? " table-strat-cell-current"
+                                    : ""
+                                }`}
+                              >
+                                {move}
+                              </td>
+                            );
+                          })}
                         </tr>
                       ))}
                     </tbody>
@@ -1383,7 +1707,7 @@ export function TablePage() {
               </div>
             )}
 
-            {/* Anchored Popup 2: Game Menu & Info (Top-anchored beneath Hamburger ☰, zero backdrop blur) */}
+            {/* Anchored Popup 2: Game Menu & Info */}
             {activeOverlay === "menu" && (
               <div
                 ref={popoverPanelRef}
@@ -1395,7 +1719,7 @@ export function TablePage() {
                   <div>
                     <h2 id="game-menu-title">Game Menu</h2>
                     <p className="game-menu-subtitle">
-                      {modeDisplayLabel(tableMode)}
+                      {modeDisplayLabel(effectiveMode)}
                     </p>
                   </div>
                   <button
@@ -1404,35 +1728,29 @@ export function TablePage() {
                     aria-label="Close game menu"
                     onClick={() => closePopover(true)}
                   >
-                    <svg
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.7"
-                      strokeLinecap="round"
-                      aria-hidden="true"
-                    >
-                      <path d="m6 6 12 12M6 18 18 6" />
-                    </svg>
+                    <Icon name="xmark" size={16} />
                   </button>
                 </div>
 
                 <dl className="game-menu-facts">
                   <div>
                     <dt>Mode</dt>
-                    <dd>{modeDisplayLabel(tableMode)}</dd>
+                    <dd>{modeDisplayLabel(effectiveMode)}</dd>
                   </div>
                   {isOnlineMode && (
                     <div>
                       <dt>Seats</dt>
-                      <dd className="tabular-val">6 / 6 seated</dd>
+                      <dd className="tabular-val">
+                        {state.seats.length} / 6 seated ({connectedPeers} live)
+                      </dd>
                     </div>
                   )}
                   <div className="game-menu-shoe-row">
                     <div className="game-menu-shoe-top">
-                      <dt>Shoe</dt>
+                      <dt>Shoe #{state.shoeNumber}</dt>
                       <dd>
-                        {decks}-Deck · {shoeRemaining} / {shoeTotal} left
+                        {state.decks}-Deck · {shoeRemaining} / {state.shoeTotal}{" "}
+                        left
                       </dd>
                     </div>
                     <div className="shoe-track" aria-hidden="true">
@@ -1450,13 +1768,13 @@ export function TablePage() {
                   <div>
                     <dt>Bankroll</dt>
                     <dd className="tabular-val">
-                      ${displayBankroll.toLocaleString()}
+                      {formatCurrency(displayBankroll)}
                     </dd>
                   </div>
                   <div>
                     <dt>Active Wager</dt>
                     <dd className="tabular-val">
-                      ${displayedWager.toLocaleString()}
+                      {formatCurrency(activeWager)}
                     </dd>
                   </div>
                   {roomCode && (
@@ -1492,6 +1810,22 @@ export function TablePage() {
                     </span>
                   </button>
 
+                  {!isSpectating && mySeat.bankroll < 200 && (
+                    <button
+                      type="button"
+                      className="game-menu-action"
+                      onClick={() => {
+                        rebuy(1000);
+                        setActiveOverlay(null);
+                      }}
+                    >
+                      <Icon name="coins" size={15} />
+                      <span className="game-menu-action-text">
+                        <strong>Add $1,000 Chips</strong>
+                      </span>
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     className="game-menu-action"
@@ -1521,40 +1855,128 @@ export function TablePage() {
                 />
               </div>
             )}
+            </div>
           </div>
         </div>
 
         {/* Dealer Zone */}
         <section className="dealer-zone" aria-label="Dealer hand">
-          <div className="seat-header">
+          <div className="seat-header dealer-seat-header">
             <span className="seat-pill">
               <Icon name="crown-solid" size={12} className="seat-pill-icon" />
               <span className="seat-pill-label">Dealer</span>
             </span>
-            {current.dealerCards.length > 0 && current.dealerScoreLabel && (
-              <span className="score-pill">{current.dealerScoreLabel}</span>
-            )}
+            <AnimatedScorePill
+              variant="dealer"
+              label={
+                landedDealer.cards.length > 0 ? dealerDisplay.label : ""
+              }
+              tone={
+                dealerDisplay.eval?.isBust
+                  ? "danger"
+                  : dealerDisplay.eval?.isBlackjack
+                    ? "gold"
+                    : "default"
+              }
+            />
           </div>
 
-          {current.dealerCards.length > 0 ? (
-            <div className="card-fan">
-              {current.dealerCards.map((card) => (
-                <div
-                  key={card.id}
-                  className={
-                    card.faceDown
+          {state.dealer.cards.length > 0 ? (
+            <div
+              className="card-fan"
+              data-celebrate-hand={`dealer-r${state.roundNumber}`}
+            >
+              {(() => {
+                // Visual order: face-up upcard on the LEFT (and ON TOP, z-index 2),
+                // face-down hole card on the RIGHT (UNDERNEATH, z-index 1), then any hits.
+                // Engine still deals hole card first (cards[0]) and upcard second (cards[1]).
+                const cards = state.dealer.cards;
+                if (cards.length === 1 && state.phase === "dealing") {
+                  const holeCard = cards[0];
+                  return (
+                    <>
+                      <div
+                        className="card-fan-item card-fan-spacer"
+                        aria-hidden="true"
+                      />
+                      <div
+                        key={holeCard.id}
+                        className="card-fan-item card-fan-item-under"
+                        data-card-slot={holeCard.id}
+                        data-flying={
+                          flyingCardIds.has(holeCard.id) ? "true" : undefined
+                        }
+                      >
+                        <FlipCard
+                          card={holeCard}
+                          faceUp={state.dealer.holeRevealed}
+                          backDesign={tableCardBack}
+                          size="lg"
+                          className="bj-flip-card-reverse"
+                        />
+                      </div>
+                    </>
+                  );
+                }
+
+                const orderedDealer: Array<{
+                  card: PlayingCardData;
+                  isHole: boolean;
+                  hitIndex: number;
+                }> =
+                  cards.length >= 2
+                    ? [
+                        { card: cards[1], isHole: false, hitIndex: -1 },
+                        { card: cards[0], isHole: true, hitIndex: -1 },
+                        ...cards.slice(2).map((c, idx) => ({
+                          card: c,
+                          isHole: false,
+                          hitIndex: idx,
+                        })),
+                      ]
+                    : [{ card: cards[0], isHole: true, hitIndex: -1 }];
+
+                return orderedDealer.map(({ card, isHole, hitIndex }) => {
+                  const holeClass = isHole
+                    ? !state.dealer.holeRevealed
                       ? "card-fan-item card-fan-item-under"
-                      : "card-fan-item"
-                  }
-                >
-                  <Card
-                    card={card}
-                    faceDown={card.faceDown}
-                    backDesign={options.cardBack}
-                    size="lg"
-                  />
-                </div>
-              ))}
+                      : animatedRevealCardId === card.id
+                        ? "card-fan-item card-fan-item-hole-flipping"
+                        : "card-fan-item card-fan-item-hole-top"
+                    : "card-fan-item";
+
+                  return (
+                    <div
+                      key={card.id}
+                      className={holeClass}
+                      style={
+                        hitIndex >= 0 ? { zIndex: 4 + hitIndex } : undefined
+                      }
+                      data-card-slot={card.id}
+                      data-flying={
+                        flyingCardIds.has(card.id) ? "true" : undefined
+                      }
+                    >
+                      {isHole ? (
+                        <FlipCard
+                          card={card}
+                          faceUp={state.dealer.holeRevealed}
+                          backDesign={tableCardBack}
+                          size="lg"
+                          className="bj-flip-card-reverse"
+                        />
+                      ) : (
+                        <Card
+                          card={card}
+                          faceDown={card.faceDown}
+                          backDesign={tableCardBack}
+                          size="lg"
+                        />
+                      )}
+                    </div>
+                  );
+                });
+              })()}
             </div>
           ) : (
             <div className="card-placeholder-row" aria-hidden="true">
@@ -1568,7 +1990,7 @@ export function TablePage() {
           )}
         </section>
 
-        {/* Center Parlor Arc, Typography Watermark, Sister-Site Phase Hint & Wager Stage */}
+        {/* Center Parlor Arc, Watermark, Sister-Site Phase Hint & Wager Stage */}
         <div className="parlor-arc">
           <p className="parlor-watermark" aria-hidden="true">
             BLACKJACK PAYS 3 TO 2 · DEALER HITS SOFT 17
@@ -1576,9 +1998,15 @@ export function TablePage() {
 
           <p
             className={`phase-hint${
-              activeStateId === "result"
-                ? " phase-hint-result"
-                : isTurnScenario && !isOtherPlayersTurn
+              showSettledUI
+                ? lastRoundDelta?.tone === "gold"
+                  ? " phase-hint-result"
+                  : lastRoundDelta?.tone === "success"
+                    ? " phase-hint-win"
+                    : lastRoundDelta?.tone === "danger"
+                      ? " phase-hint-loss"
+                      : " phase-hint-push"
+                : isMyTurn || needsInsuranceDecision || Boolean(peerActionCue)
                   ? " phase-hint-turn"
                   : ""
             }`}
@@ -1586,300 +2014,474 @@ export function TablePage() {
             aria-live="polite"
             aria-atomic="true"
           >
-            {activeStateId === "betting" ? (
-              <>
-                Waiting for wagers
-                <span className="waiting-ellipsis" aria-hidden="true">
-                  ...
-                </span>
-              </>
-            ) : isOtherPlayersTurn && activePeerSeat ? (
-              <>
-                {activePeerSeat.displayName}&apos;s turn
-                <span className="waiting-ellipsis" aria-hidden="true">
-                  ...
-                </span>
-              </>
-            ) : activeStateId === "playing" ? (
-              "Your turn"
-            ) : activeStateId === "split" ? (
-              "Your turn — Hand 2 of 2"
-            ) : (
-              `Natural Blackjack! Paid 3:2 (+$${blackjackWin.toLocaleString()})`
-            )}
+            {renderPhaseHint()}
           </p>
 
-          {!isOnlineMode && wagerStageNode}
+          {needOwnSeat && (
+            <button
+              type="button"
+              className="mobile-back-seat-btn"
+              onClick={() => carousel.view(0)}
+            >
+              Back to my seat
+            </button>
+          )}
+
+          {!isOnlineMode && !mobile && wagerCircleNode}
         </div>
 
-        {/* Online 6-Max Table: 5 Table-Mates + Your Seat in Shared Clockwise Stage */}
+        {/* Online Table: Peer Table-Mates + Your Seat in Shared Clockwise Stage */}
         {isOnlineMode ? (
           <>
-            <div className="online-seats-stage" aria-label="Seated players">
-              {peerSeats.map((peer, peerIndex) => {
-                const isPeerActive = canToggleTurnSeats
-                  ? effectiveTurnSeat === peer.id
-                  : activeStateId === "betting" &&
-                    betPlaced &&
-                    peer.id === "marcus";
+            <div className="mobile-carousel-wrap" data-cycled={cycled || undefined}>
+              {cycled && (
+                <span
+                  key={`${state.roundNumber}-${activeTurnCarouselIndex}`}
+                  className="bj-turn-edge"
+                  data-pulse={state.phase === "player_turn" ? "true" : undefined}
+                  aria-hidden="true"
+                />
+              )}
+              <div
+                className="mobile-carousel-viewport"
+                role={cycled ? "region" : undefined}
+                aria-label={
+                  cycled
+                    ? "Player seats. Swipe or use arrow keys to browse."
+                    : undefined
+                }
+                aria-roledescription={cycled ? "carousel" : undefined}
+                tabIndex={cycled ? 0 : undefined}
+                {...(cycled ? carousel.swipe : {})}
+              >
+                <div
+                  className="online-seats-stage"
+                  data-peer-count={peerSeats.length}
+                  data-viewed-seat={cycled ? viewedSeat : undefined}
+                  aria-label="Seated players"
+                >
+                  {peerSeats.map((peer, peerIndex) => {
+                    const carouselIdx = peerIndex + 1;
+                    const isPeerActive = peerActionCue
+                      ? peerActionCue.seatId === peer.id
+                      : state.phase === "player_turn" && activeSeat?.id === peer.id;
+                    const peerCards = peer.hands.flatMap((h) => h.cards);
+                    const peerWager =
+                      state.phase === "betting"
+                        ? peer.bet
+                        : peer.hands.reduce((sum, h) => sum + h.wager, 0);
+                    const peerBankroll =
+                      state.phase === "betting"
+                        ? Math.max(0, peer.bankroll - peer.bet)
+                        : peer.bankroll;
+                    const landedPeer = showSettledUI
+                      ? peer
+                      : {
+                          ...peer,
+                          hands: peer.hands.map((h) => ({
+                            ...h,
+                            cards: h.cards.filter((c) => !flyingCardIds.has(c.id)),
+                          })),
+                        };
+                    const status = peerStatusForSeat(
+                      landedPeer,
+                      showSettledUI
+                        ? "settled"
+                        : state.phase === "settled"
+                          ? "dealer_turn"
+                          : state.phase,
+                      state.dealer.cards,
+                    );
 
-                return (
-                  <div
-                    key={peer.id}
-                    className="peer-seat-slot"
-                    data-peer-slot={peerIndex}
-                    data-active={isPeerActive ? "true" : "false"}
+                    return (
+                      <div
+                        key={peer.id}
+                        className="peer-seat-slot"
+                        data-peer-slot={peerIndex}
+                        data-carousel-seat={cycled ? carouselIdx : undefined}
+                        data-offscreen={
+                          cycled && viewedSeat !== carouselIdx ? "true" : undefined
+                        }
+                        aria-hidden={
+                          cycled && viewedSeat !== carouselIdx ? true : undefined
+                        }
+                        ref={(node) => {
+                          if (node) node.inert = cycled && viewedSeat !== carouselIdx;
+                        }}
+                        style={
+                          cycled
+                            ? ({
+                                "--seat-offset": seatOffset(
+                                  carouselIdx,
+                                  viewedSeat,
+                                  seatCount,
+                                ),
+                              } as CSSProperties)
+                            : undefined
+                        }
+                        data-active={isPeerActive ? "true" : "false"}
+                      >
+                        <div className="peer-seat-stage-content">
+                          {mobile && state.phase === "betting" ? (
+                            <div className="wager-stage peer-wager-stage">
+                              <div className="wager-circle-wrap">
+                                <div
+                                  className={`wager-circle${
+                                    peerWager > 0 ? " wager-circle-filled" : ""
+                                  }`}
+                                  aria-label={`${peer.displayName}'s wager ${formatCurrency(peerWager)}`}
+                                >
+                                  {peerWager > 0 ? (
+                                    <>
+                                      <span className="wager-circle-amount">
+                                        {formatCurrency(peerWager)}
+                                      </span>
+                                      <span className="wager-circle-caption">
+                                        {peer.betLocked ? "Locked" : "Wager"}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span className="wager-circle-caption">
+                                      Bet
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                              {cycled && (
+                                <div
+                                  className="chip-tray-spacer"
+                                  aria-hidden="true"
+                                />
+                              )}
+                            </div>
+                          ) : (
+                            <>
+                              {peerCards.length > 0 ? (
+                                <PeerCardsFan
+                                  peer={peer}
+                                  phase={state.phase}
+                                  flyingCardIds={flyingCardIds}
+                                  statusTone={status?.tone}
+                                  backDesign={tableCardBack}
+                                />
+                              ) : (
+                                <div
+                                  className="peer-card-placeholders"
+                                  aria-hidden="true"
+                                >
+                                  <div className="peer-card-placeholder" />
+                                  <div className="peer-card-placeholder" />
+                                </div>
+                              )}
+
+                              <AnimatedScorePill
+                                variant="peer"
+                                label={status?.label ?? ""}
+                                tone={status?.tone ?? "muted"}
+                                title={status?.title}
+                              />
+                            </>
+                          )}
+                        </div>
+
+                        <PlayerSeatBadge
+                          name={peer.displayName}
+                          iconKey={peer.iconKey}
+                          isBot={peer.isBot}
+                          bankroll={peerBankroll}
+                          wager={peerWager}
+                          showBet={
+                            peerWager > 0 &&
+                            (state.phase !== "betting" || peer.betLocked)
+                          }
+                          active={isPeerActive}
+                          compact={!cycled}
+                          liveHuman={!peer.isBot}
+                        />
+                      </div>
+                    );
+                  })}
+
+                  {playerZoneNode}
+                </div>
+              </div>
+
+              {cycled && (
+                <>
+                  <button
+                    type="button"
+                    className="bj-carousel-arrow bj-carousel-prev"
+                    aria-label={`Previous seat: ${
+                      orderedSeats[(viewedSeat + seatCount - 1) % seatCount]
+                        .displayName
+                    }`}
+                    onClick={() => carousel.move(-1)}
                   >
-                    {peer.cards.length > 0 ? (
-                      <div
-                        className="peer-seat-cards"
-                        aria-label={`${peer.displayName}'s cards`}
-                      >
-                        {peer.cards.map((card) => (
-                          <div key={card.id} className="peer-card-item">
-                            <Card
-                              card={card}
-                              size="sm"
-                              highlight={
-                                activeStateId === "result" &&
-                                peer.statusTone === "gold"
-                              }
-                            />
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <div
-                        className="peer-card-placeholders"
-                        aria-hidden="true"
-                      >
-                        <div className="peer-card-placeholder" />
-                        <div className="peer-card-placeholder" />
-                      </div>
-                    )}
-
-                    {peer.statusLabel && (
-                      <span
-                        className={`peer-status-pill peer-status-${peer.statusTone ?? "default"}`}
-                        title={peer.statusTitle}
-                      >
-                        {peer.statusLabel}
-                      </span>
-                    )}
-
-                    <PlayerSeatBadge
-                      name={peer.name}
-                      iconKey={peer.iconKey}
-                      bankroll={peer.bankroll}
-                      wager={peer.wager}
-                      showBet={peer.showBet}
-                      active={isPeerActive}
-                      compact
-                      onClick={
-                        canToggleTurnSeats
-                          ? () => setActiveTurnSeat(peer.id)
-                          : undefined
-                      }
-                      title={
-                        canToggleTurnSeats
-                          ? `Preview ${peer.displayName}'s turn`
-                          : undefined
-                      }
-                    />
-                  </div>
-                );
-              })}
-
-              {playerZoneNode}
+                    <Icon name="chevron-left" size={16} />
+                  </button>
+                  <button
+                    type="button"
+                    className="bj-carousel-arrow bj-carousel-next"
+                    aria-label={`Next seat: ${
+                      orderedSeats[(viewedSeat + 1) % seatCount].displayName
+                    }`}
+                    onClick={() => carousel.move(1)}
+                  >
+                    <Icon name="chevron-right" size={16} />
+                  </button>
+                </>
+              )}
             </div>
+
+            {cycled && (
+              <div className="bj-carousel-footer">
+                <div
+                  className="bj-carousel-dots"
+                  role="group"
+                  aria-label="Choose a player seat"
+                >
+                  {orderedSeats.map((seat, idx) => (
+                    <button
+                      key={seat.id}
+                      type="button"
+                      aria-label={`View ${
+                        idx === 0 && !isSpectating
+                          ? "your"
+                          : `${seat.displayName}'s`
+                      } seat${
+                        idx === activeTurnCarouselIndex &&
+                        state.phase === "player_turn"
+                          ? ", current turn"
+                          : ""
+                      }`}
+                      aria-pressed={idx === viewedSeat}
+                      data-turn={
+                        idx === activeTurnCarouselIndex &&
+                        (state.phase === "player_turn" ||
+                          (idx === 0 && isPlayerSeatActive))
+                          ? "true"
+                          : undefined
+                      }
+                      onClick={() => carousel.view(idx)}
+                    >
+                      <span />
+                    </button>
+                  ))}
+                </div>
+                <span className="bj-carousel-caption">
+                  {viewedSeat === 0 && !isSpectating
+                    ? "Your seat"
+                    : viewedSeatObj.displayName}{" "}
+                  · {viewedSeat + 1} / {seatCount}
+                </span>
+                <button
+                  type="button"
+                  className="bj-auto-follow"
+                  aria-pressed={following}
+                  onClick={carousel.toggleFollowing}
+                >
+                  <span className="bj-follow-check" aria-hidden="true">
+                    <Icon name="check" size={11} />
+                  </span>
+                  <span>Auto-follow</span>
+                </button>
+              </div>
+            )}
 
             {coachBannerNode}
           </>
         ) : (
           playerZoneNode
         )}
+
+        {/* Live Shoe-to-Slot Card Flight Overlay (mounted last so child fan overlaps settle first) */}
+        <CardFlightLayer
+          flights={flights}
+          boardRef={boardRef}
+          backDesign={tableCardBack}
+          reducedMotion={reducedMotion}
+          onFlightComplete={handleFlightComplete}
+        />
       </div>
 
       {/* Unified Equal-Sized Glossy Beveled Action Dock */}
-      <footer className="action-dock" aria-label="Table actions">
-        {activeStateId === "betting" && (
-          <div className="action-dock-grid action-dock-betting">
+      {isSpectating ? (
+        <footer className="action-dock action-dock-spectator" aria-label="Spectator controls">
+          <div className="action-dock-grid action-dock-spectator-grid">
             <Button
-              label="Clear"
+              label="Leave Table"
               variant="secondary"
               className="action-btn"
-              disabled={betAmount === 0}
-              onClick={handleClearBet}
+              onClick={() => navigate("/play")}
             />
+          </div>
+        </footer>
+      ) : (
+      <footer
+        className={`action-dock${nudge.nudgeActive ? " inactivity-shake" : ""}`}
+        aria-label="Table actions"
+      >
+        {state.phase === "betting" &&
+          (needsRebuy ? (
+            <div className="action-dock-grid action-dock-result">
+              <Button
+                label="Top Up $1,000"
+                className="action-btn"
+                onClick={() => rebuy(1000)}
+              />
+              <Button
+                label="Leave Table"
+                variant="secondary"
+                className="action-btn"
+                onClick={() => navigate("/play")}
+              />
+            </div>
+          ) : (
+            <div className="action-dock-grid action-dock-betting">
+              <Button
+                label="Clear"
+                variant="secondary"
+                className="action-btn"
+                disabled={mySeat.bet === 0 || mySeat.betLocked}
+                onClick={() => {
+                  nudge.reset();
+                  clearBet();
+                }}
+              />
+              <Button
+                label={isOnlineMode ? "Bet" : "Deal"}
+                className="action-btn action-btn-deal"
+                disabled={mySeat.bet < MIN_BET || mySeat.betLocked}
+                onClick={() => {
+                  nudge.reset();
+                  lockBet();
+                }}
+              />
+            </div>
+          ))}
+
+        {state.phase === "insurance" && (
+          <div className="action-dock-grid action-dock-result">
             <Button
-              label={`Rebet $${lastBetAmount}`}
-              variant="secondary"
-              className="action-btn"
-              disabled={
-                (betAmount === lastBetAmount && !betPlaced) ||
-                lastBetAmount > totalChips
+              label={
+                isPlayerNaturalOnInsurance
+                  ? "Even Money"
+                  : `Insure ${formatCurrency(insuranceCost)}`
               }
-              onClick={handleRebet}
+              className="action-btn"
+              disabled={!needsInsuranceDecision}
+              onClick={() => {
+                nudge.reset();
+                performAction("insurance_take");
+              }}
             />
             <Button
-              label={isOnlineMode ? "Bet" : "Deal"}
-              className="action-btn action-btn-deal"
-              disabled={betAmount === 0 || (isOnlineMode && betPlaced)}
-              onClick={handlePrimaryBetAction}
+              label={isPlayerNaturalOnInsurance ? "Play for 3:2" : "No Insurance"}
+              variant="secondary"
+              className="action-btn"
+              disabled={!needsInsuranceDecision}
+              onClick={() => {
+                nudge.reset();
+                performAction("insurance_decline");
+              }}
             />
           </div>
         )}
 
-        {(activeStateId === "playing" || activeStateId === "split") && (
+        {(state.phase === "dealing" ||
+          state.phase === "player_turn" ||
+          state.phase === "dealer_turn") && (
           <div className="action-dock-grid action-dock-turn">
             <Button
-              label="Hit"
+              label="Split"
+              variant="secondary"
               className="action-btn"
-              disabled={isOtherPlayersTurn}
-              onClick={() =>
-                handlePreviewAction(
-                  "Hit",
-                  "Visual skeleton preview — draw one card from the shoe.",
-                )
+              disabled={!canSplit}
+              title={
+                canSplit
+                  ? "Split pair into two hands (P)"
+                  : "Available when dealt an equal-value pair"
               }
-            />
-            <Button
-              label="Stand"
-              className="action-btn"
-              disabled={isOtherPlayersTurn}
-              onClick={() =>
-                handlePreviewAction(
-                  "Stand",
-                  "Visual skeleton preview — hold current total and pass to dealer.",
-                )
-              }
+              onClick={() => {
+                nudge.reset();
+                performAction("split");
+              }}
             />
             <Button
               label="Double"
               variant="secondary"
               className="action-btn"
-              disabled={isOtherPlayersTurn || !current.canDouble}
-              onClick={() =>
-                handlePreviewAction(
-                  "Double Down",
-                  `Doubles wager to $${(safeBet * 2).toLocaleString()} for one final card.`,
-                )
-              }
-            />
-            <Button
-              label="Split"
-              variant="secondary"
-              className="action-btn"
-              disabled={isOtherPlayersTurn || !current.canSplit}
+              disabled={!canDouble}
               title={
-                isOtherPlayersTurn
-                  ? "Waiting for your turn"
-                  : current.canSplit
-                    ? "Split pair into two hands"
-                    : "Available when dealt a pair"
+                canDouble
+                  ? "Double wager for one final card (D)"
+                  : "Available on opening two-card hands with enough chips"
               }
-              onClick={() => setActiveStateId("split")}
+              onClick={() => {
+                nudge.reset();
+                performAction("double");
+              }}
+            />
+            <Button
+              label="Stand"
+              className="action-btn"
+              disabled={!canStand}
+              title={
+                canStand ? "Hold your total (S)" : "Waiting for your turn"
+              }
+              onClick={() => {
+                nudge.reset();
+                performAction("stand");
+              }}
+            />
+            <Button
+              label="Hit"
+              className="action-btn"
+              disabled={!canHit}
+              title={canHit ? "Draw one card (H)" : "Waiting for your turn"}
+              onClick={() => {
+                nudge.reset();
+                performAction("hit");
+              }}
             />
           </div>
         )}
 
-        {activeStateId === "result" && (
-          <div className="action-dock-grid action-dock-result">
-            <Button
-              label="Next Hand"
-              className="action-btn"
-              onClick={handleNextHandFromResult}
-            />
-            <Button
-              label={`Rebet $${lastBetAmount}`}
-              variant="secondary"
-              className="action-btn"
-              disabled={lastBetAmount > totalChips}
-              onClick={handleRebetFromResult}
-            />
-          </div>
-        )}
-      </footer>
-
-      {/* Quiet Low-Profile Preview Switcher Below Action Dock */}
-      <div className="table-preview-bar" aria-label="Visual skeleton preview controls">
-        <div
-          className="state-switcher"
-          role="tablist"
-          aria-label="Table state preview"
-        >
-          {STATE_TABS.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              className="state-switcher-tab"
-              aria-selected={activeStateId === tab.id}
-              onClick={() => handleSelectScenario(tab.id)}
-            >
-              {tab.label}
-            </button>
-          ))}
-        </div>
-
-        <span className="preview-bar-sep" aria-hidden="true" />
-
-        <div
-          className="mode-switcher"
-          role="group"
-          aria-label="Table mode preview"
-        >
-          <button
-            type="button"
-            className="state-switcher-tab"
-            aria-pressed={!isOnlineMode}
-            onClick={() => handleSelectPreviewMode("solo")}
-          >
-            Solo
-          </button>
-          <button
-            type="button"
-            className="state-switcher-tab"
-            aria-pressed={isOnlineMode}
-            onClick={() => handleSelectPreviewMode("online")}
-          >
-            Online
-          </button>
-        </div>
-
-        {canToggleTurnSeats && (
-          <>
-            <span className="preview-bar-sep" aria-hidden="true" />
-            <div
-              className="turn-switcher"
-              role="group"
-              aria-label="Active turn preview"
-            >
-              <span className="preview-bar-label">Active Turn:</span>
-              <button
-                type="button"
-                className="state-switcher-tab"
-                aria-pressed={effectiveTurnSeat === "self"}
-                onClick={() => setActiveTurnSeat("self")}
-              >
-                You
-              </button>
-              <button
-                type="button"
-                className="state-switcher-tab"
-                aria-pressed={effectiveTurnSeat !== "self"}
-                onClick={() =>
-                  setActiveTurnSeat((prev) =>
-                    prev === "self" ? "marcus" : prev,
-                  )
-                }
-              >
-                {activePeerSeat ? activePeerSeat.displayName : "Marcus"}
-              </button>
+        {state.phase === "settled" &&
+          (needsRebuy ? (
+            <div className="action-dock-grid action-dock-result">
+              <Button
+                label="Top Up $1,000"
+                className="action-btn"
+                onClick={() => {
+                  rebuy(1000);
+                  nextRound(false);
+                }}
+              />
+              <Button
+                label="Leave Table"
+                variant="secondary"
+                className="action-btn"
+                onClick={() => navigate("/play")}
+              />
             </div>
-          </>
-        )}
-      </div>
+          ) : (
+            <div className="action-dock-grid action-dock-result">
+              <Button
+                label="Next Hand"
+                className="action-btn"
+                onClick={() => nextRound(false)}
+              />
+              <Button
+                label={`Rebet ${formatCurrency(mySeat.lastBet || 50)}`}
+                className="action-btn"
+                disabled={(mySeat.lastBet || 50) > mySeat.bankroll}
+                onClick={() => nextRound(true)}
+              />
+            </div>
+          ))}
+      </footer>
+      )}
 
       {/* Centered Blurred-Backdrop Past Bets Modal (Rolling Play History) */}
       {activeOverlay === "past-bets" && (
@@ -1897,7 +2499,7 @@ export function TablePage() {
               <div>
                 <h2 id="past-bets-modal-title">Past Bets</h2>
                 <p className="past-bets-subtitle">
-                  Rolling table history · {modeDisplayLabel(tableMode)}
+                  Rolling table history · {modeDisplayLabel(effectiveMode)}
                 </p>
               </div>
               <button
@@ -1934,75 +2536,82 @@ export function TablePage() {
               <div className="past-bets-summary-stat">
                 <span className="past-bets-summary-label">Bankroll</span>
                 <strong className="past-bets-summary-val">
-                  ${displayBankroll.toLocaleString()}
+                  {formatCurrency(displayBankroll)}
                 </strong>
               </div>
             </div>
 
-            <div className="past-bets-table-wrap">
-              <table className="past-bets-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Hand</th>
-                    <th scope="col">Your Cards</th>
-                    <th scope="col">Dealer</th>
-                    <th scope="col" className="num-col">
-                      Bet
-                    </th>
-                    <th scope="col" className="num-col">
-                      Outcome
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {pastBets.map((entry) => (
-                    <tr
-                      key={entry.handNumber}
-                      className={
-                        entry.status === "active"
-                          ? "past-bets-row-active"
-                          : undefined
-                      }
-                    >
-                      <th scope="row" className="past-bets-col-hand-num">
-                        #{entry.handNumber}
-                        {entry.status === "active" && (
-                          <span className="past-bets-live-tag">Live</span>
-                        )}
+            {pastBets.length === 0 ? (
+              <p className="past-bets-empty">
+                No completed hands yet. Place your wager and deal to start your
+                session log.
+              </p>
+            ) : (
+              <div className="past-bets-table-wrap">
+                <table className="past-bets-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">Hand</th>
+                      <th scope="col">Your Cards</th>
+                      <th scope="col">Dealer</th>
+                      <th scope="col" className="num-col">
+                        Bet
                       </th>
-                      <td className="past-bets-col-cards">
-                        {entry.yourCards}
-                      </td>
-                      <td className="past-bets-col-cards">
-                        {entry.dealerCards}
-                      </td>
-                      <td className="num-col past-bets-col-bet">
-                        ${entry.bet.toLocaleString()}
-                        {entry.betNote && (
-                          <span className="past-bets-bet-note">
-                            {entry.betNote}
-                          </span>
-                        )}
-                      </td>
-                      <td className="num-col past-bets-col-outcome">
-                        {entry.net !== null ? (
-                          <span
-                            className={`past-bets-outcome-pill past-bets-outcome-${entry.status}`}
-                          >
-                            <strong>{formatSignedCurrency(entry.net)}</strong>
-                            <span>{entry.outcomeLabel}</span>
-                          </span>
-                        ) : (
-                          <span className="past-bets-outcome-pill past-bets-outcome-active">
-                            {entry.outcomeLabel}
-                          </span>
-                        )}
-                      </td>
+                      <th scope="col" className="num-col">
+                        Outcome
+                      </th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+                  </thead>
+                  <tbody>
+                    {pastBets.map((entry) => (
+                      <tr
+                        key={entry.id}
+                        className={
+                          entry.status === "active"
+                            ? "past-bets-row-active"
+                            : undefined
+                        }
+                      >
+                        <th scope="row" className="past-bets-col-hand-num">
+                          #{entry.handNumber}
+                          {entry.status === "active" && (
+                            <span className="past-bets-live-tag">Live</span>
+                          )}
+                        </th>
+                        <td className="past-bets-col-cards">
+                          {entry.yourCards}
+                        </td>
+                        <td className="past-bets-col-cards">
+                          {entry.dealerCards}
+                        </td>
+                        <td className="num-col past-bets-col-bet">
+                          {formatCurrency(entry.bet)}
+                          {entry.betNote && (
+                            <span className="past-bets-bet-note">
+                              {entry.betNote}
+                            </span>
+                          )}
+                        </td>
+                        <td className="num-col past-bets-col-outcome">
+                          {entry.net !== null ? (
+                            <span
+                              className={`past-bets-outcome-pill past-bets-outcome-${entry.status}`}
+                            >
+                              <strong>{formatSignedCurrency(entry.net)}</strong>
+                              <span>{entry.outcomeLabel}</span>
+                            </span>
+                          ) : (
+                            <span className="past-bets-outcome-pill past-bets-outcome-active">
+                              {entry.outcomeLabel}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
 
             <div className="past-bets-modal-footer">
               <Button
@@ -2044,7 +2653,7 @@ export function TablePage() {
               <li className="quick-rules-item">
                 <span className="quick-rules-key">Shoe</span>
                 <span className="quick-rules-val">
-                  {decks} Decks ({shoeTotal} cards)
+                  {state.decks} Decks ({state.shoeTotal} cards)
                 </span>
               </li>
               <li className="quick-rules-item">
@@ -2059,7 +2668,13 @@ export function TablePage() {
               </li>
               <li className="quick-rules-item">
                 <span className="quick-rules-key">Double Down</span>
-                <span className="quick-rules-val">Any 2 cards</span>
+                <span className="quick-rules-val">Any 2 cards (DAS allowed)</span>
+              </li>
+              <li className="quick-rules-item">
+                <span className="quick-rules-key">Insurance</span>
+                <span className="quick-rules-val">
+                  Pays 2 to 1 on Dealer Ace
+                </span>
               </li>
             </ul>
 

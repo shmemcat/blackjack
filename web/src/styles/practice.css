@@ -1,0 +1,285 @@
+/* ==========================================================================
+   Strategy Practice Drill Board & Green Milestone Streak Progress Bar
+   ========================================================================== */
+.practice-arena {
+  gap: 20px;
+}
+
+.practice-top-bar {
+  position: relative;
+  z-index: 40;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) 38px;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+}
+
+.practice-menu-anchor {
+  position: relative;
+  grid-column: 3;
+  justify-self: end;
+}
+
+.practice-menu-anchor[data-popover-open="true"] {
+  z-index: 65;
+}
+
+/* Green Milestone Streak Progress Bar */
+.streak-progress-wrap {
+  grid-column: 2;
+  justify-self: center;
+  width: min(460px, 100%);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.streak-progress-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-variant-numeric: lining-nums tabular-nums;
+}
+
+.streak-count-label {
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.streak-count-val {
+  margin-left: 4px;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  color: color-mix(in srgb, var(--success) 75%, var(--text));
+}
+
+:root[data-theme="dark"] .streak-count-val {
+  color: var(--success);
+}
+
+.streak-best-label {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.streak-best-label strong {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.streak-track-shell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 26px;
+  padding-right: 13px;
+}
+
+.streak-track {
+  position: relative;
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--panel) 75%, var(--surface));
+  border: 1px solid var(--line);
+  overflow: hidden;
+}
+
+.streak-track-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--success);
+  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.streak-milestones {
+  position: absolute;
+  inset: 0 13px 0 0;
+  pointer-events: none;
+}
+
+.streak-node {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--panel);
+  border: 1.5px solid var(--line);
+  color: var(--muted);
+  font-family: var(--font-body);
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: lining-nums tabular-nums;
+  transition:
+    background-color 240ms ease,
+    border-color 240ms ease,
+    color 240ms ease,
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 240ms ease;
+}
+
+.streak-node svg {
+  width: 13px;
+  height: 13px;
+}
+
+.streak-node-reached {
+  background: var(--success);
+  border-color: var(--success);
+  color: #162319;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 24%, transparent);
+  animation: streak-milestone-pop 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+:root[data-theme="light"] .streak-node-reached {
+  color: #ffffff;
+}
+
+@keyframes streak-milestone-pop {
+  0% {
+    transform: translate(-50%, -50%) scale(0.75);
+  }
+  60% {
+    transform: translate(-50%, -50%) scale(1.18);
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* Practice Cards Entrance */
+.practice-card-fan {
+  animation: practice-cards-in 220ms cubic-bezier(0.22, 0.68, 0.26, 1) both;
+}
+
+@keyframes practice-cards-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Practice Feedback Copy */
+.practice-arc {
+  gap: 8px;
+}
+
+.practice-feedback {
+  max-width: 560px;
+}
+
+.practice-feedback strong {
+  color: inherit;
+}
+
+.practice-feedback-correct {
+  color: color-mix(in srgb, var(--success) 72%, var(--text));
+  opacity: 1;
+}
+
+.practice-feedback-wrong {
+  color: color-mix(in srgb, var(--danger) 70%, var(--text));
+  opacity: 1;
+}
+
+:root[data-theme="dark"] .practice-feedback-correct {
+  color: var(--success);
+}
+
+:root[data-theme="dark"] .practice-feedback-wrong {
+  color: var(--danger);
+}
+
+/* Feedback Button Highlights */
+.action-dock .practice-action-correct:disabled {
+  opacity: 1;
+  background: var(--success);
+  color: #162319;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--success) 45%, transparent);
+}
+
+:root[data-theme="light"] .action-dock .practice-action-correct:disabled {
+  color: #ffffff;
+}
+
+.action-dock .practice-action-wrong:disabled {
+  opacity: 0.92;
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.action-dock .practice-action-dim:disabled {
+  opacity: 0.35;
+}
+
+.practice-dock-next {
+  grid-template-columns: var(--action-btn-width, 184px);
+}
+
+.practice-stat-best {
+  color: color-mix(in srgb, var(--success) 75%, var(--text)) !important;
+}
+
+:root[data-theme="dark"] .practice-stat-best {
+  color: var(--success) !important;
+}
+
+@media (max-width: 768px) {
+  .practice-top-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+  }
+
+  .streak-progress-wrap {
+    grid-column: 1;
+    justify-self: stretch;
+    width: 100%;
+    gap: 6px;
+  }
+
+  .practice-menu-anchor {
+    grid-column: 2;
+    align-self: start;
+  }
+
+  .streak-node {
+    width: 22px;
+    height: 22px;
+    font-size: 9px;
+  }
+
+  .streak-node svg {
+    width: 11px;
+    height: 11px;
+  }
+
+  .practice-dock-next {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(:root:not([data-motion-override="true"])) .streak-track-fill,
+  :where(:root:not([data-motion-override="true"])) .streak-node {
+    transition: none;
+  }
+
+  :where(:root:not([data-motion-override="true"])) .streak-node-reached,
+  :where(:root:not([data-motion-override="true"])) .practice-card-fan {
+    animation: none;
+  }
+}

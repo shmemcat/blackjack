@@ -1,19 +1,19 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button, ButtonLink } from "../components/Buttons";
 import { PageTitle } from "../components/PageTitle";
 import { useApp } from "../context/AppContext";
+import { createEmptyPracticeStats } from "../game/practice";
 import { AchievementIconSvg } from "../lib/achievementIconData";
 import {
-  ACCOUNT_STATS,
-  ACHIEVEMENTS,
-  DEFAULT_DEMO_USER,
-  type AchievementItem,
-} from "../lib/mockData";
+  ACHIEVEMENT_UPDATED_EVENT,
+  fetchUserStats,
+  type ApiStatSummary,
+  type ApiUserStatistics,
+} from "../lib/blackjackApi";
+import { type AchievementItem } from "../lib/mockData";
+import { cardsLink } from "../lib/links";
 import "../styles/account.css";
-
-const CARDS_ORIGIN = import.meta.env.DEV
-  ? "http://localhost:3000"
-  : "https://cards.shmem.dev";
 
 interface PresetTabMeta {
   key: string;
@@ -26,6 +26,29 @@ const PRESET_TABS: readonly PresetTabMeta[] = [
   { key: "Online", label: "Online", mobileLabel: "Online" },
   { key: "Practice", label: "Strategy Practice", mobileLabel: "Practice" },
 ];
+
+const EMPTY_STAT_SUMMARY: ApiStatSummary = {
+  roundsPlayed: 0,
+  roundsWon: 0,
+  handsPlayed: 0,
+  handsWon: 0,
+  handsLost: 0,
+  handsPushed: 0,
+  winRate: "—",
+  blackjacks: 0,
+  doublesWon: 0,
+  splitsWon: 0,
+  currentStreak: 0,
+  bestStreak: 0,
+  bestStrategyStreak: 0,
+  peakBankrollCents: 0,
+  peakBankroll: "$0",
+  bestShoeNetCents: 0,
+  bestShoeNet: "$0",
+  strategyAccuracy: "—",
+  netProfitCents: 0,
+  netProfit: "$0",
+};
 
 function BadgeSparkle() {
   return (
@@ -152,20 +175,21 @@ function DeleteAccountModal({
   onConfirm,
 }: {
   onClose: () => void;
-  onConfirm: () => void;
+  onConfirm: (password: string) => Promise<void>;
 }) {
   const [confirmStep, setConfirmStep] = useState(false);
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
   const passwordRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape" && !busy) onClose();
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, [onClose, busy]);
 
   useEffect(() => {
     if (confirmStep) {
@@ -173,15 +197,23 @@ function DeleteAccountModal({
     }
   }, [confirmStep]);
 
-  const handleConfirmSubmit = (e: FormEvent) => {
+  const handleConfirmSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!password) {
       setError("Please enter your password.");
       passwordRef.current?.focus();
       return;
     }
+    setBusy(true);
     setError("");
-    onConfirm();
+    try {
+      await onConfirm(password);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Could not delete your account.",
+      );
+      setBusy(false);
+    }
   };
 
   return (
@@ -192,7 +224,7 @@ function DeleteAccountModal({
       aria-labelledby="delete-account-title"
       aria-describedby="delete-account-description"
       onClick={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
       <div className="modal-card delete-account-modal">
@@ -210,7 +242,9 @@ function DeleteAccountModal({
             className="delete-account-form"
             aria-label="Confirm deletion"
             noValidate
-            onSubmit={handleConfirmSubmit}
+            onSubmit={(e) => {
+              void handleConfirmSubmit(e);
+            }}
           >
             <label className="sr-only" htmlFor="delete-account-password">
               Password
@@ -241,7 +275,12 @@ function DeleteAccountModal({
                 {error}
               </p>
             )}
-            <Button type="submit" label="Delete" variant="danger" />
+            <Button
+              type="submit"
+              label={busy ? "Deleting…" : "Delete"}
+              variant="danger"
+              disabled={busy}
+            />
           </form>
         )}
 
@@ -255,6 +294,7 @@ function DeleteAccountModal({
           )}
           <Button
             label={confirmStep ? "Nevermind" : "No"}
+            disabled={busy}
             onClick={onClose}
           />
         </div>
@@ -264,12 +304,16 @@ function DeleteAccountModal({
 }
 
 export function User() {
-  const { user, signIn, signOut, pushToast } = useApp();
+  const { user, signIn, signOut, deleteAccount } = useApp();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const returnTo = searchParams.get("returnTo");
 
-  const [usernameInput, setUsernameInput] = useState(DEFAULT_DEMO_USER.name);
-  const [passwordInput, setPasswordInput] = useState("••••••••••••");
+  const [usernameInput, setUsernameInput] = useState("");
+  const [passwordInput, setPasswordInput] = useState("");
+  const [signingIn, setSigningIn] = useState(false);
   const [fieldError, setFieldError] = useState<{
-    field: "username" | "password";
+    field: "username" | "password" | "form";
     message: string;
   } | null>(null);
   const usernameRef = useRef<HTMLInputElement>(null);
@@ -286,6 +330,44 @@ export function User() {
   );
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
 
+  const [statsBundle, setStatsBundle] = useState<ApiUserStatistics | null>(null);
+  const [statsError, setStatsError] = useState("");
+
+  const loadStats = useCallback(async (signal?: AbortSignal) => {
+    if (!user) {
+      setStatsBundle(null);
+      return;
+    }
+    try {
+      setStatsError("");
+      const data = await fetchUserStats(signal);
+      setStatsBundle(data);
+    } catch (err) {
+      if (signal?.aborted) return;
+      setStatsError(
+        err instanceof Error
+          ? err.message
+          : "Unable to load your statistics right now.",
+      );
+    }
+  }, [user]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadStats(controller.signal);
+
+    const onRefresh = () => {
+      void loadStats();
+    };
+    window.addEventListener("focus", onRefresh);
+    window.addEventListener(ACHIEVEMENT_UPDATED_EVENT, onRefresh);
+    return () => {
+      controller.abort();
+      window.removeEventListener("focus", onRefresh);
+      window.removeEventListener(ACHIEVEMENT_UPDATED_EVENT, onRefresh);
+    };
+  }, [loadStats]);
+
   useEffect(() => {
     if (!openAchievementId) return;
     const onPointerDown = () => setOpenAchievementId(null);
@@ -300,7 +382,7 @@ export function User() {
     };
   }, [openAchievementId]);
 
-  const handleSignInSubmit = (e: FormEvent) => {
+  const handleSignInSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (!usernameInput.trim()) {
       setFieldError({
@@ -318,8 +400,25 @@ export function User() {
       passwordRef.current?.focus();
       return;
     }
+    setSigningIn(true);
     setFieldError(null);
-    signIn(usernameInput.trim());
+    try {
+      await signIn(usernameInput.trim(), passwordInput);
+      setPasswordInput("");
+      if (returnTo && returnTo.startsWith("/")) {
+        navigate(returnTo, { replace: true });
+      }
+    } catch (err) {
+      setFieldError({
+        field: "form",
+        message:
+          err instanceof Error
+            ? err.message
+            : "Sign in failed. Please check your credentials.",
+      });
+    } finally {
+      setSigningIn(false);
+    }
   };
 
   if (!user) {
@@ -332,7 +431,9 @@ export function User() {
             className="signin-form"
             aria-label="Sign in"
             noValidate
-            onSubmit={handleSignInSubmit}
+            onSubmit={(e) => {
+              void handleSignInSubmit(e);
+            }}
           >
             <label htmlFor="signin-username">
               <span className="sr-only">Username or Email</span>
@@ -350,13 +451,11 @@ export function User() {
                 value={usernameInput}
                 aria-invalid={fieldError?.field === "username"}
                 aria-describedby={
-                  fieldError?.field === "username"
-                    ? "sign-in-field-error"
-                    : undefined
+                  fieldError ? "sign-in-field-error" : undefined
                 }
                 onChange={(e) => {
                   setUsernameInput(e.target.value);
-                  if (fieldError?.field === "username") setFieldError(null);
+                  if (fieldError) setFieldError(null);
                 }}
               />
             </label>
@@ -375,13 +474,11 @@ export function User() {
                 value={passwordInput}
                 aria-invalid={fieldError?.field === "password"}
                 aria-describedby={
-                  fieldError?.field === "password"
-                    ? "sign-in-field-error"
-                    : undefined
+                  fieldError ? "sign-in-field-error" : undefined
                 }
                 onChange={(e) => {
                   setPasswordInput(e.target.value);
-                  if (fieldError?.field === "password") setFieldError(null);
+                  if (fieldError) setFieldError(null);
                 }}
               />
             </label>
@@ -396,32 +493,21 @@ export function User() {
               </p>
             )}
 
-            <Button type="submit" label="Sign In" />
+            <Button
+              type="submit"
+              label={signingIn ? "Signing In…" : "Sign In"}
+              disabled={signingIn}
+            />
           </form>
 
           <div className="account-links">
-            <a
-              className="link"
-              href={`${CARDS_ORIGIN}/user/?view=register`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <a className="link" href={cardsLink("user/?view=register")}>
               Create an Account
             </a>
-            <a
-              className="link"
-              href={`${CARDS_ORIGIN}/user/?view=recover`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <a className="link" href={cardsLink("user/?view=recover")}>
               Forgot Password?
             </a>
-            <a
-              className="link"
-              href={`${CARDS_ORIGIN}/user/?view=resend`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <a className="link" href={cardsLink("user/?view=resend")}>
               Resend Verification
             </a>
           </div>
@@ -434,32 +520,91 @@ export function User() {
     );
   }
 
-  const activeStats =
+  const practiceStats = statsBundle?.practice ?? createEmptyPracticeStats();
+  const userAchievements = statsBundle?.achievements ?? [];
+  const fmtPracticePct = (correct: number, total: number) =>
+    total > 0 ? `${Math.round((correct / total) * 100)}%` : "—";
+
+  const activeStats: ApiStatSummary =
     statsScope === "all_time"
-      ? ACCOUNT_STATS.allTime
-      : (ACCOUNT_STATS.byPreset[selectedPreset] ?? ACCOUNT_STATS.allTime);
+      ? (statsBundle?.allTime ?? EMPTY_STAT_SUMMARY)
+      : selectedPreset === "Solo"
+        ? (statsBundle?.byPreset.Solo ?? EMPTY_STAT_SUMMARY)
+        : selectedPreset === "Online"
+          ? (statsBundle?.byPreset.Online ?? EMPTY_STAT_SUMMARY)
+          : (statsBundle?.allTime ?? EMPTY_STAT_SUMMARY);
+
+  const isPracticeTab =
+    statsScope === "separate" && selectedPreset === "Practice";
 
   const statColumns: readonly (readonly [string, string | number, boolean?])[][] =
-    [
-      [
-        ["Hands Played", activeStats.handsPlayed.toLocaleString()],
-        ["Hands Won", activeStats.handsWon.toLocaleString()],
-        ["Win Rate", activeStats.winRate],
-        ["Natural 21s", activeStats.blackjacks.toLocaleString()],
-        ["Best Streak", `${activeStats.bestStreak} wins`],
-      ],
-      [
-        [
-          "Net Bankroll",
-          activeStats.netProfit,
-          activeStats.netProfit.startsWith("+"),
-        ],
-        ["Peak Bankroll", activeStats.peakBankroll],
-        ["Strategy Acc.", activeStats.strategyAccuracy],
-        ["Doubles Won", activeStats.doublesWon.toLocaleString()],
-        ["Splits Won", activeStats.splitsWon.toLocaleString()],
-      ],
-    ];
+    isPracticeTab
+      ? [
+          [
+            [
+              "Highest Streak",
+              `${practiceStats.bestStreak} in a row`,
+              practiceStats.bestStreak >= 10,
+            ],
+            ["Current Streak", `${practiceStats.currentStreak} in a row`],
+            ["Hands Practiced", practiceStats.totalAnswered.toLocaleString()],
+            ["Optimal Plays", practiceStats.totalCorrect.toLocaleString()],
+          ],
+          [
+            [
+              "Strategy Acc.",
+              fmtPracticePct(
+                practiceStats.totalCorrect,
+                practiceStats.totalAnswered,
+              ),
+            ],
+            [
+              "Hard Totals",
+              fmtPracticePct(
+                practiceStats.byCategory.hard.correct,
+                practiceStats.byCategory.hard.answered,
+              ),
+            ],
+            [
+              "Soft Totals",
+              fmtPracticePct(
+                practiceStats.byCategory.soft.correct,
+                practiceStats.byCategory.soft.answered,
+              ),
+            ],
+            [
+              "Pairs",
+              fmtPracticePct(
+                practiceStats.byCategory.pairs.correct,
+                practiceStats.byCategory.pairs.answered,
+              ),
+            ],
+          ],
+        ]
+      : [
+          [
+            ["Hands Played", activeStats.handsPlayed.toLocaleString()],
+            ["Hands Won", activeStats.handsWon.toLocaleString()],
+            ["Win Rate", activeStats.winRate],
+            ["Natural 21s", activeStats.blackjacks.toLocaleString()],
+            ["Best Win Streak", `${activeStats.bestStreak} wins`],
+          ],
+          [
+            [
+              "Net Bankroll",
+              activeStats.netProfit,
+              activeStats.netProfit.startsWith("+"),
+            ],
+            ["Peak Bankroll", activeStats.peakBankroll],
+            [
+              "Practice Best Streak",
+              `${practiceStats.bestStreak} in a row`,
+              practiceStats.bestStreak >= 10,
+            ],
+            ["Doubles Won", activeStats.doublesWon.toLocaleString()],
+            ["Splits Won", activeStats.splitsWon.toLocaleString()],
+          ],
+        ];
 
   return (
     <section className="page account-page">
@@ -469,6 +614,12 @@ export function User() {
         <p className="account-welcome">
           Welcome <strong>{user.name}</strong>!
         </p>
+
+        {statsError && (
+          <p role="alert" className="account-error">
+            {statsError}
+          </p>
+        )}
 
         {/* Statistics View Toggle & Category Tabs */}
         <div
@@ -543,7 +694,7 @@ export function User() {
             role="list"
             aria-label="Blackjack achievements"
           >
-            {ACHIEVEMENTS.map((ach) => (
+            {userAchievements.map((ach) => (
               <AchievementBadge
                 key={ach.id}
                 achievement={ach}
@@ -560,7 +711,12 @@ export function User() {
 
         {/* Bottom Actions Stack + Delete Account */}
         <div className="btn-stack account-actions">
-          <Button label="Sign Out" onClick={signOut} />
+          <Button
+            label="Sign Out"
+            onClick={() => {
+              void signOut();
+            }}
+          />
           <ButtonLink to="/" label="Home" />
         </div>
 
@@ -575,13 +731,9 @@ export function User() {
       {deleteModalOpen && (
         <DeleteAccountModal
           onClose={() => setDeleteModalOpen(false)}
-          onConfirm={() => {
+          onConfirm={async (password) => {
+            await deleteAccount(password);
             setDeleteModalOpen(false);
-            pushToast({
-              title: "Preview mode",
-              message: "Account deletion is disabled in the visual skeleton.",
-              icon: "shield-check",
-            });
           }}
         />
       )}

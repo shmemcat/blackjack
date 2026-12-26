@@ -1,23 +1,36 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ButtonLink } from "../components/Buttons";
 import { ProfileIconSvg } from "../components/Icon";
 import { PageTitle } from "../components/PageTitle";
 import {
+  fetchLeaderboard,
+  type ApiLeaderboardCategory,
+  type ApiLeaderboardEntry,
+} from "../lib/blackjackApi";
+import {
   LEADERBOARD_CATEGORIES,
-  LEADERBOARD_DATA,
   type LeaderboardCategory,
-  type LeaderboardEntry,
 } from "../lib/mockData";
 import "../styles/leaderboard.css";
+
+const CATEGORY_TO_API: Record<LeaderboardCategory, ApiLeaderboardCategory> = {
+  "Solo Classic": "solo_classic",
+  "High Roller": "high_roller",
+  "Strategy Streak": "strategy_streak",
+  Multiplayer: "multiplayer",
+  Achievements: "achievements",
+};
 
 function LeaderboardColumn({
   title,
   category,
   entries,
+  loading,
 }: {
   title: string;
   category: LeaderboardCategory;
-  entries: readonly LeaderboardEntry[];
+  entries: readonly ApiLeaderboardEntry[];
+  loading: boolean;
 }) {
   const isAchievements = category === "Achievements";
 
@@ -49,30 +62,36 @@ function LeaderboardColumn({
           </tr>
         </thead>
         <tbody>
-          {entries.length ? (
+          {loading ? (
+            <tr>
+              <td colSpan={3} className="lb-empty">
+                Loading…
+              </td>
+            </tr>
+          ) : entries.length ? (
             entries.map((entry) => (
               <tr
-                key={`${title}-${entry.rank}-${entry.name}`}
+                key={`${title}-${entry.rank}-${entry.username}`}
                 className="lb-entry"
               >
                 <td className="lb-rank">{entry.rank}</td>
                 <td className="lb-player">
                   <div className="lb-player-content">
                     <span className="lb-icon" aria-hidden="true">
-                      <ProfileIconSvg iconKey={entry.icon} size={17} />
+                      <ProfileIconSvg iconKey={entry.profile_icon} size={17} />
                     </span>
-                    <span className="lb-username" title={entry.name}>
-                      {entry.name}
+                    <span className="lb-username" title={entry.username}>
+                      {entry.username}
                     </span>
                   </div>
                 </td>
-                <td className="lb-score">{entry.score}</td>
+                <td className="lb-score">{entry.score_label}</td>
               </tr>
             ))
           ) : (
             <tr>
               <td colSpan={3} className="lb-empty">
-                {isAchievements ? "No achievements yet" : "No winners yet"}
+                {isAchievements ? "No achievements yet" : "No leaders yet"}
               </td>
             </tr>
           )}
@@ -84,9 +103,37 @@ function LeaderboardColumn({
 
 export function Leaderboard() {
   const [category, setCategory] = useState<LeaderboardCategory>("Solo Classic");
+  const [monthly, setMonthly] = useState<ApiLeaderboardEntry[]>([]);
+  const [allTime, setAllTime] = useState<ApiLeaderboardEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  const board = LEADERBOARD_DATA[category];
-  const isSingleColumn = board.monthly.length === 0;
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError("");
+    fetchLeaderboard(CATEGORY_TO_API[category], controller.signal)
+      .then((data) => {
+        setMonthly(data.monthly ?? []);
+        setAllTime(data.all_time ?? []);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setMonthly([]);
+        setAllTime([]);
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to load leaderboard right now.",
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [category]);
+
+  const isSingleColumn = category === "Achievements";
 
   return (
     <section className="page leaderboard-page">
@@ -111,6 +158,12 @@ export function Leaderboard() {
           ))}
         </div>
 
+        {error && (
+          <p role="alert" className="lb-empty">
+            {error}
+          </p>
+        )}
+
         <div
           className={
             isSingleColumn ? "lb-columns lb-columns-single" : "lb-columns"
@@ -120,13 +173,15 @@ export function Leaderboard() {
             <LeaderboardColumn
               title="Monthly"
               category={category}
-              entries={board.monthly}
+              entries={monthly}
+              loading={loading}
             />
           )}
           <LeaderboardColumn
             title="All-Time"
             category={category}
-            entries={board.allTime}
+            entries={allTime}
+            loading={loading}
           />
         </div>
 

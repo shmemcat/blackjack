@@ -1,0 +1,809 @@
+"""Tier-1 security, reliability, and parity hardening tests for the Blackjack API."""
+
+from __future__ import annotations
+
+from collections import deque
+import time
+
+from flask import request
+import pytest
+
+from blackjack_server.account_contracts import AccountIdentity
+from blackjack_server.achievements import MAX_ACHIEVEMENT_SCORE, TOTAL_ACHIEVEMENT_COUNT
+from blackjack_server.application import (
+    HTTP_RATE_MAX_IPS,
+    MAX_REQUEST_BYTES,
+    create_app,
+)
+from blackjack_server.models import HandResult, PracticeStats, Room, db
+from blackjack_server.time_utils import utcnow
+from conftest import DELETE_TOKEN, FakeAccounts, make_client
+
+
+def _make_non_testing_app(tmp_path, accounts=None, extra_config=None):
+    db_file = tmp_path / "hardening_prod.sqlite"
+    cfg = {
+        "TESTING": False,
+        "SQLALCHEMY_DATABASE_URI": f"sqlite:///{db_file.as_posix()}",
+        "SECRET_KEY": "p" * 40,
+        "BLACKJACK_AUTO_CREATE_SCHEMA": True,
+        "BLACKJACK_START_WORKER": False,
+        "BLACKJACK_REQUIRE_ACCOUNTS": True,
+        "CARDS_GAME_ACCOUNT_TOKENS": {"blackjack": DELETE_TOKEN},
+        "BLACKJACK_TIMINGS": {
+            "tick": 0.01,
+            "bot_bet": 0.0,
+            "deal_shuffle": 0.0,
+            "deal_step_solo": 0.0,
+            "deal_step_online": 0.0,
+            "deal_land": 0.0,
+            "bot_turn": 0.0,
+            "dealer_flip": 0.0,
+            "dealer_hit": 0.0,
+        },
+    }
+    if extra_config:
+        cfg.update(extra_config)
+    return create_app(cfg, accounts_provider=accounts if accounts is not None else FakeAccounts())
+
+
+class CachingAccounts(FakeAccounts):
+    """Test double that mirrors RemoteAccounts per-environ caching until refresh() is called."""
+
+    def __init__(self):
+        super().__init__()
+        self.refresh_calls = 0
+
+    def cookie_user(self):
+        cache = request.environ.setdefault("test.cached_accounts", {})
+        if "user" not in cache:
+            cache["user"] = super().cookie_user()
+        return cache["user"]
+
+    def refresh(self) -> None:
+        self.refresh_calls += 1
+        request.environ.pop("test.cached_accounts", None)
+
+
+def test_max_content_length_and_socketio_buffer_size(app_ctx):
+    app, socketio, _ = app_ctx
+    assert app.config["MAX_CONTENT_LENGTH"] == MAX_REQUEST_BYTES == 32768
+    assert socketio.server.eio.max_http_buffer_size == 32768
+
+    client, headers = make_client(app, user_id=1)
+    oversized = '{"padding":"' + ("x" * (32768 + 256)) + '"}'
+    resp = client.post(
+        "/api/blackjack/solo",
+        data=oversized,
+        content_type="application/json",
+        headers=headers,
+    )
+    assert resp.status_code == 413
+    assert resp.get_json()["code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_missing_and_bad_origin_rejected_when_not_testing(tmp_path):
+    app, _ = _make_non_testing_app(tmp_path)
+    with app.app_context():
+        client, headers = make_client(app, user_id=1)
+
+        # Missing Origin header on POST mutation must be rejected with 403 INVALID_ORIGIN
+        no_origin = {k: v for k, v in headers.items() if k != "Origin"}
+        resp = client.post("/api/blackjack/solo", json={"bankroll": 1000}, headers=no_origin)
+        assert resp.status_code == 403
+        assert resp.get_json()["code"] == "INVALID_ORIGIN"
+
+        # Disallowed Origin header must also be rejected
+        bad_origin = {**headers, "Origin": "https://evil.example"}
+        resp2 = client.post("/api/blackjack/solo", json={"bankroll": 1000}, headers=bad_origin)
+        assert resp2.status_code == 403
+        assert resp2.get_json()["code"] == "INVALID_ORIGIN"
+
+        # Allowed Origin succeeds
+        ok = client.post("/api/blackjack/solo", json={"bankroll": 1000}, headers=headers)
+        assert ok.status_code == 201
+
+
+def test_non_ascii_and_surrogate_csrf_and_bearer_tokens_never_500(app_ctx):
+    app, _, _ = app_ctx
+    client, headers = make_client(app, user_id=1)
+
+    # Non-ASCII CSRF header -> 403 CSRF_INVALID (not 500 TypeError)
+    resp_non_ascii = client.post(
+        "/api/blackjack/solo",
+        json={"bankroll": 1000},
+        headers={**headers, "X-Blackjack-CSRF": "caf\u00e9-token"},
+    )
+    assert resp_non_ascii.status_code == 403
+    assert resp_non_ascii.get_json()["code"] == "CSRF_INVALID"
+
+    # Lone surrogate in CSRF header -> 403 CSRF_INVALID (not 500 UnicodeEncodeError)
+    surrogate_headers = {k: v for k, v in headers.items() if k != "X-Blackjack-CSRF"}
+    resp_surrogate = client.post(
+        "/api/blackjack/solo",
+        json={"bankroll": 1000},
+        headers=surrogate_headers,
+        environ_base={"HTTP_X_BLACKJACK_CSRF": "bad-\ud800-token"},
+    )
+    assert resp_surrogate.status_code == 403
+    assert resp_surrogate.get_json()["code"] == "CSRF_INVALID"
+
+    # Non-ASCII Bearer token on internal delete-user -> 401 (not 500)
+    del_non_ascii = client.post(
+        "/_internal/games/v1/blackjack/delete-user",
+        json={"user_id": 1, "request_id": "r" * 32},
+        headers={"X-Cards-Service": "accounts", "Authorization": "Bearer caf\u00e9"},
+    )
+    assert del_non_ascii.status_code == 401
+
+    # Lone surrogate Bearer token on internal delete-user -> 401 (not 500)
+    del_surrogate = client.post(
+        "/_internal/games/v1/blackjack/delete-user",
+        json={"user_id": 1, "request_id": "r" * 32},
+        headers={"X-Cards-Service": "accounts"},
+        environ_base={"HTTP_AUTHORIZATION": "Bearer \ud800bad"},
+    )
+    assert del_surrogate.status_code == 401
+
+
+def test_retry_after_header_on_429_and_http_hits_bounded_pruning(tmp_path):
+    # 1. Creation rate limit 429 includes Retry-After: 60
+    app, _ = _make_non_testing_app(
+        tmp_path,
+        extra_config={"HTTP_RATE_LIMIT": 3},
+    )
+    with app.app_context():
+        client, headers = make_client(app, user_id=1)
+
+        # Pre-populate http_hits with > 2048 stale IPs to verify pruning
+        http_hits = app.extensions["blackjack_http_hits"]
+        stale_ts = time.monotonic() - 120.0
+        for i in range(HTTP_RATE_MAX_IPS + 50):
+            http_hits[f"198.51.{i // 256}.{i % 256}"] = deque([stale_ts])
+        assert len(http_hits) > HTTP_RATE_MAX_IPS
+
+        # First 3 mutations succeed and prune stale IP buckets
+        for _ in range(3):
+            r = client.post("/api/blackjack/solo", json={"bankroll": 500}, headers=headers)
+            assert r.status_code == 201
+        assert len(http_hits) == 1
+
+        # 4th mutation hits HTTP 429 with Retry-After: 60
+        r4 = client.post("/api/blackjack/solo", json={"bankroll": 500}, headers=headers)
+        assert r4.status_code == 429
+        assert r4.headers.get("Retry-After") == "60"
+        assert r4.get_json()["code"] == "RATE_LIMITED"
+
+        # Fresh flood > 2048 IPs stays strictly bounded <= 2048
+        now = time.monotonic()
+        for i in range(HTTP_RATE_MAX_IPS + 25):
+            http_hits[f"203.0.{i // 256}.{i % 256}"] = deque([now])
+        # Request from a fresh IP triggers eviction back to <= 2048
+        r_fresh = client.post(
+            "/api/blackjack/solo",
+            json={"bankroll": 500},
+            headers=headers,
+            environ_base={"REMOTE_ADDR": "192.0.2.99"},
+        )
+        assert r_fresh.status_code == 201
+        assert len(http_hits) <= HTTP_RATE_MAX_IPS
+
+
+@pytest.mark.parametrize(
+    "bad_value",
+    [-1, 4, 10, True, False, "abc", "1.5", "", " ", "-1", "4", "true", 1.5, None],
+)
+def test_trusted_proxy_hops_validation_rejects_invalid(tmp_path, bad_value):
+    db_file = tmp_path / "hops_bad.sqlite"
+    with pytest.raises(ValueError, match="TRUSTED_PROXY_HOPS"):
+        create_app(
+            {
+                "TESTING": True,
+                "SQLALCHEMY_DATABASE_URI": f"sqlite:///{db_file.as_posix()}",
+                "SECRET_KEY": "h" * 40,
+                "BLACKJACK_START_WORKER": False,
+                "TRUSTED_PROXY_HOPS": bad_value,
+            }
+        )
+
+
+@pytest.mark.parametrize("good_value,expected", [(0, 0), (1, 1), (3, 3), ("0", 0), ("2", 2)])
+def test_trusted_proxy_hops_validation_accepts_valid(tmp_path, good_value, expected):
+    db_file = tmp_path / f"hops_ok_{expected}.sqlite"
+    app, _ = create_app(
+        {
+            "TESTING": True,
+            "SQLALCHEMY_DATABASE_URI": f"sqlite:///{db_file.as_posix()}",
+            "SECRET_KEY": "h" * 40,
+            "BLACKJACK_START_WORKER": False,
+            "TRUSTED_PROXY_HOPS": good_value,
+        }
+    )
+    assert app.config["TRUSTED_PROXY_HOPS"] == expected
+
+
+def test_socketio_csrf_auth_and_mid_session_reauth_after_deletion_and_logout(tmp_path):
+    accounts = CachingAccounts()
+    app, socketio = _make_non_testing_app(tmp_path, accounts=accounts)
+    with app.app_context():
+        alice_client, alice_headers = make_client(app, user_id=1)
+        csrf = alice_headers["X-Blackjack-CSRF"]
+        lobby = alice_client.post(
+            "/api/blackjack/lobbies",
+            json={"capacity": 3, "bankroll": 1000},
+            headers=alice_headers,
+        ).get_json()["room"]
+        code = lobby["code"]
+
+        # Non-testing mode rejects missing CSRF auth
+        sio_no_auth = socketio.test_client(
+            app,
+            namespace="/blackjack",
+            flask_test_client=alice_client,
+            headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+        )
+        assert not sio_no_auth.is_connected("/blackjack")
+
+        # Rejects wrong / non-ASCII CSRF token in auth
+        sio_bad_csrf = socketio.test_client(
+            app,
+            namespace="/blackjack",
+            flask_test_client=alice_client,
+            headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+            auth={"csrf_token": "caf\u00e9-\ud800"},
+        )
+        assert not sio_bad_csrf.is_connected("/blackjack")
+
+        # Valid CSRF token connects cleanly
+        sio_alice = socketio.test_client(
+            app,
+            namespace="/blackjack",
+            flask_test_client=alice_client,
+            headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+            auth={"csrf_token": csrf},
+        )
+        assert sio_alice.is_connected("/blackjack")
+        refreshes_after_connect = accounts.refresh_calls
+        assert refreshes_after_connect >= 1
+
+        ack = sio_alice.emit(
+            "blackjack:join", {"code": code}, namespace="/blackjack", callback=True
+        )
+        assert ack["room"]["code"] == code
+        assert accounts.refresh_calls > refreshes_after_connect
+
+        # Simulate mid-session account deletion (removing user from provider + tombstone)
+        accounts.users.pop(1, None)
+        refreshes_before_evt = accounts.refresh_calls
+        rejected_ack = sio_alice.emit(
+            "blackjack:join", {"code": code}, namespace="/blackjack", callback=True
+        )
+        assert accounts.refresh_calls > refreshes_before_evt
+        assert rejected_ack["code"] in ("AUTH_CHANGED", "ACCOUNT_DELETED")
+        assert not sio_alice.is_connected("/blackjack")
+
+        # Also verify DeletedAccount tombstone disconnects even if provider still returns cached user
+        bob_client, bob_headers = make_client(app, user_id=2)
+        sio_bob = socketio.test_client(
+            app,
+            namespace="/blackjack",
+            flask_test_client=bob_client,
+            headers={"Origin": "http://localhost:3005", "X-Test-User": "2"},
+            auth={"csrf": bob_headers["X-Blackjack-CSRF"]},
+        )
+        assert sio_bob.is_connected("/blackjack")
+
+        # Delete Bob via internal deletion callback while Bob is still in accounts.users
+        # (sio_bob has not subscribed to a room yet, so it is still connected until its next event)
+        del_resp = bob_client.post(
+            "/_internal/games/v1/blackjack/delete-user",
+            json={"user_id": 2, "request_id": "d" * 32},
+            headers={
+                "X-Cards-Service": "accounts",
+                "Authorization": f"Bearer {DELETE_TOKEN}",
+            },
+        )
+        assert del_resp.status_code == 200
+        assert sio_bob.is_connected("/blackjack")
+        # Next socket event for user 2 after tombstone is immediately rejected & disconnected
+        res_after_del = sio_bob.emit(
+            "blackjack:join", {"code": code}, namespace="/blackjack", callback=True
+        )
+        assert res_after_del["code"] == "ACCOUNT_DELETED"
+        assert not sio_bob.is_connected("/blackjack")
+
+
+def test_host_remove_player_kick_socket_event_and_rejoin_block(app_ctx):
+    app, socketio, _ = app_ctx
+    alice_client, alice_headers = make_client(app, user_id=1)
+    bob_client, bob_headers = make_client(app, user_id=2)
+    charlie_client, charlie_headers = make_client(app, user_id=3)
+
+    lobby = alice_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 4, "bankroll": 1000},
+        headers=alice_headers,
+    ).get_json()["room"]
+    code = lobby["code"]
+
+    bob_view = bob_client.post(
+        "/api/blackjack/lobbies/join", json={"code": code}, headers=bob_headers
+    ).get_json()["room"]
+    bob_seat_id = bob_view["mySeatId"]
+
+    charlie_view = charlie_client.post(
+        "/api/blackjack/lobbies/join", json={"code": code}, headers=charlie_headers
+    ).get_json()["room"]
+    assert len(charlie_view["seats"]) == 3
+
+    # Connect Alice and Bob over Socket.IO
+    sio_alice = socketio.test_client(
+        app,
+        namespace="/blackjack",
+        flask_test_client=alice_client,
+        headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+        auth={"csrf_token": alice_headers["X-Blackjack-CSRF"]},
+    )
+    sio_bob = socketio.test_client(
+        app,
+        namespace="/blackjack",
+        flask_test_client=bob_client,
+        headers={"Origin": "http://localhost:3005", "X-Test-User": "2"},
+        auth={"csrf_token": bob_headers["X-Blackjack-CSRF"]},
+    )
+    assert sio_alice.emit("blackjack:join", {"code": code}, namespace="/blackjack", callback=True)["room"]["code"] == code
+    assert sio_bob.emit("blackjack:join", {"code": code}, namespace="/blackjack", callback=True)["room"]["code"] == code
+    sio_alice.get_received("/blackjack")
+    sio_bob.get_received("/blackjack")
+
+    # Non-host cannot remove players
+    forbid = bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "remove_player", "seatId": charlie_view["mySeatId"]},
+        headers=bob_headers,
+    )
+    assert forbid.status_code == 403
+    assert forbid.get_json()["code"] == "FORBIDDEN"
+
+    # Host cannot remove themselves
+    self_kick = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "remove_player", "seatIndex": 0},
+        headers=alice_headers,
+    )
+    assert self_kick.status_code == 400
+    assert self_kick.get_json()["code"] == "INVALID_TARGET"
+
+    # Host removes Bob by seatId
+    kicked = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "remove_player", "seatId": bob_seat_id},
+        headers=alice_headers,
+    )
+    assert kicked.status_code == 200
+    updated_room = kicked.get_json()["room"]
+    assert [s["displayName"] for s in updated_room["seats"]] == ["Alice", "Charlie"]
+
+    # Bob's socket receives blackjack:removed (reason: removed_by_host) and disconnects
+    assert not sio_bob.is_connected("/blackjack")
+    bob_events = [pkt for pkt in sio_bob.queue if pkt["namespace"] == "/blackjack"]
+    removed_events = [e for e in bob_events if e["name"] == "blackjack:removed"]
+    assert len(removed_events) == 1
+    assert removed_events[0]["args"][0] == {"code": code, "reason": "removed_by_host"}
+
+    # Alice receives updated lobby state broadcast without Bob
+    alice_events = sio_alice.get_received("/blackjack")
+    state_events = [e for e in alice_events if e["name"] == "blackjack:state"]
+    assert any(len(e["args"][0]["seats"]) == 2 for e in state_events)
+
+    # Bob's HTTP state & rejoin attempts report removed_by_host
+    bob_state_resp = bob_client.get(f"/api/blackjack/rooms/{code}", headers=bob_headers)
+    assert bob_state_resp.status_code == 403
+    assert bob_state_resp.get_json()["reason"] == "removed_by_host"
+
+    bob_rejoin = bob_client.post(
+        "/api/blackjack/lobbies/join", json={"code": code}, headers=bob_headers
+    )
+    assert bob_rejoin.status_code == 403
+    assert bob_rejoin.get_json()["reason"] == "removed_by_host"
+
+    # Host can also remove Charlie by seatIndex
+    kicked_charlie = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "remove_player", "seatIndex": 1},
+        headers=alice_headers,
+    )
+    assert kicked_charlie.status_code == 200
+    assert [s["displayName"] for s in kicked_charlie.get_json()["room"]["seats"]] == ["Alice"]
+
+    # Once started, remove_player is rejected with 409 INVALID_STATE
+    alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "start", "fillBots": True},
+        headers=alice_headers,
+    )
+    after_start = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "remove_player", "seatIndex": 1},
+        headers=alice_headers,
+    )
+    assert after_start.status_code == 409
+    assert after_start.get_json()["code"] == "INVALID_STATE"
+
+    sio_alice.disconnect("/blackjack")
+
+
+def test_startup_orphan_lobby_recovery_and_loop_session_cleanup(tmp_path, monkeypatch):
+    db_file = tmp_path / "recovery.sqlite"
+    base_cfg = {
+        "TESTING": True,
+        "SQLALCHEMY_DATABASE_URI": f"sqlite:///{db_file.as_posix()}",
+        "SECRET_KEY": "r" * 40,
+        "BLACKJACK_AUTO_CREATE_SCHEMA": True,
+        "BLACKJACK_START_WORKER": False,
+        "BLACKJACK_REQUIRE_ACCOUNTS": False,
+    }
+
+    # Process 1 creates a waiting lobby AND an active playing solo game
+    app1, _ = create_app(dict(base_cfg), accounts_provider=FakeAccounts())
+    with app1.app_context():
+        client, headers = make_client(app1, user_id=1)
+        lobby_code = client.post(
+            "/api/blackjack/lobbies",
+            json={"capacity": 3, "bankroll": 1000},
+            headers=headers,
+        ).get_json()["room"]["code"]
+        solo_code = client.post(
+            "/api/blackjack/solo",
+            json={"bankroll": 1000},
+            headers=headers,
+        ).get_json()["room"]["code"]
+        assert db.session.get(Room, lobby_code).status == "lobby"
+        assert db.session.get(Room, solo_code).status == "playing"
+
+    # Process 2 boots against the same DB -> recover_on_startup closes orphan waiting lobby only
+    app2, _ = create_app(dict(base_cfg), accounts_provider=FakeAccounts())
+    runtime2 = app2.extensions["blackjack_runtime"]
+    with app2.app_context():
+        recovered_lobby = db.session.get(Room, lobby_code)
+        preserved_solo = db.session.get(Room, solo_code)
+        assert recovered_lobby.status == "closed"
+        assert recovered_lobby.payload["closed"] is True
+        assert recovered_lobby.payload["closedReason"] == "empty"
+        assert preserved_solo.status == "playing"
+        assert preserved_solo.payload["closed"] is False
+
+    # Verify _loop() calls db.session.remove() even when tick() raises
+    remove_calls = 0
+    orig_remove = db.session.remove
+
+    def spy_remove():
+        nonlocal remove_calls
+        remove_calls += 1
+        return orig_remove()
+
+    tick_calls = 0
+
+    def failing_tick():
+        nonlocal tick_calls
+        tick_calls += 1
+        runtime2.stop_event.set()
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(db.session, "remove", spy_remove)
+    monkeypatch.setattr(runtime2, "tick", failing_tick)
+    runtime2.stop_event.clear()
+    runtime2._loop()
+    assert tick_calls == 1
+    assert remove_calls >= 2  # initial cleanup_storage + tick iteration
+
+
+def test_card_back_refresh_on_state_and_subscribe_and_host_card_back(app_ctx, accounts):
+    app, socketio, _ = app_ctx
+    alice_client, alice_headers = make_client(app, user_id=1)
+    bob_client, bob_headers = make_client(app, user_id=2)
+
+    lobby = alice_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 3, "bankroll": 1000},
+        headers=alice_headers,
+    ).get_json()["room"]
+    code = lobby["code"]
+    assert lobby["hostCardBack"] == "midnight-espresso"
+    assert lobby["seats"][0]["cardBack"] == "midnight-espresso"
+
+    bob_client.post("/api/blackjack/lobbies/join", json={"code": code}, headers=bob_headers)
+
+    # Alice updates her card back preference in Cards -> state() refreshes seat & hostCardBack
+    accounts.users[1] = AccountIdentity(1, "Alice", "crown", True, "ruby-velvet")
+    refreshed = alice_client.get(f"/api/blackjack/rooms/{code}", headers=alice_headers).get_json()["room"]
+    assert refreshed["seats"][0]["cardBack"] == "ruby-velvet"
+    assert refreshed["hostCardBack"] == "ruby-velvet"
+
+    # Bob updates his card back preference -> Socket.IO subscribe() refreshes Bob's seat cardBack
+    accounts.users[2] = AccountIdentity(2, "Bob", "cat", True, "emerald-parlor")
+    sio_bob = socketio.test_client(
+        app,
+        namespace="/blackjack",
+        flask_test_client=bob_client,
+        headers={"Origin": "http://localhost:3005", "X-Test-User": "2"},
+        auth={"csrf_token": bob_headers["X-Blackjack-CSRF"]},
+    )
+    ack = sio_bob.emit("blackjack:join", {"code": code}, namespace="/blackjack", callback=True)
+    assert ack["room"]["seats"][1]["cardBack"] == "emerald-parlor"
+    assert ack["room"]["hostCardBack"] == "ruby-velvet"
+    sio_bob.disconnect("/blackjack")
+
+
+def test_unverified_accounts_excluded_from_all_leaderboards(app_ctx, accounts):
+    app, _, _ = app_ctx
+    now = utcnow()
+    # User 10 is unverified; User 1 (Alice) is verified
+    accounts.users[10] = AccountIdentity(10, "UnverifiedAce", "crown", False, "midnight-espresso")
+
+    # Give UnverifiedAce huge stats across every category
+    db.session.add(
+        HandResult(
+            room_code="UNV001",
+            round_number=1,
+            shoe_id="shoe-unv",
+            user_id=10,
+            mode="solo",
+            completed_at=now,
+            round_won=True,
+            hands_played=1,
+            hands_won=1,
+            natural_blackjacks=1,
+            net_profit_cents=500000,
+            bankroll_after_cents=999900,
+            best_strategy_streak=50,
+            total_wagered_cents=50000,
+        )
+    )
+    db.session.add(
+        HandResult(
+            room_code="UNV002",
+            round_number=1,
+            shoe_id="shoe-unv-mp",
+            user_id=10,
+            mode="online",
+            completed_at=now,
+            round_won=True,
+            hands_played=1,
+            hands_won=1,
+            net_profit_cents=50000,
+            bankroll_after_cents=150000,
+            total_wagered_cents=50000,
+        )
+    )
+    # Give verified Alice modest stats
+    db.session.add(
+        HandResult(
+            room_code="VER001",
+            round_number=1,
+            shoe_id="shoe-ver",
+            user_id=1,
+            mode="solo",
+            completed_at=now,
+            round_won=True,
+            hands_played=1,
+            hands_won=1,
+            net_profit_cents=10000,
+            bankroll_after_cents=110000,
+            best_strategy_streak=5,
+            total_wagered_cents=10000,
+        )
+    )
+    db.session.add(
+        HandResult(
+            room_code="VER002",
+            round_number=1,
+            shoe_id="shoe-ver-mp",
+            user_id=1,
+            mode="online",
+            completed_at=now,
+            round_won=True,
+            hands_played=1,
+            hands_won=1,
+            net_profit_cents=10000,
+            bankroll_after_cents=110000,
+            total_wagered_cents=10000,
+        )
+    )
+    db.session.commit()
+
+    client = app.test_client()
+    for category in ("solo_classic", "high_roller", "strategy_streak", "multiplayer", "achievements"):
+        lb = client.get(f"/api/blackjack/leaderboard?category={category}").get_json()
+        all_names = [e["username"] for e in lb["all_time"]] + [e["username"] for e in lb["monthly"]]
+        assert "UnverifiedAce" not in all_names, f"Unverified user leaked into {category}"
+        assert "Alice" in [e["username"] for e in lb["all_time"]]
+
+
+def test_tiered_achievement_scoring_in_profile_and_leaderboard(app_ctx):
+    app, _, _ = app_ctx
+    now = utcnow()
+
+    # Alice (user 1): 2 single badges (newcomer, first_light) + practice_streak GOLD (50 -> 3 pts)
+    #                 + textbook-play GOLD (25 -> 3 pts)
+    # Total unique unlockedCount = 4 out of 44
+    # Total achievementScore = 1 + 1 + 3 + 3 = 8 out of 54!
+    db.session.add(
+        HandResult(
+            room_code="TIER01",
+            round_number=1,
+            shoe_id="shoe-t1",
+            user_id=1,
+            mode="solo",
+            completed_at=now,
+            round_won=True,
+            hands_played=1,
+            hands_won=1,
+            net_profit_cents=5000,
+            bankroll_after_cents=105000,
+            best_strategy_streak=10,
+            total_wagered_cents=5000,
+        )
+    )
+    db.session.add(
+        PracticeStats(
+            user_id=1,
+            total_answered=50,
+            total_correct=50,
+            current_streak=50,
+            best_streak=50,
+            updated_at=now,
+        )
+    )
+
+    # Bob (user 2): 5 unique single/bronze badges (newcomer, first_light, natural-21, geezer,
+    #               velvet-vip -> 5 single badges = score 5, unlockedCount = 5)
+    # Note: Bob has MORE unique badges (5 > 4), but Alice has HIGHER tiered achievementScore (8 > 5)!
+    db.session.add(
+        HandResult(
+            room_code="TIER02",
+            round_number=1,
+            shoe_id="shoe-t2",
+            user_id=2,
+            mode="solo",
+            completed_at=now,
+            round_won=True,
+            hands_played=1,
+            hands_won=1,
+            natural_blackjacks=1,
+            net_profit_cents=5000,
+            bankroll_after_cents=600000,  # unlocks velvet-vip
+            best_strategy_streak=0,
+            total_wagered_cents=5000,
+        )
+    )
+    db.session.commit()
+
+    bob_client, bob_headers = make_client(app, user_id=2)
+    bob_client.post("/api/blackjack/achievements", json={"id": "geezer"}, headers=bob_headers)
+
+    alice_client, alice_headers = make_client(app, user_id=1)
+    alice_stats = alice_client.get("/api/blackjack/stats", headers=alice_headers).get_json()["statistics"]
+    bob_stats = bob_client.get("/api/blackjack/stats", headers=bob_headers).get_json()["statistics"]
+
+    assert TOTAL_ACHIEVEMENT_COUNT == 44
+    assert MAX_ACHIEVEMENT_SCORE == 54
+    assert alice_stats["unlockedCount"] == 4
+    assert alice_stats["totalAchievements"] == 44
+    assert alice_stats["achievementScore"] == 8
+    assert alice_stats["maxAchievementScore"] == 54
+
+    assert bob_stats["unlockedCount"] == 5
+    assert bob_stats["achievementScore"] == 5
+    assert bob_stats["maxAchievementScore"] == 54
+
+    # Achievements leaderboard ranks by tiered achievementScore and formats "X / 54"
+    lb = alice_client.get("/api/blackjack/leaderboard?category=achievements").get_json()
+    assert lb["monthly"] == []
+    assert lb["all_time"][0]["username"] == "Alice"
+    assert lb["all_time"][0]["achievement_count"] == 8
+    assert lb["all_time"][0]["total_achievements"] == 54
+    assert lb["all_time"][0]["score_label"] == "8 / 54"
+    assert lb["all_time"][1]["username"] == "Bob"
+    assert lb["all_time"][1]["achievement_count"] == 5
+    assert lb["all_time"][1]["score_label"] == "5 / 54"
+
+
+def test_concurrent_action_tokens_and_spectator_restrictions(app_ctx):
+    app, _, runtime = app_ctx
+    alice_client, alice_headers = make_client(app, user_id=1)
+    bob_client, bob_headers = make_client(app, user_id=2)
+    charlie_client, charlie_headers = make_client(app, user_id=3)
+
+    lobby = alice_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 3, "bankroll": 1000},
+        headers=alice_headers,
+    ).get_json()["room"]
+    code = lobby["code"]
+
+    # Charlie cannot spectate a waiting lobby before the game starts
+    spec_lobby = charlie_client.get(f"/api/blackjack/rooms/{code}", headers=charlie_headers)
+    assert spec_lobby.status_code == 403
+    assert spec_lobby.get_json()["code"] == "NOT_SEATED"
+
+    bob_client.post("/api/blackjack/lobbies/join", json={"code": code}, headers=bob_headers)
+    alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "start", "fillBots": False},
+        headers=alice_headers,
+    )
+
+    # Both Alice & Bob read initial betting state at the same revision
+    alice_view = alice_client.get(f"/api/blackjack/rooms/{code}", headers=alice_headers).get_json()["room"]
+    bob_view = bob_client.get(f"/api/blackjack/rooms/{code}", headers=bob_headers).get_json()["room"]
+    assert alice_view["revision"] == bob_view["revision"]
+
+    # Alice locks her bet first, advancing room revision
+    r_alice = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={
+            "action": "lock_bet",
+            "revision": alice_view["revision"],
+            "actionToken": alice_view["actionTokens"]["lock_bet"],
+        },
+        headers=alice_headers,
+    )
+    assert r_alice.status_code == 200
+
+    # Bob concurrently submits lock_bet using the OLD revision + his still-valid actionToken -> succeeds!
+    r_bob = bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={
+            "action": "lock_bet",
+            "revision": bob_view["revision"],
+            "actionToken": bob_view["actionTokens"]["lock_bet"],
+        },
+        headers=bob_headers,
+    )
+    assert r_bob.status_code == 200
+
+    # Reusing Bob's now-stale actionToken fails with 409 STALE_STATE + latest snapshot
+    r_bob_stale = bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={
+            "action": "lock_bet",
+            "revision": bob_view["revision"],
+            "actionToken": bob_view["actionTokens"]["lock_bet"],
+        },
+        headers=bob_headers,
+    )
+    assert r_bob_stale.status_code == 409
+    assert r_bob_stale.get_json()["code"] == "STALE_STATE"
+    assert r_bob_stale.get_json()["state"]["code"] == code
+
+    # Charlie can spectate the started online table, sees masked hole card, and CANNOT send commands
+    runtime.drain_room(code)
+    spec_playing = charlie_client.get(f"/api/blackjack/rooms/{code}", headers=charlie_headers)
+    assert spec_playing.status_code == 200
+    spec_room = spec_playing.get_json()["room"]
+    assert spec_room["spectating"] is True
+    assert spec_room["actionTokens"] == {}
+    assert "shoe" not in spec_room
+    if not spec_room["dealer"]["holeRevealed"] and spec_room["dealer"]["cards"]:
+        assert "rank" not in spec_room["dealer"]["cards"][0]
+
+    spec_cmd = charlie_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "stand"},
+        headers=charlie_headers,
+    )
+    assert spec_cmd.status_code == 403
+    assert spec_cmd.get_json()["code"] == "NOT_SEATED"
+
+
+def test_postgres_ddl_omits_serial_for_external_user_id_pks():
+    from sqlalchemy.dialects import postgresql
+    from sqlalchemy.schema import CreateTable
+
+    from blackjack_server.models import AchievementUnlock, DeletedAccount, PracticeStats
+
+    dialect = postgresql.dialect()
+    for model in (PracticeStats, AchievementUnlock, DeletedAccount):
+        ddl = str(CreateTable(model.__table__).compile(dialect=dialect))
+        assert "SERIAL" not in ddl.upper(), f"Unexpected SERIAL sequence in {model.__tablename__}: {ddl}"

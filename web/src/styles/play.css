@@ -11,6 +11,70 @@
   transform: translateY(-3px);
 }
 
+.play-practice-banner {
+  flex: none;
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  width: 100%;
+  max-width: 760px;
+  margin: 18px auto 0;
+  padding: 18px 26px;
+  text-align: left;
+}
+
+.play-practice-icon {
+  width: 26px;
+  height: 26px;
+  flex-shrink: 0;
+}
+
+.play-practice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  flex: 1;
+  min-width: 0;
+}
+
+.play-practice-title {
+  font-size: 17px;
+  letter-spacing: 0.14em;
+  text-indent: 0;
+}
+
+.play-practice-desc {
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.play-practice-chevron {
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: transform 0.15s ease, color 0.15s ease;
+}
+
+.play-practice-banner:is(:hover, :focus-visible) .play-practice-chevron {
+  color: var(--link);
+  transform: translateX(3px);
+}
+
+@media (max-width: 600px) {
+  .play-practice-banner {
+    padding: 16px 20px;
+    gap: 14px;
+  }
+
+  .play-practice-title {
+    font-size: 15px;
+  }
+
+  .play-practice-desc {
+    font-size: 13px;
+  }
+}
+
 .play-restore-wrap {
   display: flex;
   justify-content: center;
@@ -158,140 +222,124 @@
 }
 
 /* ==========================================================================
-   Join Game Card & Sample Room Preview
+   Join Game (Matches Golf & Hand & Foot Layout)
    ========================================================================== */
-.join-card {
-  width: min(480px, 100%);
-  margin: 0 auto;
-  padding: 30px 30px 26px;
-  border-radius: 20px;
-  background: var(--surface);
-  border: 1px solid var(--line);
+.join-setup {
+  width: min(520px, 100%);
+  margin-inline: auto;
   display: flex;
   flex-direction: column;
-  gap: 22px;
-}
-
-.join-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
-.join-label {
-  display: block;
+  align-items: center;
+  gap: 18px;
   text-align: center;
-  font-family: var(--font-display);
+}
+
+.join-intro {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.join-intro h2 {
+  font-size: 22px;
+  letter-spacing: 0.08em;
+  text-transform: none;
+}
+
+.join-hint {
+  max-width: 400px;
   font-size: 15px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.join-code-sister {
+  max-width: 260px;
+  text-align: center;
+  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 20px !important;
   font-weight: 700;
-  letter-spacing: 0.18em;
-  text-indent: 0.18em;
+  letter-spacing: 0.24em;
+  text-indent: 0.24em;
   text-transform: uppercase;
+  min-height: 46px !important;
+}
+
+.join-name-field {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  width: min(260px, 100%);
+  font-size: 14px;
+  font-weight: 600;
   color: var(--text);
 }
 
-.join-code-input {
+.join-name-field input {
   text-align: center;
-  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
-  font-size: 26px !important;
-  font-weight: 700;
-  letter-spacing: 0.34em;
-  text-indent: 0.34em;
-  text-transform: uppercase;
-  min-height: 54px !important;
-  padding: 10px 16px !important;
-  border-radius: 12px !important;
 }
 
 .join-error {
   text-align: center;
-  font-size: 13px;
+  font-size: 14px;
   font-weight: 600;
   color: var(--danger);
 }
 
-.join-divider {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
+.join-actions {
+  margin-top: 8px;
 }
 
-.join-divider::before,
-.join-divider::after {
-  content: "";
-  flex: 1;
-  height: 1px;
-  background: var(--line);
+/* Segmented Players Picker on Create Game (Online) */
+.create-players-segmented {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
 }
 
-.join-sample-room {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  width: 100%;
-  padding: 14px 16px;
-  border-radius: 14px;
-  background: var(--soft);
-  border: 1.5px solid var(--line);
-  text-align: left;
+.create-players-segmented button {
+  min-height: 42px;
+  padding: 8px 16px;
+  border: 2px solid transparent;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 15px;
+  font-weight: 600;
   transition:
     border-color 0.15s ease,
-    transform 0.15s ease,
-    background-color 0.15s ease;
+    background-color 0.15s ease,
+    color 0.15s ease;
 }
 
-.join-sample-room:is(:hover, :focus-visible) {
+.create-players-segmented button:hover {
   border-color: var(--link);
-  transform: translateY(-2px);
 }
 
-.join-sample-room-main {
+.create-players-segmented button[aria-pressed="true"] {
+  border-color: var(--link);
+  background: var(--primary);
+  color: var(--button-text);
+}
+
+.create-name-field {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-
-.join-sample-code {
-  display: inline-flex;
   align-items: center;
-  gap: 8px;
-  font-family: ui-monospace, "Cascadia Mono", "SFMono-Regular", Menlo, Consolas, monospace;
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: 0.16em;
+  gap: 6px;
+  width: min(280px, 100%);
+  margin-inline: auto;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--text);
 }
 
-.join-sample-meta {
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.join-sample-cta {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-family: var(--font-display);
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--link);
-  white-space: nowrap;
-  flex-shrink: 0;
-}
-
-.join-footer {
-  display: flex;
-  justify-content: center;
-  margin-top: 28px;
+.create-name-field input {
+  text-align: center;
 }
 
 @media (max-width: 768px) {

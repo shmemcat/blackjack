@@ -3,9 +3,22 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "npm --prefix web run dev",
+    "dev": "node scripts/dev.mjs",
+    "dev:game": "node scripts/dev-game.mjs",
+    "dev:web": "npm --prefix web run dev",
+    "dev:api": "uv run --directory api python -m blackjack_server",
+    "api:install": "uv sync --locked --directory api --group dev",
+    "web:install": "npm --prefix web ci",
     "build": "npm --prefix web run build",
     "preview": "npm --prefix web run preview",
-    "typecheck": "npm --prefix web run typecheck"
+    "typecheck": "npm --prefix web run typecheck",
+    "test": "node -e \"const {execSync}=require('child_process'); execSync('npx --prefix web esbuild web/tests/engine.test.ts --bundle --platform=node --format=esm --outfile=.local/engine.test.mjs',{stdio:'inherit'}); execSync('node --test .local/engine.test.mjs',{stdio:'inherit'});\"",
+    "test:web": "npm --prefix web run test:run",
+    "test:api": "uv run --directory api pytest -q",
+    "test:release": "node --test scripts/component-release.test.mjs",
+    "test:accounts": "node --test scripts/shared-accounts.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.12.0"
   }
 }

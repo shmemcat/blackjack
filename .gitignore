@@ -12,12 +12,19 @@ web/dist/
 .env.*
 !.env.example
 .local/
+api/.local/
 
-# Python (future API)
-__pycache__/
+# Python
+**/__pycache__/
 *.py[cod]
 .venv/
+api/.venv/
 .pytest_cache/
+api/.pytest_cache/
+*.egg-info/
+
+# Release artifacts
+release-artifacts/
 
 # Logs & OS
 *.log
