@@ -11,6 +11,20 @@ import { App } from "./App";
 
 const rawBase = import.meta.env.BASE_URL.replace(/\/$/, "");
 
+if (
+  import.meta.env.MODE !== "test" &&
+  "serviceWorker" in navigator &&
+  window.isSecureContext
+) {
+  window.addEventListener("load", () => {
+    navigator.serviceWorker
+      .register(`${import.meta.env.BASE_URL}sw.js`, {
+        scope: import.meta.env.BASE_URL,
+      })
+      .catch(() => {});
+  });
+}
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <BrowserRouter basename={rawBase || undefined}>

@@ -3,13 +3,22 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#e2d7cc" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#1a1412" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#1a1412" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Blackjack" />
     <meta
       name="description"
       content="Play Blackjack in the Cards salon — beat the dealer to 21 with classic table rules, solo play, and multiplayer rooms."
     />
     <link rel="icon" type="image/svg+xml" href="%BASE_URL%favicon.svg" />
+    <link
+      rel="apple-touch-icon"
+      sizes="180x180"
+      href="%BASE_URL%icons/apple-touch-icon.png"
+    />
+    <link rel="manifest" href="%BASE_URL%manifest.webmanifest" />
     <link
       rel="preload"
       href="%BASE_URL%fonts/JosefinSans-Variable.woff2"
@@ -43,6 +52,10 @@
                 ? "dark"
                 : "light";
           document.documentElement.setAttribute("data-theme", theme);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) {
+            meta.setAttribute("content", theme === "dark" ? "#1a1412" : "#e2d7cc");
+          }
           var motion = localStorage.getItem("blackjack.motionOverride.v1");
           if (motion === "true") {
             document.documentElement.setAttribute("data-motion-override", "true");
