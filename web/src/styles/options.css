@@ -351,6 +351,63 @@
   color: var(--muted);
 }
 
+/* Practice Strategy Chart Mini Button Cluster Preview */
+.opt-tile-title-stacked {
+  flex-direction: column;
+  gap: 2px;
+}
+
+.opt-tile-sublabel {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--muted);
+}
+
+.opt-tile-sublabel-spacer {
+  visibility: hidden;
+}
+
+.opt-strategy-preview {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 36px;
+  flex-shrink: 0;
+}
+
+.opt-mini-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  flex-shrink: 0;
+}
+
+.opt-mini-icon-btn-accent {
+  border-color: var(--link);
+  color: var(--link);
+}
+
+.opt-mini-icon-btn-hidden {
+  border: 1.5px dashed var(--line);
+  background: transparent;
+  color: var(--muted);
+  opacity: 0.7;
+}
+
+.opt-mini-hidden-dash {
+  width: 10px;
+  height: 2px;
+  border-radius: 999px;
+  background: currentColor;
+}
+
 /* ==========================================================================
    Turn Indicator (TurnSoundOption)
    ========================================================================== */

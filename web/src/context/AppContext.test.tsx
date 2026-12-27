@@ -231,4 +231,30 @@ describe("AppContext", () => {
     });
     await waitFor(() => expect(accountMocks.session).toHaveBeenCalledTimes(2));
   });
+
+  it("defaults showPracticeStrategyChart to false and persists changes in localStorage", async () => {
+    localStorage.removeItem("blackjack.options.v1");
+    const { result, unmount } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => expect(result.current.user?.id).toBe("alice-1"));
+
+    expect(result.current.options.showPracticeStrategyChart).toBe(false);
+
+    act(() => {
+      result.current.updateOptions({ showPracticeStrategyChart: true });
+    });
+
+    expect(result.current.options.showPracticeStrategyChart).toBe(true);
+    await waitFor(() => {
+      const saved = JSON.parse(
+        localStorage.getItem("blackjack.options.v1") ?? "{}",
+      );
+      expect(saved.showPracticeStrategyChart).toBe(true);
+    });
+
+    unmount();
+
+    const { result: reloaded } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => expect(reloaded.current.user?.id).toBe("alice-1"));
+    expect(reloaded.current.options.showPracticeStrategyChart).toBe(true);
+  });
 });

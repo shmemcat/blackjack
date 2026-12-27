@@ -164,6 +164,10 @@ function loadStoredOptions(): UserOptions {
         typeof parsed.showHandTotal === "boolean"
           ? parsed.showHandTotal
           : DEFAULT_USER_OPTIONS.showHandTotal;
+      const showPracticeStrategyChart =
+        typeof parsed.showPracticeStrategyChart === "boolean"
+          ? parsed.showPracticeStrategyChart
+          : DEFAULT_USER_OPTIONS.showPracticeStrategyChart;
       const turnSoundEnabled =
         typeof parsed.turnSoundEnabled === "boolean"
           ? parsed.turnSoundEnabled
@@ -192,6 +196,7 @@ function loadStoredOptions(): UserOptions {
         cardBack,
         cardBackDisplay,
         showHandTotal,
+        showPracticeStrategyChart,
         turnSoundEnabled,
         turnSoundChoice,
         turnSoundVolume,
@@ -331,13 +336,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const turnSoundSyncTimerRef = useRef<number | null>(null);
 
   const [sfxVolume, setSfxVolumeState] = useState(() =>
-    readNumberStorage(SFX_VOL_KEY, 0.7),
+    readNumberStorage(SFX_VOL_KEY, 0.15),
   );
   const [sfxMuted, setSfxMuted] = useState(() =>
     readBoolStorage(SFX_MUTED_KEY, false),
   );
   const [musicVolume, setMusicVolumeState] = useState(() =>
-    readNumberStorage(MUSIC_VOL_KEY, 0.25),
+    readNumberStorage(MUSIC_VOL_KEY, 0.15),
   );
   const [musicMuted, setMusicMuted] = useState(() =>
     readBoolStorage(MUSIC_MUTED_KEY, false),

@@ -912,6 +912,7 @@ export interface UserOptions {
   cardBack: CardBackId;
   cardBackDisplay: "mine" | "host";
   showHandTotal: boolean;
+  showPracticeStrategyChart: boolean;
   turnSoundEnabled: boolean;
   turnSoundChoice: "pop" | "chime" | "ding" | "notification";
   turnSoundVolume: number;
@@ -922,8 +923,9 @@ export const DEFAULT_USER_OPTIONS: UserOptions = {
   cardBack: DEFAULT_CARD_BACK,
   cardBackDisplay: "mine",
   showHandTotal: true,
+  showPracticeStrategyChart: false,
   turnSoundEnabled: true,
   turnSoundChoice: "pop",
-  turnSoundVolume: 0.65,
+  turnSoundVolume: 0.15,
   motionOverride: false,
 };

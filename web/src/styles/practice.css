@@ -247,29 +247,35 @@
 }
 
 @media (max-width: 768px) {
+  .practice-page {
+    --m-pr-top-h: clamp(90px, calc(45px + 6.79dvh), 108px);
+    --m-pr-dealer-card-w: min(23.5vw, clamp(64px, calc(-11.5px + 11.32dvh), 94px));
+    --m-pr-dealer-card-h: calc(var(--m-pr-dealer-card-w) * 1.4);
+    --m-pr-player-card-w: min(26.5vw, clamp(74px, calc(-11.6px + 12.83dvh), 108px));
+    --m-pr-player-card-h: calc(var(--m-pr-player-card-w) * 1.4);
+  }
+
   .practice-arena {
     gap: 0;
     justify-content: space-between;
   }
 
   .practice-top-bar {
-    flex: 0 0 auto;
+    flex: 0 0 var(--m-pr-top-h);
+    height: var(--m-pr-top-h);
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-rows: auto auto;
     align-items: center;
-    row-gap: 14px;
+    row-gap: clamp(10px, 1.6dvh, 15px);
     column-gap: 12px;
-    padding: 10px 0 16px;
+    padding: clamp(6px, 1.2dvh, 12px) 0 clamp(12px, 1.8dvh, 18px);
     border-bottom: 0;
+    box-sizing: border-box;
   }
 
   .practice-arena > .table-arena-backdrop {
-    top: 104px;
-  }
-
-  .practice-arena > .table-arena-backdrop::before {
-    top: 86px;
-    height: 162px;
+    top: var(--m-pr-top-h);
+    --m-arc-bottom: calc(var(--m-pr-dealer-card-h) * 2.1 + 11px);
   }
 
   .streak-progress-wrap {
@@ -322,8 +328,8 @@
   .practice-dealer-zone {
     flex: 0 0 auto;
     height: auto;
-    padding: 18px 0 6px;
-    gap: 12px;
+    padding: clamp(14px, 2.4dvh, 26px) 0 clamp(6px, 1dvh, 12px);
+    gap: clamp(10px, 1.6dvh, 16px);
   }
 
   .practice-dealer-zone .seat-pill {
@@ -342,39 +348,39 @@
   }
 
   .practice-dealer-zone .card-fan {
-    height: 112px;
-    min-height: 112px;
+    height: var(--m-pr-dealer-card-h);
+    min-height: var(--m-pr-dealer-card-h);
   }
 
   .practice-dealer-zone .playing-card-lg {
-    width: 80px;
-    height: 112px;
-    border-radius: 9px;
+    width: var(--m-pr-dealer-card-w);
+    height: var(--m-pr-dealer-card-h);
+    border-radius: calc(var(--m-pr-dealer-card-w) * 0.115);
   }
 
   .practice-dealer-zone .playing-card-lg .playing-card-rank {
-    font-size: 16px;
+    font-size: calc(var(--m-pr-dealer-card-w) * 0.2);
   }
 
   .practice-dealer-zone .playing-card-lg .playing-card-corner-suit {
-    width: 10.5px;
-    height: 10.5px;
+    width: calc(var(--m-pr-dealer-card-w) * 0.135);
+    height: calc(var(--m-pr-dealer-card-w) * 0.135);
   }
 
   .practice-dealer-zone .playing-card-lg .playing-card-center-suit {
-    width: 28px;
-    height: 28px;
+    width: calc(var(--m-pr-dealer-card-w) * 0.36);
+    height: calc(var(--m-pr-dealer-card-w) * 0.36);
   }
 
   .practice-arc {
     flex: 0 0 auto;
     height: auto;
-    min-height: 48px;
+    min-height: clamp(40px, 5.8dvh, 56px);
     padding: 8px 6px;
   }
 
   .practice-feedback {
-    font-size: 15px;
+    font-size: clamp(14px, 1.85dvh, 16.5px);
     line-height: 1.4;
   }
 
@@ -382,32 +388,32 @@
     flex: 1;
     min-height: 0;
     justify-content: center;
-    gap: 14px;
-    padding-bottom: 12px;
+    gap: clamp(12px, 1.8dvh, 18px);
+    padding-bottom: clamp(10px, 1.8dvh, 18px);
   }
 
   .practice-player-zone .card-fan {
-    min-height: 132px;
+    min-height: var(--m-pr-player-card-h);
   }
 
   .practice-player-zone .playing-card-lg {
-    width: 94px;
-    height: 132px;
-    border-radius: 10px;
+    width: var(--m-pr-player-card-w);
+    height: var(--m-pr-player-card-h);
+    border-radius: calc(var(--m-pr-player-card-w) * 0.11);
   }
 
   .practice-player-zone .playing-card-lg .playing-card-rank {
-    font-size: 18px;
+    font-size: calc(var(--m-pr-player-card-w) * 0.2);
   }
 
   .practice-player-zone .playing-card-lg .playing-card-corner-suit {
-    width: 12px;
-    height: 12px;
+    width: calc(var(--m-pr-player-card-w) * 0.135);
+    height: calc(var(--m-pr-player-card-w) * 0.135);
   }
 
   .practice-player-zone .playing-card-lg .playing-card-center-suit {
-    width: 34px;
-    height: 34px;
+    width: calc(var(--m-pr-player-card-w) * 0.36);
+    height: calc(var(--m-pr-player-card-w) * 0.36);
   }
 
   .practice-player-zone .score-pill {
@@ -419,41 +425,6 @@
 
   .practice-dock-next {
     grid-template-columns: 1fr;
-  }
-
-  @media (max-height: 740px) {
-    .practice-top-bar {
-      row-gap: 10px;
-      padding: 6px 0 12px;
-    }
-
-    .practice-arena > .table-arena-backdrop {
-      top: 90px;
-    }
-
-    .practice-arena > .table-arena-backdrop::before {
-      top: 64px;
-      height: 136px;
-    }
-
-    .practice-dealer-zone .card-fan {
-      height: 92px;
-      min-height: 92px;
-    }
-
-    .practice-dealer-zone .playing-card-lg {
-      width: 66px;
-      height: 92px;
-    }
-
-    .practice-player-zone .card-fan {
-      min-height: 108px;
-    }
-
-    .practice-player-zone .playing-card-lg {
-      width: 77px;
-      height: 108px;
-    }
   }
 }
 

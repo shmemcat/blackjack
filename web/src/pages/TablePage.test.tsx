@@ -12,6 +12,7 @@ const appState = vi.hoisted(() => ({
     cardBack: "midnight-espresso",
     cardBackDisplay: "mine",
     showHandTotal: true,
+    showPracticeStrategyChart: false,
     turnSoundEnabled: true,
     turnSoundChoice: "pop",
     turnSoundVolume: 0.65,
@@ -476,6 +477,112 @@ describe("TablePage", () => {
       const backBtn = screen.getByRole("button", { name: "Back to my seat" });
       fireEvent.click(backBtn);
       expect(screen.getByText("Your seat · 1 / 4")).toBeTruthy();
+    });
+
+    it("keeps only Wager subtext on active chips, removes settled subtext, and flags long amounts", () => {
+      const baseSeat = makeRoom().seats[0];
+      const largeBetRoom = makeRoom({
+        mode: "solo",
+        spectating: false,
+        mySeatIndex: 0,
+        mySeatId: "seat-0",
+        phase: "betting",
+        seats: [
+          {
+            ...baseSeat,
+            isMine: true,
+            bankroll: 2000,
+            bet: 1000,
+            betLocked: true,
+          },
+        ],
+      });
+
+      const { container, unmount } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={largeBetRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      const activeAmount = container.querySelector(".wager-circle-amount");
+      expect(activeAmount?.textContent).toBe("$1,000");
+      expect(activeAmount?.getAttribute("data-long")).toBe("true");
+      expect(container.querySelector(".wager-circle-caption")?.textContent).toBe(
+        "Wager",
+      );
+      expect(screen.queryByText("Locked")).toBeNull();
+      unmount();
+
+      // Mount at desktop viewport to verify settled wager chip omits "3:2" / "Win" subtext
+      mockMobileViewport(false);
+      const blackjackWinRoom = makeRoom({
+        mode: "solo",
+        spectating: false,
+        mySeatIndex: 0,
+        mySeatId: "seat-0",
+        phase: "settled",
+        revision: 7,
+        dealer: {
+          holeRevealed: true,
+          cards: [
+            { id: "d1", rank: "10", suit: "clubs" },
+            { id: "d2", rank: "8", suit: "hearts" },
+          ],
+        },
+        seats: [
+          {
+            ...baseSeat,
+            isMine: true,
+            bankroll: 1075,
+            bet: 50,
+            hands: [
+              {
+                id: "h1",
+                cards: [
+                  { id: "p1", rank: "A", suit: "spades" },
+                  { id: "p2", rank: "K", suit: "diamonds" },
+                ],
+                wager: 50,
+                status: "blackjack",
+                isSplit: false,
+                isDoubled: false,
+                outcome: "blackjack",
+                net: 75,
+                payout: 125,
+              },
+            ],
+          },
+        ],
+      });
+
+      const desktopRender = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={blackjackWinRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      expect(
+        desktopRender.container.querySelector(".wager-circle-amount")
+          ?.textContent,
+      ).toBe("+$75");
+      expect(
+        desktopRender.container.querySelector(".wager-circle-caption"),
+      ).toBeNull();
+      expect(screen.queryByText("3:2")).toBeNull();
     });
   });
 });

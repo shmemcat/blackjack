@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { BasicStrategyPopover } from "./BasicStrategyPopover";
 import { Button } from "./Buttons";
 import { Card } from "./Card";
 import { Icon } from "./Icon";
@@ -34,6 +35,8 @@ interface DrillFeedback {
   explanation: string;
   hitMilestone: number | null;
 }
+
+type PracticePopover = "strategy" | "menu" | null;
 
 function formatAccuracy(correct: number, total: number): string {
   if (total === 0) return "—";
@@ -74,12 +77,32 @@ export function StrategyPracticeBoard() {
     generatePracticeScenario(),
   );
   const [feedback, setFeedback] = useState<DrillFeedback | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [activePopover, setActivePopover] = useState<PracticePopover>(null);
+
+  const showStrategyButton = Boolean(options.showPracticeStrategyChart);
+  const popoverOpen = activePopover !== null;
 
   const menuContainerRef = useRef<HTMLDivElement>(null);
-  const menuPanelRef = useRef<HTMLDivElement>(null);
+  const popoverPanelRef = useRef<HTMLDivElement>(null);
+  const strategyBtnRef = useRef<HTMLButtonElement>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   const autoNextTimerRef = useRef<number | null>(null);
+
+  const closePopover = useCallback((restoreFocus = false) => {
+    setActivePopover((previous) => {
+      if (restoreFocus) {
+        if (previous === "strategy") strategyBtnRef.current?.focus();
+        else if (previous === "menu") menuBtnRef.current?.focus();
+      }
+      return null;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!showStrategyButton && activePopover === "strategy") {
+      setActivePopover(null);
+    }
+  }, [showStrategyButton, activePopover]);
 
   const clearAutoNext = useCallback(() => {
     if (autoNextTimerRef.current !== null) {
@@ -186,12 +209,11 @@ export function StrategyPracticeBoard() {
 
   // Close popover on Escape or outside click
   useEffect(() => {
-    if (!menuOpen) return;
+    if (!popoverOpen) return;
 
     function handleKeyDown(e: KeyboardEvent) {
       if (e.key === "Escape") {
-        setMenuOpen(false);
-        menuBtnRef.current?.focus();
+        closePopover(true);
       }
     }
 
@@ -200,7 +222,7 @@ export function StrategyPracticeBoard() {
         menuContainerRef.current &&
         !menuContainerRef.current.contains(e.target as Node)
       ) {
-        setMenuOpen(false);
+        setActivePopover(null);
       }
     }
 
@@ -210,13 +232,13 @@ export function StrategyPracticeBoard() {
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("pointerdown", handlePointerDown);
     };
-  }, [menuOpen]);
+  }, [popoverOpen, closePopover]);
 
-  // Clamp anchored hamburger menu height within frame
+  // Clamp anchored popover height within frame
   useLayoutEffect(() => {
-    if (!menuOpen) return;
+    if (!popoverOpen) return;
     const container = menuContainerRef.current;
-    const content = menuPanelRef.current;
+    const content = popoverPanelRef.current;
     if (!container || !content) return;
 
     const frame = container.closest<HTMLElement>(".site-frame");
@@ -237,11 +259,11 @@ export function StrategyPracticeBoard() {
     updateHeight();
     window.addEventListener("resize", updateHeight);
     return () => window.removeEventListener("resize", updateHeight);
-  }, [menuOpen]);
+  }, [popoverOpen, activePopover]);
 
   // Keyboard shortcuts: H / S / D / P to answer, Enter / Space for Next Hand
   useEffect(() => {
-    if (menuOpen) return;
+    if (popoverOpen) return;
 
     function handleKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -279,7 +301,7 @@ export function StrategyPracticeBoard() {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [menuOpen, feedback, scenario.canSplit, handleAnswer, dealNextScenario]);
+  }, [popoverOpen, feedback, scenario.canSplit, handleAnswer, dealNextScenario]);
 
   const streakBar = getStreakBarModel(stats.currentStreak);
   const upcardLabel =
@@ -305,12 +327,15 @@ export function StrategyPracticeBoard() {
     >
       <div
         className="table-arena practice-arena"
-        data-popover-open={menuOpen || undefined}
+        data-popover-open={popoverOpen || undefined}
       >
         <div className="table-arena-backdrop" aria-hidden="true" />
 
-        {/* Top Bar: Green Milestone Streak Bar + Single Hamburger Menu Button */}
-        <header className="practice-top-bar">
+        {/* Top Bar: Green Milestone Streak Bar + Optional Strategy Chart & Hamburger Menu */}
+        <header
+          className="practice-top-bar"
+          data-strategy-button={showStrategyButton || undefined}
+        >
           <div
             className="streak-progress-wrap"
             aria-label={`Strategy streak ${stats.currentStreak} in a row, best ${stats.bestStreak}`}
@@ -364,25 +389,55 @@ export function StrategyPracticeBoard() {
           <div
             className="practice-menu-anchor"
             ref={menuContainerRef}
-            data-popover-open={menuOpen || undefined}
+            data-popover-open={popoverOpen || undefined}
           >
+            {showStrategyButton && (
+              <button
+                ref={strategyBtnRef}
+                type="button"
+                className="table-icon-btn"
+                data-active={activePopover === "strategy" || undefined}
+                aria-label="Basic strategy tables"
+                title="Basic strategy tables"
+                aria-haspopup="dialog"
+                aria-expanded={activePopover === "strategy"}
+                onClick={() =>
+                  setActivePopover((prev) =>
+                    prev === "strategy" ? null : "strategy",
+                  )
+                }
+              >
+                <Icon name="receipt" size={18} />
+              </button>
+            )}
+
             <button
               ref={menuBtnRef}
               type="button"
               className="table-icon-btn"
-              data-active={menuOpen || undefined}
+              data-active={activePopover === "menu" || undefined}
               aria-label="Practice menu and stats"
               title="Practice menu"
               aria-haspopup="dialog"
-              aria-expanded={menuOpen}
-              onClick={() => setMenuOpen((prev) => !prev)}
+              aria-expanded={activePopover === "menu"}
+              onClick={() =>
+                setActivePopover((prev) => (prev === "menu" ? null : "menu"))
+              }
             >
               <Icon name="bars" size={18} />
             </button>
 
-            {menuOpen && (
+            {showStrategyButton && activePopover === "strategy" && (
+              <BasicStrategyPopover
+                panelRef={popoverPanelRef}
+                recommendation={scenario.recommendation}
+                onClose={() => closePopover(true)}
+              />
+            )}
+
+            {activePopover === "menu" && (
               <div
-                ref={menuPanelRef}
+                ref={popoverPanelRef}
                 className="game-menu-panel table-popover-menu"
                 role="dialog"
                 aria-labelledby="practice-menu-title"
@@ -398,10 +453,7 @@ export function StrategyPracticeBoard() {
                     type="button"
                     className="game-menu-close"
                     aria-label="Close practice menu"
-                    onClick={() => {
-                      setMenuOpen(false);
-                      menuBtnRef.current?.focus();
-                    }}
+                    onClick={() => closePopover(true)}
                   >
                     <Icon name="xmark" size={16} />
                   </button>
@@ -474,7 +526,7 @@ export function StrategyPracticeBoard() {
                     type="button"
                     className="game-menu-action"
                     onClick={() => {
-                      setMenuOpen(false);
+                      setActivePopover(null);
                       navigate("/user");
                     }}
                   >
@@ -488,7 +540,7 @@ export function StrategyPracticeBoard() {
                     type="button"
                     className="game-menu-action"
                     onClick={() => {
-                      setMenuOpen(false);
+                      setActivePopover(null);
                       navigate("/options");
                     }}
                   >
@@ -507,7 +559,7 @@ export function StrategyPracticeBoard() {
                   fullWidth
                   className="game-menu-leave"
                   onClick={() => {
-                    setMenuOpen(false);
+                    setActivePopover(null);
                     navigate("/play");
                   }}
                 />

@@ -122,6 +122,8 @@ export function Options() {
   const displayGroupId = useId();
   const totalHeadingId = useId();
   const totalGroupId = useId();
+  const practiceChartHeadingId = useId();
+  const practiceChartGroupId = useId();
   const volumeId = useId();
   const motionHeadingId = useId();
   const motionDescId = useId();
@@ -163,6 +165,7 @@ export function Options() {
   ];
 
   const showHandTotal = options.showHandTotal ?? true;
+  const showPracticeStrategyChart = options.showPracticeStrategyChart ?? false;
   const { sound: turnSoundChoice, volume: turnSoundVolume } =
     normalizeTurnSound({
       sound: options.turnSoundChoice,
@@ -357,7 +360,97 @@ export function Options() {
           </fieldset>
         </section>
 
-        {/* 4. Turn Indicator */}
+        {/* 4. Practice Strategy Chart (Show / Hide basic strategy button in Strategy Practice) */}
+        <section
+          className="opt-section"
+          aria-labelledby={practiceChartHeadingId}
+        >
+          <h2 id={practiceChartHeadingId}>Practice Strategy Chart</h2>
+          <fieldset
+            className="opt-tile-choices"
+            aria-label="Show or hide strategy chart button during Strategy Practice"
+          >
+            <label
+              className="opt-tile-choice"
+              data-selected={!showPracticeStrategyChart}
+            >
+              <input
+                type="radio"
+                name={practiceChartGroupId}
+                value="hide"
+                checked={!showPracticeStrategyChart}
+                aria-labelledby={`${practiceChartGroupId}-hide-title`}
+                aria-describedby={`${practiceChartGroupId}-hide-desc`}
+                onChange={() =>
+                  updateOptions({ showPracticeStrategyChart: false })
+                }
+              />
+              <span
+                className="opt-tile-title opt-tile-title-stacked"
+                id={`${practiceChartGroupId}-hide-title`}
+              >
+                <span>Hide chart</span>
+                <span className="opt-tile-sublabel">(Default)</span>
+              </span>
+              <span className="opt-strategy-preview" aria-hidden="true">
+                <span className="opt-mini-icon-btn opt-mini-icon-btn-hidden">
+                  <span className="opt-mini-hidden-dash" />
+                </span>
+                <span className="opt-mini-icon-btn">
+                  <Icon name="bars" size={13} />
+                </span>
+              </span>
+              <span
+                className="opt-tile-desc"
+                id={`${practiceChartGroupId}-hide-desc`}
+              >
+                Test your memory without the chart button during practice.
+              </span>
+            </label>
+
+            <label
+              className="opt-tile-choice"
+              data-selected={showPracticeStrategyChart}
+            >
+              <input
+                type="radio"
+                name={practiceChartGroupId}
+                value="show"
+                checked={showPracticeStrategyChart}
+                aria-labelledby={`${practiceChartGroupId}-show-title`}
+                aria-describedby={`${practiceChartGroupId}-show-desc`}
+                onChange={() =>
+                  updateOptions({ showPracticeStrategyChart: true })
+                }
+              />
+              <span
+                className="opt-tile-title opt-tile-title-stacked"
+                id={`${practiceChartGroupId}-show-title`}
+              >
+                <span>Show chart</span>
+                <span className="opt-tile-sublabel opt-tile-sublabel-spacer" aria-hidden="true">
+                  &nbsp;
+                </span>
+              </span>
+              <span className="opt-strategy-preview" aria-hidden="true">
+                <span className="opt-mini-icon-btn opt-mini-icon-btn-accent">
+                  <Icon name="receipt" size={12} />
+                </span>
+                <span className="opt-mini-icon-btn">
+                  <Icon name="bars" size={13} />
+                </span>
+              </span>
+              <span
+                className="opt-tile-desc"
+                id={`${practiceChartGroupId}-show-desc`}
+              >
+                Keep the basic strategy button next to the menu in practice.
+              </span>
+            </label>
+          </fieldset>
+        </section>
+
+        {/* 5. Turn Indicator */}
         <section className="opt-section" aria-label="Turn indicator">
           <h2>Turn Indicator</h2>
           <label className="opt-turn-toggle">

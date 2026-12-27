@@ -12,6 +12,7 @@ import {
   useSearchParams,
 } from "react-router-dom";
 import { AnimatedCurrency } from "../components/AnimatedNumber";
+import { BasicStrategyPopover } from "../components/BasicStrategyPopover";
 import { Button, ButtonLink } from "../components/Buttons";
 import { Card } from "../components/Card";
 import { CardFlightLayer } from "../components/CardFlightLayer";
@@ -31,13 +32,6 @@ import {
   MIN_BET,
   summarizeSeatSettlement,
 } from "../game/engine";
-import {
-  DEALER_UPCARDS,
-  HARD_STRATEGY,
-  PAIR_STRATEGY,
-  SOFT_STRATEGY,
-  type StrategyTabId,
-} from "../game/strategy";
 import type {
   PastBetEntry,
   PlayerHand,
@@ -162,12 +156,6 @@ export function PlayerSeatBadge({
     </div>
   );
 }
-
-const STRATEGY_TABS: readonly { id: StrategyTabId; label: string }[] = [
-  { id: "hard", label: "Hard Totals" },
-  { id: "soft", label: "Soft Totals" },
-  { id: "pairs", label: "Pairs" },
-];
 
 const SPARKLE_PATH =
   "M12 0L14.5 9.5L24 12L14.5 14.5L12 24L9.5 14.5L0 12L9.5 9.5Z";
@@ -607,8 +595,6 @@ function LiveTableBoard({
       : options.cardBack;
 
   const [activeOverlay, setActiveOverlay] = useState<TableOverlay>(null);
-  const [strategyTab, setStrategyTab] = useState<StrategyTabId>("hard");
-
   const boardRef = useRef<HTMLDivElement>(null);
   const quadrantRef = useRef<HTMLDivElement>(null);
   const popoverPanelRef = useRef<HTMLDivElement>(null);
@@ -643,13 +629,6 @@ function LiveTableBoard({
   });
 
   const popoverOpen = isQuadrantPopover(activeOverlay);
-
-  // Sync Strategy popover tab to the active hand's category when opened
-  useEffect(() => {
-    if (activeOverlay === "strategy" && strategyRecommendation) {
-      setStrategyTab(strategyRecommendation.tab);
-    }
-  }, [activeOverlay, strategyRecommendation]);
 
   function closePopover(restoreFocus = false) {
     const previous = activeOverlay;
@@ -966,13 +945,6 @@ function LiveTableBoard({
     0,
   );
 
-  const activeStrategyRows =
-    strategyTab === "hard"
-      ? HARD_STRATEGY
-      : strategyTab === "soft"
-        ? SOFT_STRATEGY
-        : PAIR_STRATEGY;
-
   const strategyAccuracyPct =
     state.strategyStats.decisions > 0
       ? Math.round(
@@ -1161,6 +1133,16 @@ function LiveTableBoard({
         ? "wager-circle-filled"
         : "";
 
+  const settledChipText =
+    showSettledUI && lastRoundDelta
+      ? lastRoundDelta.amount === 0
+        ? lastRoundDelta.label === "Insured"
+          ? "$0"
+          : "Push"
+        : formatSignedCurrency(lastRoundDelta.amount)
+      : "";
+  const activeWagerText = activeWager > 0 ? formatCurrency(activeWager) : "";
+
   const wagerCircleNode = (
     <div className="wager-circle-wrap">
       <div
@@ -1171,34 +1153,21 @@ function LiveTableBoard({
         aria-label={`Current wager ${formatCurrency(activeWager)}`}
       >
         {showSettledUI && lastRoundDelta ? (
-          <>
-            <span className="wager-circle-amount">
-              {lastRoundDelta.amount === 0
-                ? lastRoundDelta.label === "Insured"
-                  ? "$0"
-                  : "Push"
-                : formatSignedCurrency(lastRoundDelta.amount)}
-            </span>
-            {lastRoundDelta.label && lastRoundDelta.label !== "Push" && (
-              <span className="wager-circle-caption">
-                {lastRoundDelta.label}
-              </span>
-            )}
-          </>
+          <span
+            className="wager-circle-amount"
+            data-long={settledChipText.length >= 6 ? "true" : undefined}
+          >
+            {settledChipText}
+          </span>
         ) : activeWager > 0 ? (
           <>
-            <span className="wager-circle-amount">
-              {formatCurrency(activeWager)}
+            <span
+              className="wager-circle-amount"
+              data-long={activeWagerText.length >= 6 ? "true" : undefined}
+            >
+              {activeWagerText}
             </span>
-            <span className="wager-circle-caption">
-              {mySeat.hands.length > 1
-                ? `${mySeat.hands.length} Hands`
-                : mySeat.insuranceBet > 0 && state.phase !== "betting"
-                  ? `+${formatCurrency(mySeat.insuranceBet)} Ins.`
-                  : mySeat.betLocked && state.phase === "betting"
-                    ? "Locked"
-                    : "Wager"}
-            </span>
+            <span className="wager-circle-caption">Wager</span>
           </>
         ) : (
           <span className="wager-circle-caption">
@@ -1598,114 +1567,13 @@ function LiveTableBoard({
               </button>
 
               {/* Anchored Popup 1: Basic Strategy Tables */}
-            {activeOverlay === "strategy" && (
-              <div
-                ref={popoverPanelRef}
-                className="game-menu-panel table-popover-strategy"
-                role="dialog"
-                aria-labelledby="strategy-popover-title"
-              >
-                <div className="game-menu-heading">
-                  <div>
-                    <h2 id="strategy-popover-title">Basic Strategy</h2>
-                  </div>
-                  <button
-                    type="button"
-                    className="game-menu-close"
-                    aria-label="Close basic strategy"
-                    onClick={() => closePopover(true)}
-                  >
-                    <Icon name="xmark" size={16} />
-                  </button>
-                </div>
-
-                <div
-                  className="strategy-modal-tabs"
-                  role="tablist"
-                  aria-label="Basic strategy tables"
-                >
-                  {STRATEGY_TABS.map((tab) => (
-                    <button
-                      key={tab.id}
-                      type="button"
-                      role="tab"
-                      className="strategy-modal-tab"
-                      aria-selected={strategyTab === tab.id}
-                      onClick={() => setStrategyTab(tab.id)}
-                    >
-                      {tab.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div
-                  className="table-strategy-legend"
-                  aria-label="Strategy action legend"
-                >
-                  <span className="table-strategy-key">
-                    <span className="table-strat-chip table-strat-H">H</span>{" "}
-                    Hit
-                  </span>
-                  <span className="table-strategy-key">
-                    <span className="table-strat-chip table-strat-S">S</span>{" "}
-                    Stand
-                  </span>
-                  <span className="table-strategy-key">
-                    <span className="table-strat-chip table-strat-D">D</span>{" "}
-                    Double
-                  </span>
-                  <span className="table-strategy-key">
-                    <span className="table-strat-chip table-strat-P">P</span>{" "}
-                    Split
-                  </span>
-                </div>
-
-                <div className="table-strategy-wrap">
-                  <table className="table-strategy-grid">
-                    <thead>
-                      <tr>
-                        <th scope="col">Hand</th>
-                        {DEALER_UPCARDS.map((upcard) => (
-                          <th key={upcard} scope="col">
-                            {upcard}
-                          </th>
-                        ))}
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {activeStrategyRows.map((row) => (
-                        <tr key={`${strategyTab}-${row.hand}`}>
-                          <th scope="row">{row.hand}</th>
-                          {row.moves.map((move, idx) => {
-                            const isCurrentCell =
-                              strategyRecommendation?.tab === strategyTab &&
-                              strategyRecommendation?.rowHand === row.hand &&
-                              strategyRecommendation?.dealerIndex === idx;
-                            return (
-                              <td
-                                key={`${row.hand}-${DEALER_UPCARDS[idx]}`}
-                                className={`table-strat-cell table-strat-${move}${
-                                  isCurrentCell
-                                    ? " table-strat-cell-current"
-                                    : ""
-                                }`}
-                              >
-                                {move}
-                              </td>
-                            );
-                          })}
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                <p className="fine-print strategy-modal-note">
-                  Columns show dealer&apos;s upcard (2–A). <strong>D</strong>{" "}
-                  doubles if allowed (else Hit; Stand on A,7–A,8).
-                </p>
-              </div>
-            )}
+              {activeOverlay === "strategy" && (
+                <BasicStrategyPopover
+                  panelRef={popoverPanelRef}
+                  recommendation={strategyRecommendation}
+                  onClose={() => closePopover(true)}
+                />
+              )}
 
             {/* Anchored Popup 2: Game Menu & Info */}
             {activeOverlay === "menu" && (
@@ -2133,11 +2001,18 @@ function LiveTableBoard({
                                 >
                                   {peerWager > 0 ? (
                                     <>
-                                      <span className="wager-circle-amount">
+                                      <span
+                                        className="wager-circle-amount"
+                                        data-long={
+                                          formatCurrency(peerWager).length >= 6
+                                            ? "true"
+                                            : undefined
+                                        }
+                                      >
                                         {formatCurrency(peerWager)}
                                       </span>
                                       <span className="wager-circle-caption">
-                                        {peer.betLocked ? "Locked" : "Wager"}
+                                        Wager
                                       </span>
                                     </>
                                   ) : (
