@@ -1250,3 +1250,330 @@ def test_malformed_json_bodies_revision_and_amount_return_400_never_500(app_ctx)
                 runtime.command(actor, code, {"action": action, "amount": non_finite})
             assert exc_info.value.status == 400
             assert exc_info.value.code == "INVALID_AMOUNT"
+
+
+def test_engineio_cap_default_namespace_rejection_and_eio_session_cleanup(tmp_path):
+    import json
+
+    app, socketio = _make_non_testing_app(
+        tmp_path, extra_config={"BLACKJACK_MAX_SOCKET_CONNECTIONS": 2}
+    )
+    eio = socketio.server.eio
+    active_sockets = app.extensions["blackjack_active_sockets"]
+
+    def _open_eio_polling(client, headers=None):
+        resp = client.get(
+            "/blackjack/socket.io/?EIO=4&transport=polling",
+            headers=headers or {},
+        )
+        return resp
+
+    def _extract_eio_sid(resp) -> str:
+        text = resp.get_data(as_text=True)
+        assert text.startswith("0{"), f"Unexpected Engine.IO OPEN payload: {text!r}"
+        return json.loads(text[1:])["sid"]
+
+    try:
+        with app.app_context():
+            c1, h1 = make_client(app, user_id=1)
+            c2, h2 = make_client(app, user_id=2)
+            c3, _ = make_client(app, user_id=3)
+
+            # 1. Default "/" namespace is explicitly rejected (test_client AND raw Engine.IO)
+            sio_default = socketio.test_client(
+                app,
+                namespace="/",
+                flask_test_client=c1,
+                headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+            )
+            assert not sio_default.is_connected("/")
+            assert len(active_sockets) == 0
+
+            r_default_open = _open_eio_polling(c1)
+            assert r_default_open.status_code == 200
+            default_eio_sid = _extract_eio_sid(r_default_open)
+            assert default_eio_sid in eio.sockets
+
+            r_default_connect = c1.post(
+                f"/blackjack/socket.io/?EIO=4&transport=polling&sid={default_eio_sid}",
+                data="40",
+                content_type="text/plain; charset=utf-8",
+            )
+            assert r_default_connect.status_code == 200
+            assert default_eio_sid not in eio.sockets
+            assert len(eio.sockets) == 0
+            assert len(active_sockets) == 0
+
+            # 1b. Batched polling POST (40\x1e40/blackjack,) must not raise KeyError or leak a zombie sid
+            r_batch_open = _open_eio_polling(
+                c1, headers={"Origin": "http://localhost:3005", "X-Test-User": "1"}
+            )
+            assert r_batch_open.status_code == 200
+            batch_eio_sid = _extract_eio_sid(r_batch_open)
+            assert batch_eio_sid in eio.sockets
+
+            r_batch_connect = c1.post(
+                f"/blackjack/socket.io/?EIO=4&transport=polling&sid={batch_eio_sid}",
+                data=f'40\x1e40/blackjack,{{"csrf_token":"{h1["X-Blackjack-CSRF"]}"}}',
+                content_type="text/plain; charset=utf-8",
+                headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+            )
+            assert r_batch_connect.status_code == 200
+            assert batch_eio_sid not in eio.sockets
+            assert batch_eio_sid not in socketio.server.environ
+            assert socketio.server.manager.sid_from_eio_sid(batch_eio_sid, "/") is None
+            assert socketio.server.manager.sid_from_eio_sid(batch_eio_sid, "/blackjack") is None
+            assert len(socketio.server.manager.rooms.get("/blackjack", {}).get(None, {})) == 0
+            assert len(eio.sockets) == 0
+            assert len(active_sockets) == 0
+
+            # 2. Rejected /blackjack connect (missing/bad CSRF) cleanly closes eio_sid
+            r_bad_csrf_open = _open_eio_polling(c1)
+            assert r_bad_csrf_open.status_code == 200
+            bad_csrf_sid = _extract_eio_sid(r_bad_csrf_open)
+            assert bad_csrf_sid in eio.sockets
+
+            r_bad_csrf_connect = c1.post(
+                f"/blackjack/socket.io/?EIO=4&transport=polling&sid={bad_csrf_sid}",
+                data='40/blackjack,{"csrf_token":"wrong-token"}',
+                content_type="text/plain; charset=utf-8",
+                headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+            )
+            assert r_bad_csrf_connect.status_code == 200
+            assert bad_csrf_sid not in eio.sockets
+            assert len(eio.sockets) == 0
+            assert len(active_sockets) == 0
+
+            # 3. Valid /blackjack connect stays open; rejecting "/" on SAME eio_sid keeps /blackjack open
+            r_valid_open = _open_eio_polling(
+                c1, headers={"Origin": "http://localhost:3005", "X-Test-User": "1"}
+            )
+            assert r_valid_open.status_code == 200
+            valid_eio_sid = _extract_eio_sid(r_valid_open)
+
+            r_valid_connect = c1.post(
+                f"/blackjack/socket.io/?EIO=4&transport=polling&sid={valid_eio_sid}",
+                data=f'40/blackjack,{{"csrf_token":"{h1["X-Blackjack-CSRF"]}"}}',
+                content_type="text/plain; charset=utf-8",
+                headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+            )
+            assert r_valid_connect.status_code == 200
+            assert valid_eio_sid in eio.sockets
+            assert len(active_sockets) == 1
+
+            # Attempting to also join "/" on that same eio_sid is rejected without killing /blackjack
+            r_extra_root = c1.post(
+                f"/blackjack/socket.io/?EIO=4&transport=polling&sid={valid_eio_sid}",
+                data="40",
+                content_type="text/plain; charset=utf-8",
+                headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+            )
+            assert r_extra_root.status_code == 200
+            assert valid_eio_sid in eio.sockets
+            assert socketio.server.manager.sid_from_eio_sid(valid_eio_sid, "/") is None
+            assert socketio.server.manager.sid_from_eio_sid(valid_eio_sid, "/blackjack") is not None
+
+            # 4. Raw Engine.IO handshakes are capped at BLACKJACK_MAX_SOCKET_CONNECTIONS (HTTP 503)
+            r_raw_2 = _open_eio_polling(c2)
+            assert r_raw_2.status_code == 200
+            raw_sid_2 = _extract_eio_sid(r_raw_2)
+            assert len(eio.sockets) == 2
+
+            # 3rd polling handshake exceeds cap -> HTTP 503 before creating eio session
+            r_raw_3 = _open_eio_polling(c3)
+            assert r_raw_3.status_code == 503
+            assert r_raw_3.get_json()["code"] == "SOCKET_LIMIT_REACHED"
+            assert len(eio.sockets) == 2
+
+            # 3rd websocket handshake also returns HTTP 503 before WebSocket upgrade
+            r_ws_3 = c3.get(
+                "/blackjack/socket.io/?EIO=4&transport=websocket",
+                headers={"Upgrade": "websocket", "Connection": "Upgrade"},
+            )
+            assert r_ws_3.status_code == 503
+            assert r_ws_3.get_json()["code"] == "SOCKET_LIMIT_REACHED"
+            assert len(eio.sockets) == 2
+
+            # Closing one Engine.IO session frees capacity for a new handshake
+            eio.sockets[raw_sid_2].close(wait=False)
+            eio.sockets.pop(raw_sid_2, None)
+            assert len(eio.sockets) == 1
+
+            r_raw_retry = _open_eio_polling(c3)
+            assert r_raw_retry.status_code == 200
+            retry_sid = _extract_eio_sid(r_raw_retry)
+            assert retry_sid in eio.sockets
+            assert len(eio.sockets) == 2
+
+            # At-cap /blackjack connect on an open eio_sid also closes that eio_sid cleanly
+            # Fill active_sockets via a test_client so retry_sid hits the /blackjack cap check
+            s_fill = socketio.test_client(
+                app,
+                namespace="/blackjack",
+                flask_test_client=c2,
+                headers={"Origin": "http://localhost:3005", "X-Test-User": "2"},
+                auth={"csrf_token": h2["X-Blackjack-CSRF"]},
+            )
+            assert s_fill.is_connected("/blackjack")
+            assert len(active_sockets) == 2
+
+            r_at_cap_connect = c3.post(
+                f"/blackjack/socket.io/?EIO=4&transport=polling&sid={retry_sid}",
+                data='40/blackjack,{"csrf_token":"ignored-at-cap"}',
+                content_type="text/plain; charset=utf-8",
+                headers={"Origin": "http://localhost:3005", "X-Test-User": "3"},
+            )
+            assert r_at_cap_connect.status_code == 200
+            assert retry_sid not in eio.sockets
+            assert len(eio.sockets) == 1
+
+            s_fill.disconnect("/blackjack")
+    finally:
+        for sid, sock in list(eio.sockets.items()):
+            sock.close(wait=False)
+            eio.sockets.pop(sid, None)
+
+
+def test_guest_lobby_transfer_after_signout_and_join_lobby_dedup(app_ctx, accounts):
+    app, _, runtime = app_ctx
+
+    # Trigger 1: Alice signs in -> signs out -> creates lobby as guest -> re-signs into Alice
+    browser_a, alice_headers = make_client(app, user_id=1)
+    with browser_a.session_transaction() as sess_data:
+        assert sess_data.get("guest_lobbies_claimed") == f"1:{sess_data['guest']}"
+
+    # Alice signs out (no X-Test-User header) and creates a waiting lobby as guest
+    guest_headers = {k: v for k, v in alice_headers.items() if k != "X-Test-User"}
+    created = browser_a.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 4, "bankroll": 1000, "guestName": "GuestAlice"},
+        headers=guest_headers,
+    )
+    assert created.status_code == 201
+    code1 = created.get_json()["room"]["code"]
+
+    with browser_a.session_transaction() as sess_data:
+        assert "guest_lobbies_claimed" not in sess_data
+
+    # Alice re-signs in on the same browser -> waiting guest lobby is transferred to account:1
+    active = browser_a.get("/api/blackjack/active", headers=alice_headers)
+    assert active.status_code == 200
+    assert [r["code"] for r in active.get_json()["rooms"]] == [code1]
+
+    room_resp = browser_a.get(f"/api/blackjack/rooms/{code1}", headers=alice_headers)
+    assert room_resp.status_code == 200
+    room_view = room_resp.get_json()["room"]
+    assert room_view["isHost"] is True
+    assert len(room_view["seats"]) == 1
+    assert room_view["seats"][0]["displayName"] == "Alice"
+
+    # Trigger 1b: Same flow when guest JOINS someone else's waiting lobby after sign-out
+    bob_client, bob_headers = make_client(app, user_id=2)
+    bob_code = bob_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 4, "bankroll": 1000},
+        headers=bob_headers,
+    ).get_json()["room"]["code"]
+
+    guest_join = browser_a.post(
+        "/api/blackjack/lobbies/join",
+        json={"code": bob_code, "guestName": "GuestJoiner"},
+        headers=guest_headers,
+    )
+    assert guest_join.status_code == 200
+    with browser_a.session_transaction() as sess_data:
+        assert "guest_lobbies_claimed" not in sess_data
+
+    # Alice re-signs in -> guest seat in Bob's lobby is also transferred cleanly
+    active2 = browser_a.get("/api/blackjack/active", headers=alice_headers)
+    assert active2.status_code == 200
+    assert set(r["code"] for r in active2.get_json()["rooms"]) == {code1, bob_code}
+    bob_room_for_alice = browser_a.get(
+        f"/api/blackjack/rooms/{bob_code}", headers=alice_headers
+    )
+    assert bob_room_for_alice.status_code == 200
+    assert [s["displayName"] for s in bob_room_for_alice.get_json()["room"]["seats"]] == [
+        "Bob",
+        "Alice",
+    ]
+
+    # Trigger 2 (multi-device join deduplication when BOTH guest seat and account seat exist):
+    # Case A: Guest on Browser C is HOST, Alice joins from Browser B, then Browser C calls join_lobby as Alice
+    browser_c, c_guest_headers = make_client(app, user_id=None)
+    multi_code = browser_c.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 4, "bankroll": 1000, "guestName": "HostGuest"},
+        headers=c_guest_headers,
+    ).get_json()["room"]["code"]
+
+    browser_b, b_alice_headers = make_client(app, user_id=1)
+    b_join = browser_b.post(
+        "/api/blackjack/lobbies/join",
+        json={"code": multi_code},
+        headers=b_alice_headers,
+    )
+    assert b_join.status_code == 200
+    row_before = db.session.get(Room, multi_code)
+    assert len(row_before.payload["seats"]) == 2
+    assert row_before.payload["seats"][0]["actorKey"].startswith("guest:")
+    assert row_before.payload["seats"][1]["actorKey"] == "account:1"
+
+    # Simulate Browser C calling runtime.join_lobby directly as Alice (even if transfer_guest_lobbies hadn't run)
+    with browser_c.session_transaction() as sess_data:
+        c_guest_key = sess_data["guest"]
+        sess_data["guest_lobbies_claimed"] = f"1:{c_guest_key}"
+
+    c_alice_headers = {**c_guest_headers, "X-Test-User": "1"}
+    dedup_resp = browser_c.post(
+        "/api/blackjack/lobbies/join",
+        json={"code": multi_code},
+        headers=c_alice_headers,
+    )
+    assert dedup_resp.status_code == 200
+    dedup_view = dedup_resp.get_json()["room"]
+    assert dedup_view["isHost"] is True
+    assert len(dedup_view["seats"]) == 1
+    assert dedup_view["seats"][0]["displayName"] == "Alice"
+
+    row_after = db.session.get(Room, multi_code)
+    assert row_after.payload["hostActorKey"] == "account:1"
+    assert [s["actorKey"] for s in row_after.payload["seats"]] == ["account:1"]
+    assert row_after.payload["seats"][0]["guestKey"] is None
+
+    # Case B: Non-host guest seat + account seat in Bob's lobby -> deduplicates without taking Bob's host
+    bob_lobby2 = bob_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 4, "bankroll": 1000},
+        headers=bob_headers,
+    ).get_json()["room"]["code"]
+    browser_d, d_guest_headers = make_client(app, user_id=None)
+    assert (
+        browser_d.post(
+            "/api/blackjack/lobbies/join",
+            json={"code": bob_lobby2, "guestName": "SideGuest"},
+            headers=d_guest_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        browser_b.post(
+            "/api/blackjack/lobbies/join",
+            json={"code": bob_lobby2},
+            headers=b_alice_headers,
+        ).status_code
+        == 200
+    )
+    with browser_d.session_transaction() as sess_data:
+        d_guest_key = sess_data["guest"]
+    dedup_view2 = runtime.join_lobby(
+        {"key": "account:1", "guest_key": d_guest_key, "user": accounts.users[1]},
+        bob_lobby2,
+    )
+    assert dedup_view2["isHost"] is False
+    assert [s["displayName"] for s in dedup_view2["seats"]] == ["Bob", "Alice"]
+    row_after2 = db.session.get(Room, bob_lobby2)
+    assert row_after2.payload["hostActorKey"] == "account:2"
+    assert [s["actorKey"] for s in row_after2.payload["seats"]] == [
+        "account:2",
+        "account:1",
+    ]

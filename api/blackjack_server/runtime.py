@@ -478,6 +478,8 @@ class BlackjackRuntime:
         guest_name: str | None = None,
         utc_offset: int = 0,
     ) -> dict:
+        disconnected_guest: tuple[str, str] | None = None
+        publish_data: dict | None = None
         with self.lock:
             row = self._get_row(code)
             data = copy.deepcopy(row.payload)
@@ -486,30 +488,58 @@ class BlackjackRuntime:
             if data["mode"] != "online":
                 raise Rejected("That table is not a multiplayer room.", code="NOT_FOUND", status=404)
 
-            # Re-claim existing seat by actorKey, or upgrade an anonymous guest seat from this browser
-            existing_idx = next(
+            # Prioritize an existing seat matching actor["key"] before matching an
+            # anonymous guest seat from this browser, and deduplicate if both exist.
+            account_seat = next(
                 (
-                    i
-                    for i, s in enumerate(data["seats"])
+                    s
+                    for s in data["seats"]
                     if not s["isBot"]
                     and not s.get("left")
-                    and (
-                        s["actorKey"] == actor["key"]
-                        or (
-                            data["status"] == "lobby"
-                            and actor.get("guest_key")
-                            and s.get("userId") is None
-                            and s["actorKey"] == actor["guest_key"]
-                            and s.get("guestKey") == actor["guest_key"]
-                        )
-                    )
+                    and s["actorKey"] == actor["key"]
                 ),
                 None,
             )
+            guest_key = actor.get("guest_key")
+            guest_seat = (
+                next(
+                    (
+                        s
+                        for s in data["seats"]
+                        if not s["isBot"]
+                        and not s.get("left")
+                        and s.get("userId") is None
+                        and s["actorKey"] == guest_key
+                        and s.get("guestKey") in (None, guest_key)
+                    ),
+                    None,
+                )
+                if data["status"] == "lobby" and actor["user"] is not None and guest_key
+                else None
+            )
 
-            if existing_idx is not None:
-                seat = data["seats"][existing_idx]
-                old_actor = seat["actorKey"]
+            if account_seat is not None or guest_seat is not None:
+                if (
+                    account_seat is not None
+                    and guest_seat is not None
+                    and account_seat is not guest_seat
+                ):
+                    data["seats"] = [s for s in data["seats"] if s is not guest_seat]
+                    seat = account_seat
+                    if data["hostActorKey"] in (guest_key, actor["key"]):
+                        data["hostActorKey"] = actor["key"]
+                        data["seats"] = [seat, *[s for s in data["seats"] if s is not seat]]
+                    self.lobby_departures.pop((row.code, guest_key), None)
+                    disconnected_guest = (row.code, guest_key)
+                elif account_seat is not None:
+                    seat = account_seat
+                else:
+                    seat = guest_seat
+                    if data["hostActorKey"] == guest_key:
+                        data["hostActorKey"] = actor["key"]
+                    self.lobby_departures.pop((row.code, guest_key), None)
+                    disconnected_guest = (row.code, guest_key)
+
                 if actor["user"] is not None:
                     seat["actorKey"] = actor["key"]
                     seat["userId"] = actor["user"].id
@@ -520,56 +550,60 @@ class BlackjackRuntime:
                     seat["cardBack"] = actor["user"].blackjack_card_back or "midnight-espresso"
                 seat["utcOffsetMinutes"] = utc_offset
                 seat["lastSeen"] = time.time()
-                if data["hostActorKey"] == old_actor:
-                    data["hostActorKey"] = actor["key"]
                 self.lobby_departures.pop((row.code, actor["key"]), None)
                 data["revision"] += 1
                 row.payload = data
                 row.updated_at = utcnow()
                 db.session.commit()
-                self.publish(data)
-                return self.view(data, actor["key"])
+                publish_data = data
+                view = self.view(data, actor["key"])
+            else:
+                if data["status"] != "lobby":
+                    raise Rejected("This game has already started.", code="GAME_STARTED", status=409)
+                if (data.get("removed") or {}).get(actor["key"]) == "removed_by_host":
+                    raise Rejected(
+                        "The host removed you from this lobby.",
+                        code="REMOVED_BY_HOST",
+                        status=403,
+                        reason="removed_by_host",
+                    )
+                if len(data["seats"]) >= data["capacity"]:
+                    raise Rejected("This lobby is full.", code="LOBBY_FULL", status=409)
 
-            if data["status"] != "lobby":
-                raise Rejected("This game has already started.", code="GAME_STARTED", status=409)
-            if (data.get("removed") or {}).get(actor["key"]) == "removed_by_host":
-                raise Rejected(
-                    "The host removed you from this lobby.",
-                    code="REMOVED_BY_HOST",
-                    status=403,
-                    reason="removed_by_host",
+                ensure_capacity(actor["key"])
+
+                # Disambiguate identical guest display names
+                new_seat = self._seat_from_actor(
+                    actor,
+                    seat_id=f"seat-{len(data['seats'])}-{secrets.token_hex(2)}",
+                    bankroll=data["startingBankroll"],
+                    guest_name=guest_name,
+                    utc_offset=utc_offset,
                 )
-            if len(data["seats"]) >= data["capacity"]:
-                raise Rejected("This lobby is full.", code="LOBBY_FULL", status=409)
+                taken = {s["displayName"].lower() for s in data["seats"]}
+                if actor["user"] is None and new_seat["displayName"].lower() in taken:
+                    base = new_seat["displayName"]
+                    suffix = 2
+                    while f"{base} {suffix}".lower() in taken:
+                        suffix += 1
+                    new_seat["displayName"] = f"{base} {suffix}"[:24]
+                    new_seat["name"] = "".join(new_seat["displayName"].lower().split())
 
-            ensure_capacity(actor["key"])
+                data["seats"].append(new_seat)
+                if isinstance(data.get("removed"), dict):
+                    data["removed"].pop(actor["key"], None)
+                data["revision"] += 1
+                row.payload = data
+                row.updated_at = utcnow()
+                db.session.commit()
+                publish_data = data
+                view = self.view(data, actor["key"])
 
-            # Disambiguate identical guest display names
-            new_seat = self._seat_from_actor(
-                actor,
-                seat_id=f"seat-{len(data['seats'])}-{secrets.token_hex(2)}",
-                bankroll=data["startingBankroll"],
-                guest_name=guest_name,
-                utc_offset=utc_offset,
-            )
-            taken = {s["displayName"].lower() for s in data["seats"]}
-            if actor["user"] is None and new_seat["displayName"].lower() in taken:
-                base = new_seat["displayName"]
-                suffix = 2
-                while f"{base} {suffix}".lower() in taken:
-                    suffix += 1
-                new_seat["displayName"] = f"{base} {suffix}"[:24]
-                new_seat["name"] = "".join(new_seat["displayName"].lower().split())
-
-            data["seats"].append(new_seat)
-            if isinstance(data.get("removed"), dict):
-                data["removed"].pop(actor["key"], None)
-            data["revision"] += 1
-            row.payload = data
-            row.updated_at = utcnow()
-            db.session.commit()
-            self.publish(data)
-            return self.view(data, actor["key"])
+        if disconnected_guest is not None:
+            self.disconnect_from_room(disconnected_guest[0], disconnected_guest[1], reason="signed_in")
+        if publish_data is not None:
+            self.publish(publish_data)
+        return view
 
     def transfer_guest_lobbies(self, actor: dict, guest_key: str) -> None:
         """Upgrade waiting lobby seats from a guest browser key to the signed-in account.
@@ -1152,7 +1186,11 @@ class BlackjackRuntime:
             seat["bankroll"] = engine.round_money(seat["bankroll"] + amount)
             if was_broke:
                 seat["reboughtThisRound"] = True
-            if data["phase"] == "betting":
+            if (
+                data["phase"] == "betting"
+                and not seat.get("betLocked")
+                and seat["bet"] < engine.MIN_BET
+            ):
                 seat["bet"] = engine.floor_to_min_bet(min(50, seat["bankroll"]))
             data["revision"] += 1
             return data, None

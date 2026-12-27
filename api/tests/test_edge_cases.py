@@ -284,3 +284,113 @@ def test_comeback_rebuy_from_settled_phase_and_cleared_after_round(app_ctx):
     stats4 = c4.get("/api/blackjack/stats", headers=h4).get_json()["statistics"]
     unlocked4 = {a["id"] for a in stats4["achievements"] if a["unlocked"]}
     assert "comeback_rebuy" not in unlocked4
+
+
+def test_rebuy_during_betting_preserves_locked_and_existing_wagers(app_ctx):
+    import copy
+
+    app, _, _ = app_ctx
+    alice_client, alice_headers = make_client(app, user_id=1)
+    bob_client, bob_headers = make_client(app, user_id=2)
+
+    lobby = alice_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 3, "bankroll": 500},
+        headers=alice_headers,
+    ).get_json()["room"]
+    code = lobby["code"]
+    bob_client.post("/api/blackjack/lobbies/join", json={"code": code}, headers=bob_headers)
+    alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "start", "fillBots": False},
+        headers=alice_headers,
+    )
+
+    # Give Alice $150 bankroll, clear bet, bet $5, and lock it while Bob has not locked yet
+    row = db.session.get(Room, code)
+    data = copy.deepcopy(row.payload)
+    data["seats"][0]["bankroll"] = 150.0
+    data["seats"][0]["bet"] = 5.0
+    row.payload = data
+    db.session.commit()
+
+    lock_resp = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "lock_bet"},
+        headers=alice_headers,
+    )
+    assert lock_resp.status_code == 200
+    locked_room = lock_resp.get_json()["room"]
+    assert locked_room["phase"] == "betting"
+    assert locked_room["seats"][0]["bet"] == 5.0
+    assert locked_room["seats"][0]["betLocked"] is True
+
+    # Rebuying while locked at $5 must NOT overwrite the locked wager to $50
+    rebuy_5 = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "rebuy", "amount": 1000},
+        headers=alice_headers,
+    )
+    assert rebuy_5.status_code == 200
+    after_rebuy_5 = rebuy_5.get_json()["room"]
+    assert after_rebuy_5["phase"] == "betting"
+    assert after_rebuy_5["seats"][0]["bankroll"] == 1150.0
+    assert after_rebuy_5["seats"][0]["bet"] == 5.0
+    assert after_rebuy_5["seats"][0]["betLocked"] is True
+
+    # Same check for a locked $100 wager (must NOT be shrunk to $50)
+    row = db.session.get(Room, code)
+    data = copy.deepcopy(row.payload)
+    data["seats"][0]["bankroll"] = 150.0
+    data["seats"][0]["bet"] = 100.0
+    data["seats"][0]["betLocked"] = True
+    row.payload = data
+    db.session.commit()
+
+    rebuy_100 = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "rebuy", "amount": 1000},
+        headers=alice_headers,
+    )
+    assert rebuy_100.status_code == 200
+    after_rebuy_100 = rebuy_100.get_json()["room"]
+    assert after_rebuy_100["seats"][0]["bankroll"] == 1150.0
+    assert after_rebuy_100["seats"][0]["bet"] == 100.0
+    assert after_rebuy_100["seats"][0]["betLocked"] is True
+
+    # Unlocked player with existing $25 wager preserves $25 on rebuy
+    row = db.session.get(Room, code)
+    data = copy.deepcopy(row.payload)
+    data["seats"][1]["bankroll"] = 100.0
+    data["seats"][1]["bet"] = 25.0
+    data["seats"][1]["betLocked"] = False
+    row.payload = data
+    db.session.commit()
+
+    bob_rebuy_25 = bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "rebuy", "amount": 500},
+        headers=bob_headers,
+    )
+    assert bob_rebuy_25.status_code == 200
+    assert bob_rebuy_25.get_json()["room"]["seats"][1]["bet"] == 25.0
+    assert bob_rebuy_25.get_json()["room"]["seats"][1]["bankroll"] == 600.0
+
+    # Unlocked broke player (bet < MIN_BET) still gets defaulted to $50 on rebuy
+    row = db.session.get(Room, code)
+    data = copy.deepcopy(row.payload)
+    data["seats"][1]["bankroll"] = 0.0
+    data["seats"][1]["bet"] = 0.0
+    data["seats"][1]["betLocked"] = False
+    row.payload = data
+    db.session.commit()
+
+    bob_rebuy_broke = bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "rebuy", "amount": 1000},
+        headers=bob_headers,
+    )
+    assert bob_rebuy_broke.status_code == 200
+    assert bob_rebuy_broke.get_json()["room"]["seats"][1]["bankroll"] == 1000.0
+    assert bob_rebuy_broke.get_json()["room"]["seats"][1]["bet"] == 50.0
+    assert bob_rebuy_broke.get_json()["room"]["seats"][1]["betLocked"] is False

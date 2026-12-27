@@ -306,8 +306,96 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     socket_hits: dict[str, deque[float]] = {}
     socket_actors: dict[str, str] = {}
     active_sockets: set[str] = set()
+    pending_eio_connects = 0
+    pending_eio_env_key = "_blackjack_pending_eio_slot"
     app.extensions["blackjack_http_hits"] = http_hits
     app.extensions["blackjack_active_sockets"] = active_sockets
+
+    def _eio_has_connected_namespace(eio_sid: str) -> bool:
+        manager = socketio.server.manager
+        for ns in list(manager.get_namespaces()):
+            ns_sid = manager.sid_from_eio_sid(eio_sid, ns)
+            if ns_sid is not None and manager.is_connected(ns_sid, ns):
+                return True
+        return False
+
+    def _close_eio_session(eio_sid: str) -> None:
+        eio = socketio.server.eio
+        sock = eio.sockets.get(eio_sid)
+        if sock is None:
+            return
+        try:
+            sock.close(wait=False, reason=eio.reason.SERVER_DISCONNECT)
+        except Exception:
+            pass
+        eio.sockets.pop(eio_sid, None)
+        socketio.server.environ.pop(eio_sid, None)
+
+    eio_server = socketio.server.eio
+    orig_eio_handle_connect = eio_server._handle_connect
+    orig_sio_handle_eio_connect = socketio.server._handle_eio_connect
+    orig_sio_handle_connect = socketio.server._handle_connect
+
+    def _release_pending_eio_slot(environ: dict) -> None:
+        nonlocal pending_eio_connects
+        token = environ.pop(pending_eio_env_key, None)
+        if token is not None:
+            with rate_lock:
+                if token[0]:
+                    token[0] = False
+                    pending_eio_connects = max(0, pending_eio_connects - 1)
+
+    def _capped_eio_handle_connect(environ, start_response, transport, jsonp_index=None):
+        nonlocal pending_eio_connects
+        max_conns = app.config["BLACKJACK_MAX_SOCKET_CONNECTIONS"]
+        with rate_lock:
+            open_eio = sum(
+                1
+                for sock in list(eio_server.sockets.values())
+                if not getattr(sock, "closed", False)
+            )
+            if open_eio + pending_eio_connects >= max_conns:
+                return {
+                    "status": "503 SERVICE UNAVAILABLE",
+                    "headers": [("Content-Type", "application/json")],
+                    "response": json.dumps(
+                        {
+                            "code": "SOCKET_LIMIT_REACHED",
+                            "message": "The table server is busy. Please try again.",
+                        }
+                    ).encode("utf-8"),
+                }
+            pending_eio_connects += 1
+        token = [True]
+        environ[pending_eio_env_key] = token
+        try:
+            return orig_eio_handle_connect(
+                environ, start_response, transport, jsonp_index=jsonp_index
+            )
+        finally:
+            if token[0]:
+                with rate_lock:
+                    if token[0]:
+                        token[0] = False
+                        pending_eio_connects = max(0, pending_eio_connects - 1)
+                environ.pop(pending_eio_env_key, None)
+
+    def _wrapped_sio_handle_eio_connect(eio_sid, environ):
+        _release_pending_eio_slot(environ)
+        return orig_sio_handle_eio_connect(eio_sid, environ)
+
+    def _wrapped_sio_handle_connect(eio_sid, namespace, data):
+        if eio_sid not in socketio.server.environ:
+            return None
+        result = orig_sio_handle_connect(eio_sid, namespace, data)
+        if not _eio_has_connected_namespace(eio_sid):
+            _close_eio_session(eio_sid)
+        return result
+
+    eio_server._handle_connect = _capped_eio_handle_connect
+    eio_server.on("connect", _wrapped_sio_handle_eio_connect)
+    socketio.server._handle_eio_connect = _wrapped_sio_handle_eio_connect
+    socketio.server._handle_connect = _wrapped_sio_handle_connect
 
     def _check_http_rate() -> None:
         if not app.config.get("RATE_LIMIT_ENABLED", not app.config.get("TESTING")):
@@ -368,7 +456,10 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             "guest_key": guest_key,
             "user": user,
         }
-        if transfer_lobbies and user is not None:
+        if user is None:
+            if "guest_lobbies_claimed" in session:
+                session.pop("guest_lobbies_claimed", None)
+        elif transfer_lobbies:
             claimed = session.get("guest_lobbies_claimed")
             if claimed != f"{user.id}:{guest_key}":
                 runtime.transfer_guest_lobbies(actor, guest_key)
@@ -521,6 +612,8 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def create_lobby():
         require_csrf_and_origin()
         actor = resolve_actor(transfer_lobbies=True)
+        if actor["user"] is None and "guest_lobbies_claimed" in session:
+            session.pop("guest_lobbies_claimed", None)
         body = _json_object()
         utc_offset = _parse_utc_offset()
         view = runtime.create_lobby(
@@ -537,6 +630,8 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def join_lobby():
         require_csrf_and_origin()
         actor = resolve_actor(transfer_lobbies=True)
+        if actor["user"] is None and "guest_lobbies_claimed" in session:
+            session.pop("guest_lobbies_claimed", None)
         body = _json_object()
         code = body.get("code", "")
         if not isinstance(code, str):
@@ -661,10 +756,11 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             db.session.rollback()
             return jsonify({"error": "Deletion failed; retry"}), 503
 
-    # --- Socket.IO Events (/blackjack namespace) ---
+    # --- Socket.IO Events (/blackjack namespace; reject default / namespace) ---
 
     def _drop_current_socket() -> None:
         sid = request.sid
+        eio_sid = socketio.server.manager.eio_sid_from_sid(sid, NAMESPACE)
         with rate_lock:
             active_sockets.discard(sid)
             socket_hits.pop(sid, None)
@@ -674,6 +770,12 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             disconnect(sid=sid, namespace=NAMESPACE)
         except Exception:
             pass
+        if eio_sid and not _eio_has_connected_namespace(eio_sid):
+            _close_eio_session(eio_sid)
+
+    @socketio.on("connect", namespace="/")
+    def on_default_connect(_auth=None):
+        return False
 
     def _resolve_socket_actor(*, transfer_lobbies: bool = False) -> dict:
         provider = current_app.extensions.get("accounts")
