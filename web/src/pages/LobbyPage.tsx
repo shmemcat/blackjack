@@ -9,6 +9,7 @@ import {
   BlackjackApiError,
   connectBlackjackSocket,
   fetchRoomState,
+  invalidateBlackjackSession,
   joinOnlineLobby,
   sendRoomCommand,
   type ServerRoomView,
@@ -80,7 +81,8 @@ export function LobbyPage() {
   const upperCode = code.toUpperCase();
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, sfxVolume, sfxMuted, refreshSavedGames } = useApp();
+  const { user, sfxVolume, sfxMuted, refreshAccount, refreshSavedGames } =
+    useApp();
 
   const navState =
     (location.state as { room?: ServerRoomView; guestName?: string } | null) ??
@@ -94,11 +96,13 @@ export function LobbyPage() {
   const [removedByHost, setRemovedByHost] = useState(false);
   const [busy, setBusy] = useState(false);
   const [preferBots, setPreferBots] = useState(false);
+  const leavingRef = useRef(false);
 
   // Load or join the lobby on mount and when signed-in identity changes
   useEffect(() => {
     if (!upperCode) return;
     let active = true;
+    leavingRef.current = false;
 
     async function loadOrJoin() {
       setLoading((prev) => prev && !room);
@@ -176,6 +180,7 @@ export function LobbyPage() {
     if (!upperCode || !room || room.status !== "lobby" || room.closed) return;
     let alive = true;
     let removed = false;
+    let signedInRecoveryInFlight = false;
     let socketConnected = false;
     let socketLive = false;
     let reconnectTimer: number | undefined;
@@ -190,17 +195,93 @@ export function LobbyPage() {
 
     const handleRemoved = (reason?: string | null) => {
       if (!alive || removed) return;
+
+      if (reason === "signed_in") {
+        socketLive = false;
+        socketConnected = false;
+        if (reconnectTimer !== undefined) {
+          window.clearTimeout(reconnectTimer);
+          reconnectTimer = undefined;
+        }
+        socket.disconnect();
+        invalidateBlackjackSession();
+        if (signedInRecoveryInFlight) return;
+        signedInRecoveryInFlight = true;
+        void (async () => {
+          try {
+            await refreshAccount();
+          } catch {
+            // Continue verifying room state even if account refresh fails
+          }
+          if (!alive || removed) {
+            signedInRecoveryInFlight = false;
+            return;
+          }
+          try {
+            const fetched = await fetchRoomState(upperCode);
+            if (!alive || removed) return;
+            acceptRoom(fetched);
+            if (fetched.status === "lobby" && !fetched.closed) {
+              if (!socket.connected) {
+                socket.connect();
+              } else {
+                joinRoom();
+              }
+            }
+          } catch (err) {
+            if (!alive || removed) return;
+            if (
+              err instanceof BlackjackApiError &&
+              (err.code === "NOT_SEATED" || err.code === "ACCOUNT_DELETED")
+            ) {
+              handleRemoved(
+                err.code === "ACCOUNT_DELETED"
+                  ? "account_deleted"
+                  : err.reason === "signed_in"
+                    ? undefined
+                    : err.reason,
+              );
+            } else {
+              removed = true;
+              setError(
+                err instanceof Error
+                  ? err.message
+                  : "Could not refresh this lobby after signing in.",
+              );
+              setRoom(null);
+              void refreshSavedGames();
+            }
+          } finally {
+            signedInRecoveryInFlight = false;
+          }
+        })();
+        return;
+      }
+
       removed = true;
       socketLive = false;
+      socketConnected = false;
+      if (reconnectTimer !== undefined) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
       socket.disconnect();
+
+      if (reason === "left" && leavingRef.current) {
+        return;
+      }
+
       if (reason === "removed_by_host") {
         setRemovedByHost(true);
         setError("The host removed you from this lobby.");
-        setRoom(null);
       } else if (reason === "account_deleted") {
         setError("This account has been deleted.");
-        setRoom(null);
+      } else if (reason === "left") {
+        setError("You left this lobby.");
+      } else {
+        setError("You are no longer seated in this lobby.");
       }
+      setRoom(null);
       void refreshSavedGames();
     };
 
@@ -211,7 +292,7 @@ export function LobbyPage() {
         const fetched = await fetchRoomState(upperCode);
         acceptRoom(fetched);
       } catch (err) {
-        if (!alive || removed) return;
+        if (!alive || removed || signedInRecoveryInFlight) return;
         if (
           err instanceof BlackjackApiError &&
           (err.code === "NOT_SEATED" || err.code === "ACCOUNT_DELETED")
@@ -226,7 +307,7 @@ export function LobbyPage() {
     };
 
     const pollInterval = window.setInterval(() => {
-      if (!socketLive && !removed) {
+      if (!socketLive && !removed && !signedInRecoveryInFlight) {
         void pollLobby();
       }
     }, 3000);
@@ -248,7 +329,7 @@ export function LobbyPage() {
           code?: string;
           reason?: string;
         }) => {
-          if (!alive || removed) return;
+          if (!alive || removed || signedInRecoveryInFlight) return;
           if (ack?.room) {
             socketLive = true;
             acceptRoom(ack.room);
@@ -281,10 +362,16 @@ export function LobbyPage() {
     socket.on("connect_error", () => {
       socketConnected = false;
       socketLive = false;
-      if (alive && !removed && !socket.active && reconnectTimer === undefined) {
+      if (
+        alive &&
+        !removed &&
+        !signedInRecoveryInFlight &&
+        !socket.active &&
+        reconnectTimer === undefined
+      ) {
         reconnectTimer = window.setTimeout(() => {
           reconnectTimer = undefined;
-          if (alive && !removed) socket.connect();
+          if (alive && !removed && !signedInRecoveryInFlight) socket.connect();
         }, 2000);
       }
     });
@@ -305,14 +392,14 @@ export function LobbyPage() {
 
     const stopWake = resumeOnWake(
       () => {
-        if (!alive || removed) return;
+        if (!alive || removed || signedInRecoveryInFlight) return;
         socketLive = false;
         socket.disconnect();
         socket.connect();
         void pollLobby();
       },
       () => {
-        if (!alive || removed) return;
+        if (!alive || removed || signedInRecoveryInFlight) return;
         if (socketConnected && socket.connected) joinRoom();
         else socket.connect();
         void pollLobby();
@@ -330,7 +417,7 @@ export function LobbyPage() {
       socket.removeAllListeners();
       socket.disconnect();
     };
-  }, [upperCode, room?.status, room?.closed, refreshSavedGames]);
+  }, [upperCode, room?.status, room?.closed, refreshAccount, refreshSavedGames]);
 
   // Play join chime when a new human player joins this lobby
   const humanCount = room ? room.seats.filter((s) => !s.isBot).length : 0;
@@ -402,6 +489,9 @@ export function LobbyPage() {
     if (!room || busy) return;
     setBusy(true);
     setError("");
+    if (!closeAll) {
+      leavingRef.current = true;
+    }
     try {
       await sendRoomCommand(room.code, {
         action: closeAll ? "close" : "leave",
@@ -411,6 +501,36 @@ export function LobbyPage() {
       await refreshSavedGames();
       navigate("/play");
     } catch (err) {
+      if (
+        !closeAll &&
+        err instanceof BlackjackApiError &&
+        err.code === "NOT_SEATED" &&
+        err.reason === "left"
+      ) {
+        await refreshSavedGames();
+        navigate("/play");
+        return;
+      }
+      leavingRef.current = false;
+      if (
+        err instanceof BlackjackApiError &&
+        (err.code === "NOT_SEATED" || err.code === "ACCOUNT_DELETED")
+      ) {
+        if (
+          err.code === "ACCOUNT_DELETED" ||
+          err.reason === "account_deleted"
+        ) {
+          setError("This account has been deleted.");
+        } else if (err.reason === "removed_by_host") {
+          setRemovedByHost(true);
+          setError("The host removed you from this lobby.");
+        } else {
+          setError("You are no longer seated in this lobby.");
+        }
+        setRoom(null);
+        void refreshSavedGames();
+        return;
+      }
       setError(
         err instanceof Error ? err.message : "Could not update the lobby.",
       );
