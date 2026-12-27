@@ -15,10 +15,19 @@
   width: 100%;
 }
 
+@media (min-width: 769px) {
+  .practice-top-bar[data-strategy-button="true"] {
+    grid-template-columns: 84px minmax(0, 1fr) 84px;
+  }
+}
+
 .practice-menu-anchor {
   position: relative;
   grid-column: 3;
   justify-self: end;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .practice-menu-anchor[data-popover-open="true"] {
@@ -261,13 +270,21 @@
   .streak-progress-header {
     grid-column: 1;
     grid-row: 1;
+    min-width: 0;
     align-items: center;
+    gap: 8px;
+  }
+
+  .streak-count-label,
+  .streak-best-label {
+    white-space: nowrap;
   }
 
   .practice-menu-anchor {
     grid-column: 2;
     grid-row: 1;
     align-self: center;
+    gap: 6px;
   }
 
   .streak-track-shell {
