@@ -45,16 +45,21 @@
   font-variant-numeric: lining-nums tabular-nums;
 }
 
-.streak-count-label {
+.streak-count-label,
+.streak-best-label {
   font-weight: 600;
   color: var(--muted);
 }
 
-.streak-count-val {
+.streak-count-val,
+.streak-best-label strong {
   margin-left: 4px;
   font-family: var(--font-display);
   font-size: 17px;
   font-weight: 700;
+}
+
+.streak-count-val {
   color: color-mix(in srgb, var(--success) 75%, var(--text));
 }
 
@@ -62,14 +67,8 @@
   color: var(--success);
 }
 
-.streak-best-label {
-  font-size: 12.5px;
-  color: var(--muted);
-}
-
 .streak-best-label strong {
   color: var(--text);
-  font-weight: 700;
 }
 
 .streak-track-shell {
@@ -239,36 +238,187 @@
 }
 
 @media (max-width: 768px) {
+  .practice-arena {
+    gap: 0;
+    justify-content: space-between;
+  }
+
   .practice-top-bar {
+    flex: 0 0 auto;
     grid-template-columns: minmax(0, 1fr) auto;
-    gap: 12px;
+    grid-template-rows: auto auto;
+    align-items: center;
+    row-gap: 14px;
+    column-gap: 12px;
+    padding: 10px 0 14px;
+    border-bottom: 1px solid var(--line);
   }
 
   .streak-progress-wrap {
+    display: contents;
+  }
+
+  .streak-progress-header {
     grid-column: 1;
-    justify-self: stretch;
-    width: 100%;
-    gap: 6px;
+    grid-row: 1;
+    align-items: center;
   }
 
   .practice-menu-anchor {
     grid-column: 2;
-    align-self: start;
+    grid-row: 1;
+    align-self: center;
+  }
+
+  .streak-track-shell {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    width: 100%;
+    padding-inline: 12px;
+    box-sizing: border-box;
+  }
+
+  .streak-milestones {
+    inset: 0 12px;
   }
 
   .streak-node {
-    width: 22px;
-    height: 22px;
-    font-size: 9px;
+    width: 24px;
+    height: 24px;
+    font-size: 9.5px;
   }
 
   .streak-node svg {
-    width: 11px;
-    height: 11px;
+    width: 12px;
+    height: 12px;
+  }
+
+  .practice-dealer-zone {
+    flex: 0 0 auto;
+    height: auto;
+    padding: 14px 0 6px;
+    gap: 12px;
+  }
+
+  .practice-dealer-zone .seat-pill {
+    height: 28px;
+    min-height: 28px;
+    padding: 0 12px;
+    background: var(--surface);
+    font-size: 11px;
+  }
+
+  .practice-dealer-zone .score-pill {
+    height: 28px;
+    min-height: 28px;
+    padding: 2px 11px;
+    font-size: 12px;
+  }
+
+  .practice-dealer-zone .card-fan {
+    height: 112px;
+    min-height: 112px;
+  }
+
+  .practice-dealer-zone .playing-card-lg {
+    width: 80px;
+    height: 112px;
+    border-radius: 9px;
+  }
+
+  .practice-dealer-zone .playing-card-lg .playing-card-rank {
+    font-size: 16px;
+  }
+
+  .practice-dealer-zone .playing-card-lg .playing-card-corner-suit {
+    width: 10.5px;
+    height: 10.5px;
+  }
+
+  .practice-dealer-zone .playing-card-lg .playing-card-center-suit {
+    width: 28px;
+    height: 28px;
+  }
+
+  .practice-arc {
+    flex: 0 0 auto;
+    height: auto;
+    min-height: 48px;
+    padding: 8px 6px;
+  }
+
+  .practice-feedback {
+    font-size: 15px;
+    line-height: 1.4;
+  }
+
+  .practice-player-zone {
+    flex: 1;
+    min-height: 0;
+    justify-content: center;
+    gap: 14px;
+    padding-bottom: 12px;
+  }
+
+  .practice-player-zone .card-fan {
+    min-height: 132px;
+  }
+
+  .practice-player-zone .playing-card-lg {
+    width: 94px;
+    height: 132px;
+    border-radius: 10px;
+  }
+
+  .practice-player-zone .playing-card-lg .playing-card-rank {
+    font-size: 18px;
+  }
+
+  .practice-player-zone .playing-card-lg .playing-card-corner-suit {
+    width: 12px;
+    height: 12px;
+  }
+
+  .practice-player-zone .playing-card-lg .playing-card-center-suit {
+    width: 34px;
+    height: 34px;
+  }
+
+  .practice-player-zone .score-pill {
+    height: 28px;
+    min-height: 28px;
+    padding: 2px 13px;
+    font-size: 13px;
   }
 
   .practice-dock-next {
     grid-template-columns: 1fr;
+  }
+
+  @media (max-height: 740px) {
+    .practice-top-bar {
+      row-gap: 10px;
+      padding: 6px 0 10px;
+    }
+
+    .practice-dealer-zone .card-fan {
+      height: 92px;
+      min-height: 92px;
+    }
+
+    .practice-dealer-zone .playing-card-lg {
+      width: 66px;
+      height: 92px;
+    }
+
+    .practice-player-zone .card-fan {
+      min-height: 108px;
+    }
+
+    .practice-player-zone .playing-card-lg {
+      width: 77px;
+      height: 108px;
+    }
   }
 }
 

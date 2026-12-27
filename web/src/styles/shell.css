@@ -441,15 +441,20 @@
 }
 
 .gear-btn {
-  width: 34px;
-  height: 34px;
-  display: inline-flex;
+  width: 26px;
+  height: 26px;
+  display: flex;
   align-items: center;
   justify-content: center;
+  padding: 0;
   border: 1px solid var(--line);
-  border-radius: 50%;
+  border-radius: 14px;
   background: var(--soft);
   color: var(--muted);
+  font-size: 0.875rem;
+  line-height: 1;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   transition:
     transform 0.15s ease,
     color 0.15s ease,
@@ -457,8 +462,10 @@
 }
 
 .gear-btn svg {
-  width: 15px;
-  height: 15px;
+  display: block;
+  width: 1em;
+  height: 1em;
+  flex-shrink: 0;
 }
 
 .gear-btn:is(:hover, :focus-visible) {
@@ -546,14 +553,14 @@
     min-height: 0;
     overflow: clip;
     margin: 0;
-    padding: 6px 18px max(10px, env(safe-area-inset-bottom));
+    padding: 20px 20px max(14px, env(safe-area-inset-bottom));
     border-radius: 0;
     box-shadow: none;
   }
 
   .site-frame:has(.table-page) .site-nav {
-    flex: 0 0 42px;
-    min-height: 42px;
+    flex: 0 0 44px;
+    min-height: 44px;
   }
 
   .site-frame.site-home {
