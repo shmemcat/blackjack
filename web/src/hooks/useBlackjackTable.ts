@@ -254,11 +254,19 @@ export function useBlackjackTable({
   const prevIsMyTurnRef = useRef<boolean>(false);
 
   const applyServerView = useCallback((view: ServerRoomView) => {
+    activeCodeRef.current = view.code;
     setActiveCode(view.code);
     if (view.mySeatId) {
       setMySeatId(view.mySeatId);
     } else if (view.seats[0]) {
       setMySeatId(view.seats[0].id);
+    }
+    const nextState = serverViewToTableState(view);
+    if (
+      stateRef.current.roomCode !== view.code ||
+      stateRef.current.revision <= view.revision
+    ) {
+      stateRef.current = nextState;
     }
     setState((prev) => {
       if (
@@ -267,7 +275,7 @@ export function useBlackjackTable({
       ) {
         return prev;
       }
-      return serverViewToTableState(view);
+      return nextState;
     });
     setLoading(false);
     setLoadError("");
@@ -525,9 +533,9 @@ export function useBlackjackTable({
 
   // Authoritative server command sender with automatic 409 STALE_STATE reconciliation
   const sendCommand = useCallback(
-    async (action: string, extra: Record<string, unknown> = {}) => {
+    async (action: string, extra: Record<string, unknown> = {}): Promise<boolean> => {
       const code = activeCodeRef.current;
-      if (!code) return;
+      if (!code) return false;
       const cur = stateRef.current;
       const token = cur.actionTokens?.[action];
       try {
@@ -538,10 +546,11 @@ export function useBlackjackTable({
           ...extra,
         });
         applyServerView(updated);
+        return true;
       } catch (err) {
         if (err instanceof BlackjackApiError && err.state) {
           applyServerView(err.state);
-          return;
+          return false;
         }
         if (err instanceof Error) {
           pushToast({
@@ -550,6 +559,7 @@ export function useBlackjackTable({
             icon: "triangle-exclamation",
           });
         }
+        return false;
       }
     },
     [applyServerView, pushToast],
@@ -855,21 +865,23 @@ export function useBlackjackTable({
   );
 
   const nextRound = useCallback(
-    (autoRebet = false) => {
-      void sendCommand("next_round", { autoRebet });
+    (autoRebet = false): Promise<boolean> => {
+      return sendCommand("next_round", { autoRebet });
     },
     [sendCommand],
   );
 
   const rebuy = useCallback(
-    (amount = startingBankroll || 1000) => {
-      void sendCommand("rebuy", { amount }).then(() => {
+    async (amount = startingBankroll || 1000): Promise<boolean> => {
+      const ok = await sendCommand("rebuy", { amount });
+      if (ok) {
         pushToast({
           title: "Bankroll topped up",
           message: `Added $${amount.toLocaleString()} to your parlor stack.`,
           icon: "coins",
         });
-      });
+      }
+      return ok;
     },
     [sendCommand, startingBankroll, pushToast],
   );

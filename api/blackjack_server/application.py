@@ -13,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from flask import Flask, current_app, jsonify, request, session
-from flask_socketio import SocketIO, disconnect
+from flask_socketio import ConnectionRefusedError as SocketConnectionRefusedError, SocketIO, disconnect
 from sqlalchemy.engine import make_url
 from werkzeug.middleware.proxy_fix import ProxyFix
 
@@ -42,6 +42,7 @@ HTTP_RATE_WINDOW = 60.0
 HTTP_RATE_MAX_IPS = 2048
 SOCKET_RATE_LIMIT = 100
 SOCKET_RATE_WINDOW = 10.0
+MAX_SOCKET_CONNECTIONS = int(os.environ.get("BLACKJACK_MAX_SOCKET_CONNECTIONS", "96"))
 MAX_REQUEST_BYTES = 32768
 
 
@@ -134,6 +135,35 @@ def _validate_trusted_proxy_hops(raw) -> int:
     return hops
 
 
+def _validate_max_socket_connections(raw) -> int:
+    if type(raw) is bool:
+        raise ValueError("BLACKJACK_MAX_SOCKET_CONNECTIONS must be a positive integer.")
+    if type(raw) is int:
+        value = raw
+    elif isinstance(raw, str):
+        stripped = raw.strip()
+        if not re.fullmatch(r"[0-9]+", stripped):
+            raise ValueError("BLACKJACK_MAX_SOCKET_CONNECTIONS must be a positive integer.")
+        value = int(stripped)
+    else:
+        raise ValueError("BLACKJACK_MAX_SOCKET_CONNECTIONS must be a positive integer.")
+    if value < 1:
+        raise ValueError("BLACKJACK_MAX_SOCKET_CONNECTIONS must be a positive integer.")
+    return value
+
+
+def _json_object(*, allow_empty: bool = True) -> dict:
+    raw = request.get_data(as_text=True)
+    if not raw or not raw.strip():
+        if allow_empty:
+            return {}
+        raise Rejected("Request body must be a JSON object.", code="INVALID_PAYLOAD", status=400)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        raise Rejected("Request body must be a JSON object.", code="INVALID_PAYLOAD", status=400)
+    return body
+
+
 def _ensure_game_session() -> tuple[str, str]:
     guest_key = session.get("guest")
     if not isinstance(guest_key, str) or not guest_key.startswith("guest:"):
@@ -214,6 +244,13 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     )
     proxy_hops = _validate_trusted_proxy_hops(raw_proxy_hops)
 
+    raw_max_sockets = (
+        override.pop("BLACKJACK_MAX_SOCKET_CONNECTIONS")
+        if "BLACKJACK_MAX_SOCKET_CONNECTIONS" in override
+        else os.environ.get("BLACKJACK_MAX_SOCKET_CONNECTIONS", str(MAX_SOCKET_CONNECTIONS))
+    )
+    max_socket_connections = _validate_max_socket_connections(raw_max_sockets)
+
     app.config.update(
         SECRET_KEY=secret_key,
         SQLALCHEMY_DATABASE_URI=db_url,
@@ -224,6 +261,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         SESSION_COOKIE_SECURE=secure_cookie,
         MAX_CONTENT_LENGTH=MAX_REQUEST_BYTES,
         TRUSTED_PROXY_HOPS=proxy_hops,
+        BLACKJACK_MAX_SOCKET_CONNECTIONS=max_socket_connections,
         CARDS_PUBLIC_URL=public_url,
         CARDS_COOKIE_SECURE=urlsplit(public_url).scheme == "https",
         CARDS_COOKIE_NAME=os.environ.get("CARDS_COOKIE_NAME"),
@@ -262,12 +300,14 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     app.extensions["blackjack_runtime"] = runtime
     app.extensions["blackjack_socketio"] = socketio
 
-    # Per-IP HTTP mutation rate limiter, per-SID socket rate limiter & socket actor map
+    # Per-IP HTTP mutation rate limiter, per-SID socket rate limiter, active cap & socket actor map
     rate_lock = threading.Lock()
     http_hits: dict[str, deque[float]] = {}
     socket_hits: dict[str, deque[float]] = {}
     socket_actors: dict[str, str] = {}
+    active_sockets: set[str] = set()
     app.extensions["blackjack_http_hits"] = http_hits
+    app.extensions["blackjack_active_sockets"] = active_sockets
 
     def _check_http_rate() -> None:
         if not app.config.get("RATE_LIMIT_ENABLED", not app.config.get("TESTING")):
@@ -467,7 +507,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def create_solo():
         require_csrf_and_origin()
         actor = resolve_actor(transfer_lobbies=True)
-        body = request.get_json(silent=True) or {}
+        body = _json_object()
         utc_offset = _parse_utc_offset()
         view = runtime.create_solo(
             actor,
@@ -481,7 +521,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def create_lobby():
         require_csrf_and_origin()
         actor = resolve_actor(transfer_lobbies=True)
-        body = request.get_json(silent=True) or {}
+        body = _json_object()
         utc_offset = _parse_utc_offset()
         view = runtime.create_lobby(
             actor,
@@ -497,11 +537,14 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def join_lobby():
         require_csrf_and_origin()
         actor = resolve_actor(transfer_lobbies=True)
-        body = request.get_json(silent=True) or {}
+        body = _json_object()
+        code = body.get("code", "")
+        if not isinstance(code, str):
+            raise Rejected("Invalid room code.", code="INVALID_PAYLOAD", status=400)
         utc_offset = _parse_utc_offset()
         view = runtime.join_lobby(
             actor,
-            body.get("code", ""),
+            code,
             guest_name=body.get("guestName"),
             utc_offset=utc_offset,
         )
@@ -517,7 +560,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def post_command(code: str):
         require_csrf_and_origin()
         actor = resolve_actor()
-        body = request.get_json(silent=True) or {}
+        body = _json_object()
         utc_offset = _parse_utc_offset() if "X-Blackjack-UTC-Offset" in request.headers else None
         view = runtime.command(actor, code, body, utc_offset=utc_offset)
         return jsonify({"room": view})
@@ -552,7 +595,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def post_practice_answer():
         require_csrf_and_origin()
         actor = require_signed_in()
-        body = request.get_json(silent=True) or {}
+        body = _json_object(allow_empty=False)
         category = body.get("category")
         correct = body.get("correct")
         if category not in ("hard", "soft", "pairs") or type(correct) is not bool:
@@ -566,7 +609,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def post_achievement():
         require_csrf_and_origin()
         actor = require_signed_in()
-        body = request.get_json(silent=True) or {}
+        body = _json_object(allow_empty=False)
         ach_id = body.get("id")
         expected_uid = body.get("userId")
         if expected_uid is not None and str(expected_uid) != str(actor["user"].id):
@@ -623,6 +666,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def _drop_current_socket() -> None:
         sid = request.sid
         with rate_lock:
+            active_sockets.discard(sid)
             socket_hits.pop(sid, None)
             socket_actors.pop(sid, None)
         runtime.unsubscribe(sid)
@@ -648,31 +692,50 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
 
     @socketio.on("connect", namespace=NAMESPACE)
     def on_connect(auth=None):
-        if not _check_origin(app, allow_missing=True):
-            return False
-        expected_csrf = session.get("csrf")
-        supplied_csrf = None
-        if isinstance(auth, dict):
-            supplied_csrf = auth.get("csrf_token")
-            if supplied_csrf is None:
-                supplied_csrf = auth.get("csrf")
-        if not app.config.get("TESTING") or supplied_csrf is not None:
-            if not _tokens_match(expected_csrf, supplied_csrf):
-                return False
+        sid = request.sid
+        with rate_lock:
+            if (
+                sid not in active_sockets
+                and len(active_sockets) >= app.config["BLACKJACK_MAX_SOCKET_CONNECTIONS"]
+            ):
+                raise SocketConnectionRefusedError("The table server is busy. Please try again.")
+            active_sockets.add(sid)
         try:
+            if not _check_origin(app, allow_missing=True):
+                with rate_lock:
+                    active_sockets.discard(sid)
+                return False
+            expected_csrf = session.get("csrf")
+            supplied_csrf = None
+            if isinstance(auth, dict):
+                supplied_csrf = auth.get("csrf_token")
+                if supplied_csrf is None:
+                    supplied_csrf = auth.get("csrf")
+            if not app.config.get("TESTING") or supplied_csrf is not None:
+                if not _tokens_match(expected_csrf, supplied_csrf):
+                    with rate_lock:
+                        active_sockets.discard(sid)
+                    return False
             provider = current_app.extensions.get("accounts")
             if provider is not None:
                 provider.refresh()
             actor = resolve_actor()
         except (AccountsUnavailable, Rejected):
+            with rate_lock:
+                active_sockets.discard(sid)
             return False
+        except BaseException:
+            with rate_lock:
+                active_sockets.discard(sid)
+            raise
         with rate_lock:
-            socket_actors[request.sid] = actor["key"]
+            socket_actors[sid] = actor["key"]
         return True
 
     @socketio.on("disconnect", namespace=NAMESPACE)
     def on_disconnect():
         with rate_lock:
+            active_sockets.discard(request.sid)
             socket_hits.pop(request.sid, None)
             socket_actors.pop(request.sid, None)
         runtime.unsubscribe(request.sid)

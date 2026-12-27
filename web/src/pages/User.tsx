@@ -405,7 +405,12 @@ export function User() {
     try {
       await signIn(usernameInput.trim(), passwordInput);
       setPasswordInput("");
-      if (returnTo && returnTo.startsWith("/")) {
+      if (
+        returnTo &&
+        returnTo.startsWith("/") &&
+        !returnTo.startsWith("//") &&
+        !returnTo.includes("\\")
+      ) {
         navigate(returnTo, { replace: true });
       }
     } catch (err) {

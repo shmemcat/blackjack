@@ -209,10 +209,18 @@ export function canSplitHand(seat: TableSeat, hand: PlayerHand): boolean {
   );
 }
 
+export function roundMoney(amount: number): number {
+  return Math.round(amount * 100) / 100;
+}
+
+export function insuranceCostForWager(wager: number): number {
+  return roundMoney(wager / 2);
+}
+
 export function canTakeInsurance(seat: TableSeat, state: TableState): boolean {
   if (state.phase !== "insurance") return false;
   if (seat.insuranceDecided || seat.hands.length === 0) return false;
-  const maxInsurance = Math.floor(seat.hands[0].wager / 2);
+  const maxInsurance = insuranceCostForWager(seat.hands[0].wager);
   return maxInsurance >= 1 && seat.bankroll >= maxInsurance;
 }
 
@@ -508,8 +516,8 @@ export function finishInitialDeal(state: TableState): TableState {
       (s) =>
         !s.isBot &&
         s.hands.length > 0 &&
-        Math.floor(s.hands[0].wager / 2) >= 1 &&
-        s.bankroll >= Math.floor(s.hands[0].wager / 2),
+        insuranceCostForWager(s.hands[0].wager) >= 1 &&
+        s.bankroll >= insuranceCostForWager(s.hands[0].wager),
     );
     if (anyHumanCanInsure) {
       return {
@@ -520,8 +528,8 @@ export function finishInitialDeal(state: TableState): TableState {
           const canInsure =
             !s.isBot &&
             s.hands.length > 0 &&
-            Math.floor(s.hands[0].wager / 2) >= 1 &&
-            s.bankroll >= Math.floor(s.hands[0].wager / 2);
+            insuranceCostForWager(s.hands[0].wager) >= 1 &&
+            s.bankroll >= insuranceCostForWager(s.hands[0].wager);
           return canInsure ? s : { ...s, insuranceDecided: true };
         }),
         statusMessage: "Dealer shows Ace — Insurance pays 2:1",
@@ -542,15 +550,19 @@ export function resolveInsuranceDecision(
 ): TableState {
   if (state.phase !== "insurance") return state;
 
+  let changed = false;
+  let placed = false;
   const seats = state.seats.map((seat) => {
     if (seat.id !== seatId || seat.insuranceDecided || seat.hands.length === 0) {
       return seat;
     }
-    const maxIns = Math.floor(seat.hands[0].wager / 2);
+    changed = true;
+    const maxIns = insuranceCostForWager(seat.hands[0].wager);
     if (take && maxIns >= 1 && seat.bankroll >= maxIns) {
+      placed = true;
       return {
         ...seat,
-        bankroll: Math.round((seat.bankroll - maxIns) * 100) / 100,
+        bankroll: roundMoney(seat.bankroll - maxIns),
         insuranceBet: maxIns,
         insuranceDecided: true,
       };
@@ -561,6 +573,8 @@ export function resolveInsuranceDecision(
       insuranceDecided: true,
     };
   });
+
+  if (!changed) return state;
 
   const allDecided = seats.every(
     (s) => s.hands.length === 0 || s.insuranceDecided,
@@ -573,7 +587,7 @@ export function resolveInsuranceDecision(
       id: nextEventId("ins"),
       kind: "insurance",
       seatId,
-      label: take ? "Insurance placed" : "Insurance declined",
+      label: placed ? "Insurance placed" : "Insurance declined",
       timestamp: Date.now(),
     },
   };
@@ -1031,11 +1045,11 @@ export function summarizeSeatSettlement(
   const handNet = seat.hands.reduce((sum, h) => sum + (h.net ?? 0), 0);
   const insuranceNet =
     seat.insuranceBet > 0
-      ? dealerEval.isBlackjack
-        ? seat.insuranceBet * 2
-        : -seat.insuranceBet
+      ? roundMoney(
+          dealerEval.isBlackjack ? seat.insuranceBet * 2 : -seat.insuranceBet,
+        )
       : 0;
-  const totalNet = Math.round((handNet + insuranceNet) * 100) / 100;
+  const totalNet = roundMoney(handNet + insuranceNet);
 
   const anyNatural = seat.hands.some((h) => h.outcome === "blackjack");
   const allBusted = seat.hands.every((h) => h.outcome === "bust");
@@ -1044,7 +1058,7 @@ export function summarizeSeatSettlement(
     seat.hands.length === 1 &&
     evaluateHand(seat.hands[0].cards, seat.hands[0].isSplit).isBlackjack;
   const insuranceSaved =
-    seat.insuranceBet > 0 && dealerEval.isBlackjack && totalNet === 0;
+    seat.insuranceBet > 0 && dealerEval.isBlackjack && Math.abs(totalNet) < 0.001;
 
   const status: SeatSettlementSummary["status"] =
     anyNatural && totalNet > 0 && !isEvenMoney

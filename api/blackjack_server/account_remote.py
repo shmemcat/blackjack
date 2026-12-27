@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-from flask import current_app, has_request_context, request
+from flask import current_app, g, has_request_context, request
 
 from .account_contracts import (
     AccountIdentity,
@@ -170,8 +170,15 @@ class RemoteAccounts:
             )
         return bool(request.cookies.get("cards_session"))
 
+    def _cache(self) -> dict:
+        cache = getattr(g, "cards_remote_accounts", None)
+        if cache is None:
+            cache = {}
+            g.cards_remote_accounts = cache
+        return cache
+
     def _state(self) -> dict:
-        cache = request.environ.setdefault("cards.remote_accounts", {})
+        cache = self._cache()
         if "session" not in cache:
             if not self._has_session_cookie():
                 cache["session"] = dict(
@@ -212,9 +219,7 @@ class RemoteAccounts:
         return AccountSession(value["csrf_token"]) if value else None
 
     def legacy_user(self, token: str):
-        cache = request.environ.setdefault("cards.remote_accounts", {}).setdefault(
-            "legacy", {}
-        )
+        cache = self._cache().setdefault("legacy", {})
         if token not in cache:
             try:
                 result = self._call("legacy", {"token": token})
@@ -265,4 +270,4 @@ class RemoteAccounts:
         return self._state()["valid_csrf"]
 
     def refresh(self) -> None:
-        request.environ.pop("cards.remote_accounts", None)
+        g.pop("cards_remote_accounts", None)

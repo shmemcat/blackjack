@@ -32,7 +32,7 @@ def mark_closed(data: dict, reason: str, now: float | None = None) -> None:
     data.setdefault("_closed_at", ts)
 
 
-def cleanup_closed_rooms(runtime, now: float | None = None) -> dict:
+def cleanup_closed_rooms(runtime, now: float | None = None, *, limit: int = BATCH_LIMIT) -> dict:
     ts = time.time() if now is None else now
     cutoff_dt = utcnow() - timedelta(seconds=RETENTION_SECONDS)
     connected_codes = {code for code, _ in runtime.connections.values()} | {
@@ -45,13 +45,16 @@ def cleanup_closed_rooms(runtime, now: float | None = None) -> dict:
 
     rows = (
         Room.query.filter(
-            (Room.status == "closed") | (Room.status == "lobby")
+            (Room.status == "closed") | (Room.status == "lobby"),
+            Room.payload["_storage_pruned"].as_boolean().is_not(True),
         )
-        .limit(BATCH_LIMIT)
+        .order_by(Room.updated_at.asc())
         .all()
     )
 
     for row in rows:
+        if compacted + lobbies_closed >= limit:
+            break
         data = row.payload or {}
         if data.get("_storage_pruned"):
             continue

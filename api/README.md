@@ -29,6 +29,7 @@ Required environment for production:
 - `CARDS_SERVICE_TOKEN`: dedicated private token with `sessions.validate` and `profiles.read` scopes registered in Cards `INTERNAL_CLIENTS`.
 - `CARDS_GAME_ACCOUNT_TOKENS`: JSON object containing an independent `blackjack` callback token matching Cards `GAME_SERVICES.blackjack`.
 - `TRUSTED_PROXY_HOPS`: optional integer `0..3` for `ProxyFix` behind trusted reverse proxies.
+- `BLACKJACK_MAX_SOCKET_CONNECTIONS`: optional positive integer cap for concurrent Socket.IO connections (defaults to `96`, reserving at least 32 Gunicorn threads for HTTP APIs, `/ready`, and internal callbacks).
 
 Initialize or verify tables explicitly with:
 
@@ -40,7 +41,7 @@ python -m blackjack_server.schema check
 Serve with **one worker and one replica** so the in-process room lock and move clock stay consistent:
 
 ```powershell
-gunicorn --workers 1 --threads 16 --worker-class gthread --bind 0.0.0.0:5105 blackjack_server.wsgi:app
+gunicorn --workers 1 --threads 128 --worker-class gthread --bind 0.0.0.0:5105 blackjack_server.wsgi:app
 ```
 
 `/health` reports `component: "blackjack-game"`, `version`, and `revision`. `/ready` verifies schema revision `blackjack_001` (all seven tables) and required account configuration. Private `/_internal/*` routes (including `/_internal/games/v1/blackjack/delete-user`) must remain blocked at every public proxy.

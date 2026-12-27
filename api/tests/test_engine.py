@@ -117,3 +117,133 @@ def test_split_aces_auto_stand_and_max_three_hands():
     assert after_split["seats"][0]["hands"][1]["status"] == "stood"
     assert after_split["phase"] == "dealer_turn"
     assert after_split["seats"][0]["bankroll"] == 950.0
+
+
+def test_odd_wager_insurance_half_dollar_precision_even_money_and_declined_label():
+    # $25 wager vs Dealer Ace + King -> exact $12.50 insurance, net $0, insuranceSaved True
+    seat = engine.make_seat(
+        seat_id="self",
+        actor_key="account:1",
+        user_id=1,
+        guest_key=None,
+        display_name="Alice",
+        icon_key="crown",
+        is_bot=False,
+        bankroll=500,
+    )
+    seat["bet"] = 25
+    room = engine.create_initial_room(
+        code="INS25A",
+        mode="solo",
+        capacity=1,
+        starting_bankroll=500,
+        host_actor_key="account:1",
+        seats=[seat],
+    )
+    room["shoe"] = [
+        _card("10", "spades", "p1"),
+        _card("K", "hearts", "d1"),
+        _card("9", "clubs", "p2"),
+        _card("A", "diamonds", "d2"),
+        *room["shoe"],
+    ]
+    room = engine.begin_deal_round(room)
+    while room["phase"] == "dealing":
+        room = engine.advance_deal_step(room)
+    assert room["phase"] == "insurance"
+    assert engine.insurance_cost_for_wager(25) == 12.5
+    assert engine.can_take_insurance(room["seats"][0], room) is True
+
+    room = engine.resolve_insurance_decision(room, "self", True)
+    assert room["seats"][0]["insuranceBet"] == 12.5
+    assert room["lastEvent"]["label"] == "Insurance placed"
+    while room["phase"] == "dealer_turn":
+        room = engine.advance_dealer_step(room)
+    assert room["phase"] == "settled"
+    assert room["seats"][0]["bankroll"] == 500.0
+    summary = engine.summarize_seat_settlement(room["seats"][0], room["dealer"]["cards"])
+    assert summary["totalNet"] == 0.0
+    assert summary["insuranceSaved"] is True
+
+    # Even Money on $25 Natural 21 pays exact +$25.00 (1:1) whether dealer has BJ or not
+    for dealer_hole in ("K", "7"):
+        em_seat = engine.make_seat(
+            seat_id="self",
+            actor_key="account:1",
+            user_id=1,
+            guest_key=None,
+            display_name="Alice",
+            icon_key="crown",
+            is_bot=False,
+            bankroll=500,
+        )
+        em_seat["bet"] = 25
+        em_room = engine.create_initial_room(
+            code=f"EM25{dealer_hole}",
+            mode="solo",
+            capacity=1,
+            starting_bankroll=500,
+            host_actor_key="account:1",
+            seats=[em_seat],
+        )
+        em_room["shoe"] = [
+            _card("A", "spades", "p1"),
+            _card(dealer_hole, "hearts", "d1"),
+            _card("Q", "clubs", "p2"),
+            _card("A", "diamonds", "d2"),
+            *em_room["shoe"],
+        ]
+        em_room = engine.begin_deal_round(em_room)
+        while em_room["phase"] == "dealing":
+            em_room = engine.advance_deal_step(em_room)
+        assert em_room["phase"] == "insurance"
+        em_room = engine.resolve_insurance_decision(em_room, "self", True)
+        while em_room["phase"] == "dealer_turn":
+            em_room = engine.advance_dealer_step(em_room)
+        assert em_room["phase"] == "settled"
+        assert em_room["seats"][0]["bankroll"] == 525.0
+        em_summary = engine.summarize_seat_settlement(
+            em_room["seats"][0], em_room["dealer"]["cards"]
+        )
+        assert em_summary["totalNet"] == 25.0
+        assert em_summary["isEvenMoney"] is True
+
+    # Insufficient bankroll on insurance_take declines AND emits "Insurance declined"
+    low_seat = engine.make_seat(
+        seat_id="self",
+        actor_key="account:1",
+        user_id=1,
+        guest_key=None,
+        display_name="Alice",
+        icon_key="crown",
+        is_bot=False,
+        bankroll=10,
+    )
+    low_room = engine.create_initial_room(
+        code="INSLOW",
+        mode="solo",
+        capacity=1,
+        starting_bankroll=500,
+        host_actor_key="account:1",
+        seats=[low_seat],
+    )
+    low_room["phase"] = "insurance"
+    low_room["dealer"] = {
+        "cards": [_card("K", "hearts", "d1"), _card("A", "diamonds", "d2")],
+        "holeRevealed": False,
+    }
+    low_room["seats"][0]["hands"] = [
+        {
+            "id": "h1",
+            "cards": [_card("10", "spades", "p1"), _card("9", "clubs", "p2")],
+            "wager": 25,
+            "status": "active",
+            "isSplit": False,
+            "isDoubled": False,
+        }
+    ]
+    low_room["seats"][0]["bankroll"] = 12.0  # $0.50 short of $12.50 insurance
+    low_room["seats"][0]["insuranceDecided"] = False
+    after_fail = engine.resolve_insurance_decision(low_room, "self", True)
+    assert after_fail["seats"][0]["insuranceBet"] == 0
+    assert after_fail["lastEvent"]["label"] == "Insurance declined"

@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { User } from "./User";
 import type { DemoUser } from "../lib/mockData";
@@ -136,5 +136,72 @@ describe("User page", () => {
     await waitFor(() => {
       expect(appState.deleteAccount).toHaveBeenCalledWith("confirm-pass");
     });
+  });
+
+  it("blocks protocol-relative and backslash returnTo redirects while allowing safe local paths", async () => {
+    function LocationProbe() {
+      const loc = useLocation();
+      return <div data-testid="loc">{loc.pathname + loc.search}</div>;
+    }
+
+    for (const unsafeTarget of [
+      "//evil.example",
+      "///evil.example/phish",
+      "/\\evil.example",
+      "https://evil.example",
+    ]) {
+      const { unmount } = render(
+        <MemoryRouter
+          initialEntries={[`/user?returnTo=${encodeURIComponent(unsafeTarget)}`]}
+        >
+          <LocationProbe />
+          <Routes>
+            <Route path="/user" element={<User />} />
+            <Route path="*" element={<div>Elsewhere</div>} />
+          </Routes>
+        </MemoryRouter>,
+      );
+
+      fireEvent.change(screen.getByLabelText("Username or Email"), {
+        target: { value: "shmemcat" },
+      });
+      fireEvent.change(screen.getByLabelText("Password"), {
+        target: { value: "top-secret" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+
+      await waitFor(() => {
+        expect(appState.signIn).toHaveBeenCalled();
+      });
+      expect(screen.getByTestId("loc").textContent).toBe(
+        `/user?returnTo=${encodeURIComponent(unsafeTarget)}`,
+      );
+      appState.signIn.mockClear();
+      unmount();
+    }
+
+    // Safe relative returnTo still navigates cleanly
+    render(
+      <MemoryRouter initialEntries={["/user?returnTo=%2Fprofile"]}>
+        <LocationProbe />
+        <Routes>
+          <Route path="/user" element={<User />} />
+          <Route path="/profile" element={<div>Profile Page</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    fireEvent.change(screen.getByLabelText("Username or Email"), {
+      target: { value: "shmemcat" },
+    });
+    fireEvent.change(screen.getByLabelText("Password"), {
+      target: { value: "top-secret" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Sign In" }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Profile Page")).toBeTruthy();
+    });
+    expect(screen.getByTestId("loc").textContent).toBe("/profile");
   });
 });

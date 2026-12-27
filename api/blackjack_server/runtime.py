@@ -11,6 +11,7 @@ import copy
 import hashlib
 import json
 import logging
+import math
 import secrets
 import threading
 import time
@@ -298,9 +299,15 @@ class BlackjackRuntime:
         data["next"] = None
 
     def _validate_bankroll(self, value) -> float:
+        if type(value) is bool:
+            raise Rejected(
+                "Choose a supported starting bankroll ($500, $1,000, $2,500, or $5,000).",
+                code="INVALID_BANKROLL",
+                status=400,
+            )
         try:
             amount = int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             amount = 1000
         if amount not in engine.ALLOWED_STARTING_BANKROLLS:
             raise Rejected(
@@ -339,7 +346,7 @@ class BlackjackRuntime:
             seat_id=seat_id,
             actor_key=actor["key"],
             user_id=user_id,
-            guest_key=actor["guest_key"],
+            guest_key=None if user is not None else actor["guest_key"],
             display_name=display_name,
             icon_key=icon_key,
             is_bot=False,
@@ -405,9 +412,11 @@ class BlackjackRuntime:
         request_id: str | None = None,
     ) -> dict:
         bankroll = self._validate_bankroll(starting_bankroll)
+        if type(capacity) is bool:
+            raise Rejected("Tables support between 2 and 6 players.", code="INVALID_CAPACITY", status=400)
         try:
             cap = int(capacity)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             cap = 6
         if not 2 <= cap <= 6:
             raise Rejected("Tables support between 2 and 6 players.", code="INVALID_CAPACITY", status=400)
@@ -477,7 +486,7 @@ class BlackjackRuntime:
             if data["mode"] != "online":
                 raise Rejected("That table is not a multiplayer room.", code="NOT_FOUND", status=404)
 
-            # Re-claim existing seat by actorKey or matching guestKey (seamless sign-in upgrade)
+            # Re-claim existing seat by actorKey, or upgrade an anonymous guest seat from this browser
             existing_idx = next(
                 (
                     i
@@ -489,6 +498,8 @@ class BlackjackRuntime:
                         or (
                             data["status"] == "lobby"
                             and actor.get("guest_key")
+                            and s.get("userId") is None
+                            and s["actorKey"] == actor["guest_key"]
                             and s.get("guestKey") == actor["guest_key"]
                         )
                     )
@@ -502,6 +513,7 @@ class BlackjackRuntime:
                 if actor["user"] is not None:
                     seat["actorKey"] = actor["key"]
                     seat["userId"] = actor["user"].id
+                    seat["guestKey"] = None
                     seat["displayName"] = actor["user"].username
                     seat["name"] = "".join(actor["user"].username.lower().split()) or "player"
                     seat["iconKey"] = actor["user"].profile_icon or "crown"
@@ -582,7 +594,9 @@ class BlackjackRuntime:
                         for s in data["seats"]
                         if not s["isBot"]
                         and not s.get("left")
-                        and (s["actorKey"] == guest_key or s.get("guestKey") == guest_key)
+                        and s.get("userId") is None
+                        and s["actorKey"] == guest_key
+                        and s.get("guestKey") in (None, guest_key)
                     ),
                     None,
                 )
@@ -606,7 +620,7 @@ class BlackjackRuntime:
 
                 target["actorKey"] = account_key
                 target["userId"] = user.id
-                target["guestKey"] = guest_key
+                target["guestKey"] = None
                 target["displayName"] = user.username
                 target["name"] = "".join(user.username.lower().split()) or "player"
                 target["iconKey"] = user.profile_icon or "crown"
@@ -813,7 +827,10 @@ class BlackjackRuntime:
 
             # Optional revision / actionToken concurrency guard
             req_revision = payload.get("revision")
-            if req_revision is not None and int(req_revision) != data["revision"]:
+            if req_revision is not None:
+                if type(req_revision) is not int or req_revision < 0:
+                    raise Rejected("Invalid table revision.", code="INVALID_REVISION", status=400)
+            if req_revision is not None and req_revision != data["revision"]:
                 # Allow non-conflicting actions if matching actionToken is provided
                 req_token = payload.get("actionToken")
                 expected_token = self.action_token(data, seat_idx, action)
@@ -836,9 +853,7 @@ class BlackjackRuntime:
 
             data, disconnected_actor = self._apply_action(data, seat_idx, actor, action, payload)
 
-            if data.get("phase") == "settled" and data["roundNumber"] not in data.get("recordedRounds", []):
-                newly_unlocked = record_settled_round(data)
-                data.setdefault("recordedRounds", []).append(data["roundNumber"])
+            newly_unlocked = self._record_settled_round_if_needed(data)
 
             self.schedule_next_work(data)
 
@@ -1001,10 +1016,15 @@ class BlackjackRuntime:
         if action == "add_chip":
             if data["phase"] != "betting":
                 raise Rejected("Wagers can only be changed during betting.", code="INVALID_PHASE", status=409)
+            raw_amount = payload.get("amount", 0)
+            if type(raw_amount) is bool:
+                raise Rejected("Invalid chip denomination.", code="INVALID_AMOUNT", status=400)
             try:
-                amount = int(payload.get("amount", 0))
-            except (TypeError, ValueError):
-                amount = 0
+                amount = int(raw_amount)
+            except (TypeError, ValueError, OverflowError):
+                raise Rejected("Invalid chip denomination.", code="INVALID_AMOUNT", status=400)
+            if isinstance(raw_amount, float) and (not math.isfinite(raw_amount) or raw_amount != amount):
+                raise Rejected("Invalid chip denomination.", code="INVALID_AMOUNT", status=400)
             if amount not in engine.CHIP_DENOMINATIONS:
                 raise Rejected("Invalid chip denomination.", code="INVALID_AMOUNT", status=400)
             available = seat["bankroll"] - seat["bet"]
@@ -1033,8 +1053,19 @@ class BlackjackRuntime:
         if action == "rebet":
             if data["phase"] != "betting":
                 raise Rejected("Rebet is only available during betting.", code="INVALID_PHASE", status=409)
-            desired = payload.get("amount") or seat.get("lastBet") or 50
-            target = engine.floor_to_min_bet(min(float(desired), seat["bankroll"]))
+            raw_desired = payload.get("amount")
+            if raw_desired is not None:
+                if (
+                    type(raw_desired) is bool
+                    or not isinstance(raw_desired, (int, float))
+                    or not math.isfinite(raw_desired)
+                    or raw_desired < 0
+                ):
+                    raise Rejected("Invalid rebet amount.", code="INVALID_AMOUNT", status=400)
+                desired = float(raw_desired)
+            else:
+                desired = float(seat.get("lastBet") or 50)
+            target = engine.floor_to_min_bet(min(desired, seat["bankroll"]))
             seat["bet"] = target if target >= engine.MIN_BET else 0
             seat["betLocked"] = False
             data["revision"] += 1
@@ -1104,9 +1135,16 @@ class BlackjackRuntime:
         if action == "rebuy":
             if data["phase"] not in ("betting", "settled"):
                 raise Rejected("Top up between hands.", code="INVALID_PHASE", status=409)
-            try:
-                amount = float(payload.get("amount") or data["startingBankroll"] or 1000)
-            except (TypeError, ValueError):
+            raw_rebuy = payload.get("amount")
+            if raw_rebuy is not None:
+                if (
+                    type(raw_rebuy) is bool
+                    or not isinstance(raw_rebuy, (int, float))
+                    or not math.isfinite(raw_rebuy)
+                ):
+                    raise Rejected("Rebuy amount must be between $50 and $5,000.", code="INVALID_AMOUNT", status=400)
+                amount = float(raw_rebuy)
+            else:
                 amount = float(data["startingBankroll"] or 1000)
             if not 50 <= amount <= 5000:
                 raise Rejected("Rebuy amount must be between $50 and $5,000.", code="INVALID_AMOUNT", status=400)
@@ -1120,6 +1158,19 @@ class BlackjackRuntime:
             return data, None
 
         raise Rejected("Unsupported action.", code="INVALID_ACTION", status=400)
+
+    def _record_settled_round_if_needed(self, data: dict) -> dict[int, list[dict]]:
+        if data.get("phase") != "settled":
+            return {}
+        round_num = data.get("roundNumber")
+        if round_num in data.get("recordedRounds", []):
+            return {}
+        newly_unlocked = record_settled_round(data)
+        data.setdefault("recordedRounds", []).append(round_num)
+        for s in data.get("seats", []):
+            if s.get("hands"):
+                s["reboughtThisRound"] = False
+        return newly_unlocked
 
     def _maybe_deal_if_all_humans_locked(self, data: dict) -> dict:
         all_humans_locked = all(
@@ -1232,14 +1283,9 @@ class BlackjackRuntime:
                 elif kind == "dealer_step" and updated["phase"] == "dealer_turn":
                     updated = engine.advance_dealer_step(updated)
 
-                if (
-                    updated.get("phase") == "settled"
-                    and updated["roundNumber"] not in updated.get("recordedRounds", [])
-                ):
-                    unlocked = record_settled_round(updated)
-                    if unlocked:
-                        to_emit_achievements.append(unlocked)
-                    updated.setdefault("recordedRounds", []).append(updated["roundNumber"])
+                unlocked = self._record_settled_round_if_needed(updated)
+                if unlocked:
+                    to_emit_achievements.append(unlocked)
 
                 self.schedule_next_work(updated, now=ts)
                 row.status = updated["status"]

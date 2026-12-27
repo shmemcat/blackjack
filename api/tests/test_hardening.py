@@ -807,3 +807,446 @@ def test_postgres_ddl_omits_serial_for_external_user_id_pks():
     for model in (PracticeStats, AchievementUnlock, DeletedAccount):
         ddl = str(CreateTable(model.__table__).compile(dialect=dialect))
         assert "SERIAL" not in ddl.upper(), f"Unexpected SERIAL sequence in {model.__tablename__}: {ddl}"
+
+
+def test_signed_in_lobby_seat_not_hijacked_or_orphaned_via_guest_key(app_ctx):
+    import copy
+
+    app, _, _ = app_ctx
+
+    # Shared browser client: Alice signs in and creates a waiting lobby
+    shared_client, alice_headers = make_client(app, user_id=1)
+    lobby = shared_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 4, "bankroll": 1000},
+        headers=alice_headers,
+    ).get_json()["room"]
+    code = lobby["code"]
+
+    # Alice's signed-in seat must NOT store guestKey
+    row = db.session.get(Room, code)
+    assert row.payload["seats"][0]["actorKey"] == "account:1"
+    assert row.payload["seats"][0]["userId"] == 1
+    assert row.payload["seats"][0]["guestKey"] is None
+
+    # Trigger 1: Alice signs out and Bob signs in on the SAME browser (same blackjack_session guestKey)
+    bob_headers = {**alice_headers, "X-Test-User": "2"}
+    sess = shared_client.get("/api/blackjack/session", headers=bob_headers)
+    assert sess.status_code == 200
+    bob_headers["X-Blackjack-CSRF"] = sess.get_json()["csrf_token"]
+
+    row = db.session.get(Room, code)
+    assert row.payload["hostActorKey"] == "account:1"
+    assert len(row.payload["seats"]) == 1
+    assert row.payload["seats"][0]["actorKey"] == "account:1"
+    assert row.payload["seats"][0]["userId"] == 1
+
+    # Trigger 2: Bob joins Alice's lobby from the same browser -> joins as seat 2, never hijacks host
+    bob_join = shared_client.post(
+        "/api/blackjack/lobbies/join",
+        json={"code": code},
+        headers=bob_headers,
+    )
+    assert bob_join.status_code == 200
+    joined_room = bob_join.get_json()["room"]
+    assert joined_room["isHost"] is False
+    assert [s["displayName"] for s in joined_room["seats"]] == ["Alice", "Bob"]
+    row = db.session.get(Room, code)
+    assert row.payload["hostActorKey"] == "account:1"
+    assert row.payload["seats"][1]["guestKey"] is None
+
+    # Trigger 3: Guest (signed out) on the SAME browser joins Alice's lobby -> new seat 3, not 403 NOT_SEATED
+    guest_headers = {k: v for k, v in bob_headers.items() if k != "X-Test-User"}
+    guest_join = shared_client.post(
+        "/api/blackjack/lobbies/join",
+        json={"code": code, "guestName": "WalkIn"},
+        headers=guest_headers,
+    )
+    assert guest_join.status_code == 200
+    guest_room = guest_join.get_json()["room"]
+    assert guest_room["isHost"] is False
+    assert len(guest_room["seats"]) == 3
+    assert guest_room["seats"][2]["displayName"] == "WalkIn"
+
+    # Legacy DB row protection: even if a legacy signed-in seat still has guestKey populated,
+    # neither transfer_guest_lobbies nor join_lobby may hijack or orphan it.
+    legacy_client, legacy_alice = make_client(app, user_id=1)
+    legacy_code = legacy_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 3, "bankroll": 1000},
+        headers=legacy_alice,
+    ).get_json()["room"]["code"]
+    with legacy_client.session_transaction() as sess_data:
+        browser_guest_key = sess_data["guest"]
+    legacy_row = db.session.get(Room, legacy_code)
+    mutated = copy.deepcopy(legacy_row.payload)
+    mutated["seats"][0]["guestKey"] = browser_guest_key
+    legacy_row.payload = mutated
+    db.session.commit()
+
+    legacy_bob = {**legacy_alice, "X-Test-User": "2"}
+    legacy_client.get("/api/blackjack/session", headers=legacy_bob)
+    legacy_row = db.session.get(Room, legacy_code)
+    assert legacy_row.payload["hostActorKey"] == "account:1"
+    assert legacy_row.payload["seats"][0]["actorKey"] == "account:1"
+
+    bob_legacy_join = legacy_client.post(
+        "/api/blackjack/lobbies/join",
+        json={"code": legacy_code},
+        headers=legacy_bob,
+    )
+    assert bob_legacy_join.status_code == 200
+    assert bob_legacy_join.get_json()["room"]["isHost"] is False
+    assert len(bob_legacy_join.get_json()["room"]["seats"]) == 2
+
+    # Upgraded guest lobby clears guestKey so subsequent user on same browser cannot hijack it
+    up_client, up_guest = make_client(app, user_id=None)
+    up_code = up_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 3, "bankroll": 1000, "guestName": "TempGuest"},
+        headers=up_guest,
+    ).get_json()["room"]["code"]
+    up_alice = {**up_guest, "X-Test-User": "1"}
+    up_client.get("/api/blackjack/session", headers=up_alice)
+    up_row = db.session.get(Room, up_code)
+    assert up_row.payload["seats"][0]["actorKey"] == "account:1"
+    assert up_row.payload["seats"][0]["guestKey"] is None
+
+    up_bob = {**up_guest, "X-Test-User": "2"}
+    up_client.get("/api/blackjack/session", headers=up_bob)
+    up_row = db.session.get(Room, up_code)
+    assert up_row.payload["hostActorKey"] == "account:1"
+    assert up_row.payload["seats"][0]["actorKey"] == "account:1"
+
+
+def test_dockerfile_threads_and_max_socket_connections_cap(tmp_path):
+    from pathlib import Path
+
+    dockerfile = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text(encoding="utf-8")
+    assert '"--threads", "128"' in dockerfile
+    assert '"--worker-class", "gthread"' in dockerfile
+
+    # Invalid cap values raise ValueError
+    for bad in (0, -5, True, False, "abc", "0"):
+        with pytest.raises(ValueError, match="BLACKJACK_MAX_SOCKET_CONNECTIONS"):
+            create_app(
+                {
+                    "TESTING": True,
+                    "SQLALCHEMY_DATABASE_URI": f"sqlite:///{(tmp_path / 'badcap.sqlite').as_posix()}",
+                    "SECRET_KEY": "c" * 40,
+                    "BLACKJACK_START_WORKER": False,
+                    "BLACKJACK_MAX_SOCKET_CONNECTIONS": bad,
+                }
+            )
+
+    app, socketio = _make_non_testing_app(
+        tmp_path, extra_config={"BLACKJACK_MAX_SOCKET_CONNECTIONS": 2}
+    )
+    active_sockets = app.extensions["blackjack_active_sockets"]
+    with app.app_context():
+        c1, h1 = make_client(app, user_id=1)
+        c2, h2 = make_client(app, user_id=2)
+        c3, h3 = make_client(app, user_id=3)
+
+        # Failed auth must NOT leak an active socket slot
+        bad_sio = socketio.test_client(
+            app,
+            namespace="/blackjack",
+            flask_test_client=c1,
+            headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+            auth={"csrf_token": "wrong-csrf"},
+        )
+        assert not bad_sio.is_connected("/blackjack")
+        assert len(active_sockets) == 0
+
+        # First two valid connections succeed and fill cap
+        s1 = socketio.test_client(
+            app,
+            namespace="/blackjack",
+            flask_test_client=c1,
+            headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+            auth={"csrf_token": h1["X-Blackjack-CSRF"]},
+        )
+        s2 = socketio.test_client(
+            app,
+            namespace="/blackjack",
+            flask_test_client=c2,
+            headers={"Origin": "http://localhost:3005", "X-Test-User": "2"},
+            auth={"csrf_token": h2["X-Blackjack-CSRF"]},
+        )
+        assert s1.is_connected("/blackjack")
+        assert s2.is_connected("/blackjack")
+        assert len(active_sockets) == 2
+
+        # 3rd connection exceeds cap and is refused cleanly
+        s3_blocked = socketio.test_client(
+            app,
+            namespace="/blackjack",
+            flask_test_client=c3,
+            headers={"Origin": "http://localhost:3005", "X-Test-User": "3"},
+            auth={"csrf_token": h3["X-Blackjack-CSRF"]},
+        )
+        assert not s3_blocked.is_connected("/blackjack")
+        assert len(active_sockets) == 2
+
+        # Disconnecting s1 frees a slot so s3 can now connect
+        s1.disconnect("/blackjack")
+        assert len(active_sockets) == 1
+
+        s3 = socketio.test_client(
+            app,
+            namespace="/blackjack",
+            flask_test_client=c3,
+            headers={"Origin": "http://localhost:3005", "X-Test-User": "3"},
+            auth={"csrf_token": h3["X-Blackjack-CSRF"]},
+        )
+        assert s3.is_connected("/blackjack")
+        assert len(active_sockets) == 2
+
+        s2.disconnect("/blackjack")
+        s3.disconnect("/blackjack")
+        assert len(active_sockets) == 0
+
+
+def test_remote_accounts_caches_on_flask_g_not_shared_environ(app_ctx):
+    import threading
+    from werkzeug.test import EnvironBuilder
+
+    from blackjack_server.account_remote import RemoteAccounts
+
+    app, _, _ = app_ctx
+    provider = RemoteAccounts("http://127.0.0.1:5100", "blackjack-game", "t" * 40)
+
+    call_count = 0
+    call_lock = threading.Lock()
+
+    def fake_call(path, data, browser=False):
+        nonlocal call_count
+        with call_lock:
+            call_count += 1
+            uid = call_count
+        return {
+            "version": 1,
+            "user": {
+                "id": uid,
+                "username": f"User{uid}",
+                "profile_icon": "crown",
+                "email_verified": True,
+                "blackjack_card_back": "midnight-espresso",
+            },
+            "session": {"csrf_token": f"csrf-{uid}"},
+            "valid_origin": True,
+            "valid_csrf": True,
+        }
+
+    provider._call = fake_call
+
+    # Single shared WSGI environ dict (mirroring Flask-SocketIO concurrent event threads)
+    shared_environ = EnvironBuilder(
+        path="/blackjack/socket.io/",
+        headers={"Cookie": "cards_session=abc123"},
+    ).get_environ()
+
+    barrier = threading.Barrier(2)
+    results: dict[str, tuple[int, int]] = {}
+    errors: list[BaseException] = []
+
+    def worker(name: str, do_refresh: bool):
+        try:
+            with app.request_context(shared_environ):
+                u1 = provider.cookie_user()
+                barrier.wait(timeout=5)
+                if do_refresh:
+                    provider.refresh()
+                barrier.wait(timeout=5)
+                u2 = provider.cookie_user()
+                results[name] = (u1.id, u2.id)
+        except BaseException as exc:  # pragma: no cover
+            errors.append(exc)
+
+    t1 = threading.Thread(target=worker, args=("refresher", True))
+    t2 = threading.Thread(target=worker, args=("reader", False))
+    t1.start()
+    t2.start()
+    t1.join(timeout=5)
+    t2.join(timeout=5)
+
+    assert not errors
+    assert "cards.remote_accounts" not in shared_environ
+    # Reader's per-event flask.g cache stayed intact even though refresher called refresh()!
+    assert results["reader"][0] == results["reader"][1]
+    # Refresher got a fresh lookup after refresh()
+    assert results["refresher"][0] != results["refresher"][1]
+
+
+def test_storage_cleanup_does_not_stall_after_200_pruned_rooms(app_ctx):
+    from datetime import timedelta
+    from sqlalchemy.dialects import postgresql, sqlite
+
+    from blackjack_server.models import Receipt
+    from blackjack_server.storage_cleanup import (
+        BATCH_LIMIT,
+        RETENTION_SECONDS,
+        cleanup_closed_rooms,
+    )
+
+    app, _, runtime = app_ctx
+
+    # Verify SQLAlchemy JSON predicate compiles cleanly on BOTH SQLite and PostgreSQL
+    predicate = (
+        ((Room.status == "closed") | (Room.status == "lobby"))
+        & Room.payload["_storage_pruned"].as_boolean().is_not(True)
+    )
+    sqlite_sql = str(predicate.compile(dialect=sqlite.dialect())).upper()
+    pg_sql = str(predicate.compile(dialect=postgresql.dialect())).upper()
+    assert "JSON_EXTRACT" in sqlite_sql and "IS NOT" in sqlite_sql
+    assert "->>" in pg_sql and "IS NOT TRUE" in pg_sql
+
+    old_ts = 1000.0
+    now_ts = old_ts + RETENTION_SECONDS + 3600.0
+    old_dt = utcnow() - timedelta(hours=48)
+
+    # Seed >200 already-pruned closed rooms
+    for i in range(BATCH_LIMIT + 50):
+        db.session.add(
+            Room(
+                code=f"PR{i:04d}",
+                mode="solo",
+                status="closed",
+                payload={
+                    "code": f"PR{i:04d}",
+                    "status": "closed",
+                    "closed": True,
+                    "_closed_at": old_ts,
+                    "_storage_pruned": True,
+                    "seats": [],
+                    "dealer": {"cards": [], "holeRevealed": True},
+                },
+                updated_at=old_dt,
+            )
+        )
+
+    # Seed 2 eligible unpruned closed rooms with receipts + 1 abandoned waiting lobby
+    for code in ("UNP001", "UNP002"):
+        db.session.add(
+            Room(
+                code=code,
+                mode="solo",
+                status="closed",
+                payload={
+                    "id": f"solo-{code}",
+                    "code": code,
+                    "mode": "solo",
+                    "status": "closed",
+                    "closed": True,
+                    "closedReason": "left",
+                    "roundNumber": 3,
+                    "_closed_at": old_ts,
+                    "seats": [{"id": "self"}],
+                    "shoe": [{"id": "c1", "rank": "A", "suit": "spades"}],
+                    "dealer": {"cards": [], "holeRevealed": True},
+                },
+                updated_at=old_dt,
+            )
+        )
+        db.session.add(
+            Receipt(
+                code=code,
+                action_id="act-1",
+                principal="account:1",
+                fingerprint="f" * 64,
+                revision=2,
+            )
+        )
+
+    db.session.add(
+        Room(
+            code="ABN001",
+            mode="online",
+            status="lobby",
+            payload={
+                "id": "online-ABN001",
+                "code": "ABN001",
+                "mode": "online",
+                "status": "lobby",
+                "closed": False,
+                "createdAt": old_ts,
+                "seats": [{"id": "seat-0", "isBot": False, "left": False, "lastSeen": old_ts}],
+                "dealer": {"cards": [], "holeRevealed": False},
+            },
+            updated_at=old_dt,
+        )
+    )
+    db.session.commit()
+
+    result = cleanup_closed_rooms(runtime, now=now_ts)
+    assert result["compacted_rooms"] == 2
+    assert result["deleted_receipts"] == 2
+    assert result["closed_lobbies"] == 1
+
+    for code in ("UNP001", "UNP002"):
+        row = db.session.get(Room, code)
+        assert row.payload["_storage_pruned"] is True
+        assert "shoe" not in row.payload
+        assert Receipt.query.filter_by(code=code).count() == 0
+    assert db.session.get(Room, "ABN001").status == "closed"
+
+
+def test_malformed_json_bodies_revision_and_amount_return_400_never_500(app_ctx):
+    app, _, runtime = app_ctx
+    client, headers = make_client(app, user_id=1)
+
+    room = client.post("/api/blackjack/solo", json={"bankroll": 1000}, headers=headers).get_json()["room"]
+    code = room["code"]
+
+    # Non-object JSON bodies across all POST endpoints must return 400 (never 500)
+    endpoints = [
+        "/api/blackjack/solo",
+        "/api/blackjack/lobbies",
+        "/api/blackjack/lobbies/join",
+        f"/api/blackjack/rooms/{code}/command",
+        "/api/blackjack/practice/answer",
+        "/api/blackjack/achievements",
+    ]
+    for path in endpoints:
+        for raw in ("[]", '"hello"', "123", "true", "null"):
+            resp = client.post(
+                path,
+                data=raw,
+                content_type="application/json",
+                headers=headers,
+            )
+            assert resp.status_code == 400, f"{path} with {raw} returned {resp.status_code}"
+            assert resp.get_json()["code"] == "INVALID_PAYLOAD"
+
+    # Malformed revision values return 400 INVALID_REVISION
+    for bad_rev in ("abc", [], {}, True, False, -1, 1.5):
+        resp = client.post(
+            f"/api/blackjack/rooms/{code}/command",
+            json={"action": "clear_bet", "revision": bad_rev},
+            headers=headers,
+        )
+        assert resp.status_code == 400, f"revision={bad_rev!r} returned {resp.status_code}"
+        assert resp.get_json()["code"] == "INVALID_REVISION"
+
+    # Malformed amount values on rebet, add_chip, rebuy return 400 INVALID_AMOUNT
+    for action in ("rebet", "add_chip", "rebuy"):
+        for bad_amt in ("abc", [], {}, True, False, -10):
+            resp = client.post(
+                f"/api/blackjack/rooms/{code}/command",
+                json={"action": action, "amount": bad_amt},
+                headers=headers,
+            )
+            assert resp.status_code == 400, f"{action} amount={bad_amt!r} returned {resp.status_code}"
+            assert resp.get_json()["code"] == "INVALID_AMOUNT"
+
+    # Non-finite float amounts (NaN / Inf) rejected cleanly by runtime.command
+    from blackjack_server.runtime import Rejected
+
+    actor = {"key": "account:1", "guest_key": "guest:test", "user": None}
+    for action in ("rebet", "add_chip", "rebuy"):
+        for non_finite in (float("nan"), float("inf"), float("-inf")):
+            with pytest.raises(Rejected) as exc_info:
+                runtime.command(actor, code, {"action": action, "amount": non_finite})
+            assert exc_info.value.status == 400
+            assert exc_info.value.code == "INVALID_AMOUNT"

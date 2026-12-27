@@ -177,12 +177,16 @@ def can_split_hand(seat: dict, hand: dict) -> bool:
     )
 
 
+def insurance_cost_for_wager(wager: float) -> float:
+    return round_money(wager / 2)
+
+
 def can_take_insurance(seat: dict, state: dict) -> bool:
     if state["phase"] != "insurance":
         return False
     if seat.get("insuranceDecided") or not seat.get("hands"):
         return False
-    max_ins = int(math.floor(seat["hands"][0]["wager"] / 2))
+    max_ins = insurance_cost_for_wager(seat["hands"][0]["wager"])
     return max_ins >= 1 and seat["bankroll"] >= max_ins
 
 
@@ -641,8 +645,8 @@ def finish_initial_deal(state: dict) -> dict:
             not s["isBot"]
             and not s.get("left")
             and s["hands"]
-            and int(math.floor(s["hands"][0]["wager"] / 2)) >= 1
-            and s["bankroll"] >= int(math.floor(s["hands"][0]["wager"] / 2))
+            and insurance_cost_for_wager(s["hands"][0]["wager"]) >= 1
+            and s["bankroll"] >= insurance_cost_for_wager(s["hands"][0]["wager"])
             for s in seats
         )
         if any_human_can_insure:
@@ -651,8 +655,8 @@ def finish_initial_deal(state: dict) -> dict:
                     not s["isBot"]
                     and not s.get("left")
                     and bool(s["hands"])
-                    and int(math.floor(s["hands"][0]["wager"] / 2)) >= 1
-                    and s["bankroll"] >= int(math.floor(s["hands"][0]["wager"] / 2))
+                    and insurance_cost_for_wager(s["hands"][0]["wager"]) >= 1
+                    and s["bankroll"] >= insurance_cost_for_wager(s["hands"][0]["wager"])
                 )
                 if not can_ins:
                     s["insuranceDecided"] = True
@@ -674,14 +678,16 @@ def resolve_insurance_decision(state: dict, seat_id: str, take: bool) -> dict:
 
     seats = copy.deepcopy(state["seats"])
     changed = False
+    placed = False
     for seat in seats:
         if seat["id"] != seat_id or seat.get("insuranceDecided") or not seat["hands"]:
             continue
-        max_ins = int(math.floor(seat["hands"][0]["wager"] / 2))
+        max_ins = insurance_cost_for_wager(seat["hands"][0]["wager"])
         if take and max_ins >= 1 and seat["bankroll"] >= max_ins:
             seat["bankroll"] = round_money(seat["bankroll"] - max_ins)
             seat["insuranceBet"] = max_ins
             seat["insuranceDecided"] = True
+            placed = True
         else:
             seat["insuranceBet"] = 0
             seat["insuranceDecided"] = True
@@ -698,7 +704,7 @@ def resolve_insurance_decision(state: dict, seat_id: str, take: bool) -> dict:
         "id": next_event_id("ins"),
         "kind": "insurance",
         "seatId": seat_id,
-        "label": "Insurance placed" if take else "Insurance declined",
+        "label": "Insurance placed" if placed else "Insurance declined",
         "timestamp": int(time.time() * 1000),
     }
 
@@ -1280,7 +1286,6 @@ def reset_for_next_betting_round(
         seat["insuranceDecided"] = False
         seat["hands"] = []
         seat["activeHandIndex"] = 0
-        seat["reboughtThisRound"] = False
         seat.pop("lastSummary", None)
         seats.append(seat)
 

@@ -16,6 +16,7 @@ import {
   floorToMinBet,
   formatCurrency,
   getDealerUpcard,
+  insuranceCostForWager,
   resetForNextBettingRound,
   resolveInsuranceDecision,
   settleHandAgainstDealer,
@@ -1209,5 +1210,109 @@ describe("Multiplayer Peer Action Cues", () => {
     assert.ok(getPeerActionCueDurationMs("split", false) > 630);
     assert.ok(getPeerActionCueDurationMs("stand", false) >= 750);
     assert.equal(getPeerActionCueDurationMs("stand", true), 260);
+  });
+
+  it("uses exact 50-cent precision for odd-$5 insurance & Even Money and emits declined label when unaffordable", () => {
+    assert.equal(insuranceCostForWager(25), 12.5);
+    assert.equal(insuranceCostForWager(5), 2.5);
+
+    // $25 wager vs Dealer BJ: $12.50 insurance yields exact $0 net and preserves bankroll
+    let state = createInitialTableState({
+      id: "ins-25-bj",
+      mode: "solo",
+      roomCode: null,
+      seats: [makeSelfSeat(500, 25)],
+    });
+    state = {
+      ...state,
+      shoe: [
+        card("10", "spades", "o1"),
+        card("K", "hearts", "o2"),
+        card("9", "clubs", "o3"),
+        card("A", "diamonds", "o4"),
+        ...state.shoe,
+      ],
+    };
+    state = finishAllDealSteps(beginDealRound(state));
+    assert.equal(state.phase, "insurance");
+    state = resolveInsuranceDecision(state, "self", true);
+    assert.equal(state.seats[0].insuranceBet, 12.5);
+    assert.equal(state.lastEvent?.label, "Insurance placed");
+    while (state.phase === "dealer_turn") {
+      state = advanceDealerStep(state);
+    }
+    assert.equal(state.phase, "settled");
+    assert.equal(state.seats[0].bankroll, 500);
+    assert.equal(state.seats[0].history[0].net, 0);
+    assert.match(state.statusMessage, /Insurance saved/);
+
+    // Even Money on $25 Natural 21 pays exact +$25 (1:1) whether dealer has BJ or not
+    for (const hole of ["K", "7"] as const) {
+      let em = createInitialTableState({
+        id: `em-25-${hole}`,
+        mode: "solo",
+        roomCode: null,
+        seats: [makeSelfSeat(500, 25)],
+      });
+      em = {
+        ...em,
+        shoe: [
+          card("A", "spades", `e1-${hole}`),
+          card(hole, "hearts", `e2-${hole}`),
+          card("Q", "clubs", `e3-${hole}`),
+          card("A", "diamonds", `e4-${hole}`),
+          ...em.shoe,
+        ],
+      };
+      em = finishAllDealSteps(beginDealRound(em));
+      assert.equal(em.phase, "insurance");
+      em = resolveInsuranceDecision(em, "self", true);
+      while (em.phase === "dealer_turn") {
+        em = advanceDealerStep(em);
+      }
+      assert.equal(em.phase, "settled");
+      assert.equal(em.seats[0].bankroll, 525);
+      assert.equal(em.seats[0].history[0].net, 25);
+      assert.equal(em.seats[0].history[0].outcomeLabel, "Even Money");
+    }
+
+    // Unaffordable insurance_take sets insuranceBet = 0 AND emits "Insurance declined"
+    let low = createInitialTableState({
+      id: "ins-unaffordable",
+      mode: "solo",
+      roomCode: null,
+      seats: [makeSelfSeat(37, 25)], // remaining bankroll $12 < $12.50
+    });
+    low = {
+      ...low,
+      phase: "insurance",
+      dealer: {
+        cards: [
+          { ...card("K", "hearts", "ld1"), faceDown: true },
+          { ...card("A", "diamonds", "ld2"), faceDown: false },
+        ],
+        holeRevealed: false,
+      },
+      seats: [
+        {
+          ...low.seats[0],
+          bankroll: 12,
+          insuranceDecided: false,
+          hands: [
+            {
+              id: "lh1",
+              cards: [card("10", "spades", "lp1"), card("9", "clubs", "lp2")],
+              wager: 25,
+              status: "active",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+        },
+      ],
+    };
+    const declined = resolveInsuranceDecision(low, "self", true);
+    assert.equal(declined.seats[0].insuranceBet, 0);
+    assert.equal(declined.lastEvent?.label, "Insurance declined");
   });
 });

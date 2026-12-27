@@ -93,3 +93,194 @@ def test_insurance_payoff_and_comeback_rebuy_achievements(app_ctx):
     stats = client.get("/api/blackjack/stats", headers=headers).get_json()["statistics"]
     unlocked = {a["id"] for a in stats["achievements"] if a["unlocked"]}
     assert "insurance_payoff" in unlocked
+
+
+def test_odd_25_wager_unlocks_insurance_payoff_achievement(app_ctx):
+    app, _, runtime = app_ctx
+    client, headers = make_client(app, user_id=2)
+    code = client.post("/api/blackjack/solo", json={"bankroll": 500}, headers=headers).get_json()["room"]["code"]
+
+    row = db.session.get(Room, code)
+    data = dict(row.payload)
+    data["shoe"] = [
+        {"id": "p1", "rank": "10", "suit": "spades"},
+        {"id": "d1", "rank": "K", "suit": "hearts"},
+        {"id": "p2", "rank": "9", "suit": "clubs"},
+        {"id": "d2", "rank": "A", "suit": "diamonds"},
+        *data["shoe"],
+    ]
+    data["seats"][0]["bet"] = 25
+    row.payload = data
+    db.session.commit()
+
+    client.post(f"/api/blackjack/rooms/{code}/command", json={"action": "lock_bet"}, headers=headers)
+    runtime.drain_room(code)
+
+    ins_room = client.get(f"/api/blackjack/rooms/{code}", headers=headers).get_json()["room"]
+    assert ins_room["phase"] == "insurance"
+
+    client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "insurance_take"},
+        headers=headers,
+    )
+    runtime.drain_room(code)
+
+    settled = client.get(f"/api/blackjack/rooms/{code}", headers=headers).get_json()["room"]
+    assert settled["phase"] == "settled"
+    assert settled["seats"][0]["insuranceBet"] == 12.5
+    assert settled["seats"][0]["bankroll"] == 500.0
+
+    stats = client.get("/api/blackjack/stats", headers=headers).get_json()["statistics"]
+    unlocked = {a["id"] for a in stats["achievements"] if a["unlocked"]}
+    assert "insurance_payoff" in unlocked
+
+
+def test_comeback_rebuy_from_settled_phase_and_cleared_after_round(app_ctx):
+    import copy
+
+    app, _, runtime = app_ctx
+    client, headers = make_client(app, user_id=3)
+    code = client.post("/api/blackjack/solo", json={"bankroll": 500}, headers=headers).get_json()["room"]["code"]
+
+    # Round 1: bet entire $500 bankroll and lose to dealer 20 -> bankroll hits $0 in settled phase
+    row = db.session.get(Room, code)
+    data = copy.deepcopy(row.payload)
+    data["shoe"] = [
+        {"id": "r1p1", "rank": "10", "suit": "spades"},
+        {"id": "r1d1", "rank": "10", "suit": "hearts"},
+        {"id": "r1p2", "rank": "8", "suit": "clubs"},
+        {"id": "r1d2", "rank": "K", "suit": "diamonds"},
+        *data["shoe"],
+    ]
+    data["seats"][0]["bet"] = 500
+    row.payload = data
+    db.session.commit()
+
+    client.post(f"/api/blackjack/rooms/{code}/command", json={"action": "lock_bet"}, headers=headers)
+    runtime.drain_room(code)
+    client.post(f"/api/blackjack/rooms/{code}/command", json={"action": "stand"}, headers=headers)
+    runtime.drain_room(code)
+
+    settled1 = client.get(f"/api/blackjack/rooms/{code}", headers=headers).get_json()["room"]
+    assert settled1["phase"] == "settled"
+    assert settled1["seats"][0]["bankroll"] == 0.0
+
+    # Rebuy from SETTLED phase, then transition settled -> betting via next_round
+    rebuy_resp = client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={
+            "action": "rebuy",
+            "amount": 1000,
+            "revision": settled1["revision"],
+            "actionToken": settled1["actionTokens"]["rebuy"],
+        },
+        headers=headers,
+    )
+    assert rebuy_resp.status_code == 200
+    after_rebuy = rebuy_resp.get_json()["room"]
+    assert after_rebuy["seats"][0]["bankroll"] == 1000.0
+
+    next_resp = client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={
+            "action": "next_round",
+            "autoRebet": False,
+            "revision": after_rebuy["revision"],
+            "actionToken": after_rebuy["actionTokens"]["next_round"],
+        },
+        headers=headers,
+    )
+    assert next_resp.status_code == 200
+    # reboughtThisRound must survive settled -> betting transition!
+    row = db.session.get(Room, code)
+    assert row.payload["seats"][0]["reboughtThisRound"] is True
+
+    # Round 2: win with 20 vs dealer 18 -> unlocks comeback_rebuy and clears reboughtThisRound
+    data = copy.deepcopy(row.payload)
+    data["shoe"] = [
+        {"id": "r2p1", "rank": "10", "suit": "spades"},
+        {"id": "r2d1", "rank": "10", "suit": "hearts"},
+        {"id": "r2p2", "rank": "K", "suit": "clubs"},
+        {"id": "r2d2", "rank": "8", "suit": "diamonds"},
+        *data["shoe"],
+    ]
+    data["seats"][0]["bet"] = 50
+    row.payload = data
+    db.session.commit()
+
+    client.post(f"/api/blackjack/rooms/{code}/command", json={"action": "lock_bet"}, headers=headers)
+    runtime.drain_room(code)
+    client.post(f"/api/blackjack/rooms/{code}/command", json={"action": "stand"}, headers=headers)
+    runtime.drain_room(code)
+
+    row = db.session.get(Room, code)
+    assert row.payload["phase"] == "settled"
+    assert row.payload["seats"][0]["reboughtThisRound"] is False
+
+    stats = client.get("/api/blackjack/stats", headers=headers).get_json()["statistics"]
+    unlocked = {a["id"] for a in stats["achievements"] if a["unlocked"]}
+    assert "comeback_rebuy" in unlocked
+
+    # Separate user (user 4): rebuy, LOSE round 2, then WIN round 3 -> must NOT falsely unlock comeback_rebuy
+    c4, h4 = make_client(app, user_id=4)
+    code4 = c4.post("/api/blackjack/solo", json={"bankroll": 500}, headers=h4).get_json()["room"]["code"]
+    row4 = db.session.get(Room, code4)
+    d4 = copy.deepcopy(row4.payload)
+    d4["shoe"] = [
+        {"id": "u4r1p1", "rank": "10", "suit": "spades"},
+        {"id": "u4r1d1", "rank": "10", "suit": "hearts"},
+        {"id": "u4r1p2", "rank": "7", "suit": "clubs"},
+        {"id": "u4r1d2", "rank": "K", "suit": "diamonds"},
+        *d4["shoe"],
+    ]
+    d4["seats"][0]["bet"] = 500
+    row4.payload = d4
+    db.session.commit()
+    c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "lock_bet"}, headers=h4)
+    runtime.drain_room(code4)
+    c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "stand"}, headers=h4)
+    runtime.drain_room(code4)
+    c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "rebuy", "amount": 1000}, headers=h4)
+    c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "next_round"}, headers=h4)
+
+    # Round 2 loss
+    row4 = db.session.get(Room, code4)
+    d4 = copy.deepcopy(row4.payload)
+    d4["shoe"] = [
+        {"id": "u4r2p1", "rank": "10", "suit": "spades"},
+        {"id": "u4r2d1", "rank": "10", "suit": "hearts"},
+        {"id": "u4r2p2", "rank": "7", "suit": "clubs"},
+        {"id": "u4r2d2", "rank": "K", "suit": "diamonds"},
+        *d4["shoe"],
+    ]
+    d4["seats"][0]["bet"] = 50
+    row4.payload = d4
+    db.session.commit()
+    c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "lock_bet"}, headers=h4)
+    runtime.drain_room(code4)
+    c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "stand"}, headers=h4)
+    runtime.drain_room(code4)
+
+    # Round 3 win
+    c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "next_round"}, headers=h4)
+    row4 = db.session.get(Room, code4)
+    d4 = copy.deepcopy(row4.payload)
+    d4["shoe"] = [
+        {"id": "u4r3p1", "rank": "10", "suit": "spades"},
+        {"id": "u4r3d1", "rank": "10", "suit": "hearts"},
+        {"id": "u4r3p2", "rank": "K", "suit": "clubs"},
+        {"id": "u4r3d2", "rank": "8", "suit": "diamonds"},
+        *d4["shoe"],
+    ]
+    d4["seats"][0]["bet"] = 50
+    row4.payload = d4
+    db.session.commit()
+    c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "lock_bet"}, headers=h4)
+    runtime.drain_room(code4)
+    c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "stand"}, headers=h4)
+    runtime.drain_room(code4)
+
+    stats4 = c4.get("/api/blackjack/stats", headers=h4).get_json()["statistics"]
+    unlocked4 = {a["id"] for a in stats4["achievements"] if a["unlocked"]}
+    assert "comeback_rebuy" not in unlocked4

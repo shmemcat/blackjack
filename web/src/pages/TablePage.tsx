@@ -29,6 +29,7 @@ import {
   formatCurrency,
   formatSignedCurrency,
   getDealerUpcard,
+  insuranceCostForWager,
   MIN_BET,
   summarizeSeatSettlement,
 } from "../game/engine";
@@ -953,7 +954,7 @@ function LiveTableBoard({
       : null;
 
   const insuranceCost =
-    mySeat.hands[0] ? Math.floor(mySeat.hands[0].wager / 2) : 0;
+    mySeat.hands[0] ? insuranceCostForWager(mySeat.hands[0].wager) : 0;
   const isPlayerNaturalOnInsurance =
     state.phase === "insurance" &&
     mySeat.hands.length === 1 &&
@@ -1678,12 +1679,14 @@ function LiveTableBoard({
                     </span>
                   </button>
 
-                  {!isSpectating && mySeat.bankroll < 200 && (
+                  {!isSpectating &&
+                    (state.phase === "betting" || state.phase === "settled") &&
+                    mySeat.bankroll < 200 && (
                     <button
                       type="button"
                       className="game-menu-action"
                       onClick={() => {
-                        rebuy(1000);
+                        void rebuy(1000);
                         setActiveOverlay(null);
                       }}
                     >
@@ -2329,8 +2332,12 @@ function LiveTableBoard({
                 label="Top Up $1,000"
                 className="action-btn"
                 onClick={() => {
-                  rebuy(1000);
-                  nextRound(false);
+                  void (async () => {
+                    const ok = await rebuy(1000);
+                    if (ok) {
+                      await nextRound(false);
+                    }
+                  })();
                 }}
               />
               <Button
