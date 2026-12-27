@@ -37,7 +37,11 @@ DEFAULT_TIMINGS = {
     "deal_step_solo": 0.21,
     "deal_step_online": 0.18,
     "deal_land": 0.52,
-    "bot_turn": 0.78,
+    "bot_turn": 0.9,
+    "peer_cue_stand": 0.65,
+    "peer_cue_hit": 0.75,
+    "peer_cue_double": 0.8,
+    "peer_cue_split": 0.85,
     "dealer_flip": 0.62,
     "dealer_hit": 0.96,
 }
@@ -246,6 +250,28 @@ class BlackjackRuntime:
             data, actor_key, self._connected_actors(data["code"]), tokens
         )
 
+    def _peer_cue_delay(self, data: dict, timings: dict[str, float]) -> float:
+        """Hold the next scheduled bot/dealer step until clients finish showing a peer's action cue."""
+        if data.get("mode") != "online":
+            return 0.0
+        last_event = data.get("lastEvent") or {}
+        action = last_event.get("action")
+        if action not in ("stand", "hit", "double", "split"):
+            return 0.0
+        seat_id = last_event.get("seatId")
+        if not seat_id or seat_id == "dealer":
+            return 0.0
+        seats = data.get("seats") or []
+        seat = next((s for s in seats if s["id"] == seat_id), None)
+        if not seat:
+            return 0.0
+        live_humans = sum(
+            1 for s in seats if not s.get("isBot") and not s.get("left")
+        )
+        if not (seat.get("isBot") or seat.get("left") or live_humans > 1):
+            return 0.0
+        return float(timings.get(f"peer_cue_{action}", 0.0))
+
     def schedule_next_work(self, data: dict, now: float | None = None) -> None:
         if data.get("closed") or data.get("status") != "playing":
             data["next"] = None
@@ -286,13 +312,19 @@ class BlackjackRuntime:
             idx = data.get("activeSeatIndex", 0)
             active = data["seats"][idx] if 0 <= idx < len(data["seats"]) else None
             if active and (active["isBot"] or active.get("left")):
-                data["next"] = {"kind": "bot_turn", "seatId": active["id"], "at": ts + t["bot_turn"]}
+                base = t["bot_turn"]
+                delay = (base + self._peer_cue_delay(data, t)) if base > 0 else 0.0
+                data["next"] = {"kind": "bot_turn", "seatId": active["id"], "at": ts + delay}
             else:
                 data["next"] = None
             return
 
         if phase == "dealer_turn":
-            delay = t["dealer_flip"] if not data["dealer"].get("holeRevealed") else t["dealer_hit"]
+            if not data["dealer"].get("holeRevealed"):
+                base = t["dealer_flip"]
+                delay = (base + self._peer_cue_delay(data, t)) if base > 0 else 0.0
+            else:
+                delay = t["dealer_hit"]
             data["next"] = {"kind": "dealer_step", "at": ts + delay}
             return
 

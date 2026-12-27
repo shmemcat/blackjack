@@ -361,7 +361,7 @@ describe("TablePage", () => {
       window.matchMedia = originalMatchMedia;
     });
 
-    it("uses solo layout on mobile with concise status and wager circle in hand stage", () => {
+    it("uses solo layout on mobile with empty phase hint and wager circle in hand stage", () => {
       const soloRoom = makeRoom({
         mode: "solo",
         spectating: false,
@@ -383,7 +383,10 @@ describe("TablePage", () => {
       expect(
         container.querySelector(".table-arena")?.getAttribute("data-mobile-layout"),
       ).toBe("solo");
-      expect(screen.getByText("Place your bet.")).toBeTruthy();
+      expect(
+        container.querySelector(".phase-hint")?.getAttribute("data-open"),
+      ).toBe("false");
+      expect(container.querySelector(".phase-hint")?.textContent).toBe("");
       expect(
         container.querySelector(".player-hand-stage .wager-circle"),
       ).toBeTruthy();
@@ -886,5 +889,1141 @@ describe("TablePage", () => {
       );
     });
     expect(fakeSocket.disconnect).toHaveBeenCalled();
+  });
+
+  it("shows matching score and money pills for both player and peers at settlement", () => {
+    const baseSeat = makeRoom().seats[0];
+    const settledRoom = makeRoom({
+      mode: "online",
+      spectating: false,
+      mySeatIndex: 0,
+      mySeatId: "seat-0",
+      phase: "settled",
+      dealer: {
+        holeRevealed: true,
+        cards: [
+          { id: "d1", rank: "10", suit: "clubs" },
+          { id: "d2", rank: "9", suit: "hearts" },
+        ],
+      },
+      seats: [
+        {
+          ...baseSeat,
+          id: "seat-0",
+          name: "emily",
+          displayName: "Emily",
+          isMine: true,
+          bankroll: 1037.5,
+          bet: 25,
+          hands: [
+            {
+              id: "h-bj",
+              cards: [
+                { id: "p1", rank: "A", suit: "spades" },
+                { id: "p2", rank: "K", suit: "diamonds" },
+              ],
+              wager: 25,
+              status: "blackjack",
+              isSplit: false,
+              isDoubled: false,
+              outcome: "blackjack",
+              net: 37.5,
+              payout: 62.5,
+            },
+            {
+              id: "h-push",
+              cards: [
+                { id: "p3", rank: "10", suit: "hearts" },
+                { id: "p4", rank: "9", suit: "spades" },
+              ],
+              wager: 25,
+              status: "stood",
+              isSplit: true,
+              isDoubled: false,
+              outcome: "push",
+              net: 0,
+              payout: 25,
+            },
+          ],
+        },
+        {
+          ...baseSeat,
+          id: "seat-1",
+          name: "claire",
+          displayName: "Claire",
+          isBot: true,
+          bankroll: 1037.5,
+          bet: 25,
+          hands: [
+            {
+              id: "peer-bj",
+              cards: [
+                { id: "c1", rank: "A", suit: "hearts" },
+                { id: "c2", rank: "Q", suit: "clubs" },
+              ],
+              wager: 25,
+              status: "blackjack",
+              isSplit: false,
+              isDoubled: false,
+              outcome: "blackjack",
+              net: 37.5,
+              payout: 62.5,
+            },
+          ],
+        },
+        {
+          ...baseSeat,
+          id: "seat-2",
+          name: "marcus",
+          displayName: "Marcus",
+          isBot: true,
+          bankroll: 1000,
+          bet: 25,
+          hands: [
+            {
+              id: "peer-push",
+              cards: [
+                { id: "m1", rank: "10", suit: "diamonds" },
+                { id: "m2", rank: "9", suit: "clubs" },
+              ],
+              wager: 25,
+              status: "stood",
+              isSplit: false,
+              isDoubled: false,
+              outcome: "push",
+              net: 0,
+              payout: 25,
+            },
+          ],
+        },
+      ],
+    });
+
+    const { container } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={settledRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const playerPillGroups = Array.from(
+      container.querySelectorAll(".player-zone .hand-meta-row"),
+    ).map((row) =>
+      Array.from(row.querySelectorAll(".score-pill")).map(
+        (el) => el.textContent,
+      ),
+    );
+    expect(playerPillGroups).toEqual([
+      ["21!", "+$37.50"],
+      ["19", "$0"],
+    ]);
+
+    const peerPillGroups = Array.from(
+      container.querySelectorAll(".peer-seat-slot .hand-meta-row"),
+    ).map((row) =>
+      Array.from(row.querySelectorAll(".score-pill")).map(
+        (el) => el.textContent,
+      ),
+    );
+    expect(peerPillGroups).toEqual([
+      ["21!", "+$37.50"],
+      ["19", "$0"],
+    ]);
+  });
+
+  it("renders separate score and 2× pills for doubled and split peer hands just like the player", () => {
+    const baseSeat = makeRoom().seats[0];
+    const playingRoom = makeRoom({
+      mode: "online",
+      spectating: false,
+      mySeatIndex: 0,
+      mySeatId: "seat-0",
+      phase: "player_turn",
+      activeSeatIndex: 2,
+      dealer: {
+        holeRevealed: false,
+        cards: [
+          { id: "d1", faceDown: true },
+          { id: "d2", rank: "6", suit: "hearts", faceDown: false },
+        ],
+      },
+      seats: [
+        {
+          ...baseSeat,
+          id: "seat-0",
+          name: "emily",
+          displayName: "Emily",
+          isMine: true,
+          hands: [
+            {
+              id: "h-player-dbl",
+              cards: [
+                { id: "p1", rank: "6", suit: "spades" },
+                { id: "p2", rank: "5", suit: "diamonds" },
+                { id: "p3", rank: "6", suit: "clubs" },
+              ],
+              wager: 100,
+              status: "stood",
+              isSplit: false,
+              isDoubled: true,
+            },
+          ],
+        },
+        {
+          ...baseSeat,
+          id: "seat-1",
+          name: "claire",
+          displayName: "Claire",
+          isBot: true,
+          hands: [
+            {
+              id: "h-peer-dbl",
+              cards: [
+                { id: "c1", rank: "7", suit: "hearts" },
+                { id: "c2", rank: "4", suit: "clubs" },
+                { id: "c3", rank: "6", suit: "spades" },
+              ],
+              wager: 100,
+              status: "stood",
+              isSplit: false,
+              isDoubled: true,
+            },
+          ],
+        },
+        {
+          ...baseSeat,
+          id: "seat-2",
+          name: "marcus",
+          displayName: "Marcus",
+          isBot: true,
+          activeHandIndex: 1,
+          hands: [
+            {
+              id: "h-peer-split-1",
+              cards: [
+                { id: "m1", rank: "8", suit: "diamonds" },
+                { id: "m2", rank: "3", suit: "clubs" },
+                { id: "m3", rank: "9", suit: "hearts" },
+              ],
+              wager: 100,
+              status: "stood",
+              isSplit: true,
+              isDoubled: true,
+            },
+            {
+              id: "h-peer-split-2",
+              cards: [
+                { id: "m4", rank: "8", suit: "spades" },
+                { id: "m5", rank: "10", suit: "diamonds" },
+              ],
+              wager: 50,
+              status: "active",
+              isSplit: true,
+              isDoubled: false,
+            },
+          ],
+        },
+      ],
+    });
+
+    const { container } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={playingRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const playerPillGroups = Array.from(
+      container.querySelectorAll(".player-zone .hand-meta-row"),
+    ).map((row) =>
+      Array.from(row.querySelectorAll(".score-pill")).map(
+        (el) => el.textContent,
+      ),
+    );
+    expect(playerPillGroups).toEqual([["17", "2×"]]);
+
+    const peerPillGroups = Array.from(
+      container.querySelectorAll(".peer-seat-slot .hand-meta-row"),
+    ).map((row) =>
+      Array.from(row.querySelectorAll(".score-pill")).map(
+        (el) => el.textContent,
+      ),
+    );
+    expect(peerPillGroups).toEqual([
+      ["17", "2×"],
+      ["20", "2×"],
+      ["18"],
+    ]);
+
+    const activePeerScorePill = container.querySelector(
+      ".peer-seat-slot[data-peer-slot='1'] .peer-split-hand:last-child .peer-score-pill",
+    );
+    expect(activePeerScorePill?.className).toContain("score-pill-active");
+  });
+
+  it("highlights natural blackjack score pills in gold for both player and peers during play", () => {
+    const baseSeat = makeRoom().seats[0];
+    const blackjackInPlayRoom = makeRoom({
+      mode: "online",
+      spectating: false,
+      mySeatIndex: 0,
+      mySeatId: "seat-0",
+      phase: "player_turn",
+      activeSeatIndex: 2,
+      dealer: {
+        holeRevealed: false,
+        cards: [
+          { id: "d1", faceDown: true },
+          { id: "d2", rank: "8", suit: "clubs", faceDown: false },
+        ],
+      },
+      seats: [
+        {
+          ...baseSeat,
+          id: "seat-0",
+          name: "emily",
+          displayName: "Emily",
+          isMine: true,
+          hands: [
+            {
+              id: "h-player-bj",
+              cards: [
+                { id: "p1", rank: "A", suit: "spades" },
+                { id: "p2", rank: "J", suit: "hearts" },
+              ],
+              wager: 50,
+              status: "blackjack",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+        },
+        {
+          ...baseSeat,
+          id: "seat-1",
+          name: "claire",
+          displayName: "Claire",
+          isBot: true,
+          hands: [
+            {
+              id: "h-peer-bj",
+              cards: [
+                { id: "c1", rank: "A", suit: "diamonds" },
+                { id: "c2", rank: "K", suit: "clubs" },
+              ],
+              wager: 50,
+              status: "blackjack",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+        },
+        {
+          ...baseSeat,
+          id: "seat-2",
+          name: "marcus",
+          displayName: "Marcus",
+          isBot: true,
+          hands: [
+            {
+              id: "h-peer-active",
+              cards: [
+                { id: "m1", rank: "10", suit: "hearts" },
+                { id: "m2", rank: "6", suit: "spades" },
+              ],
+              wager: 50,
+              status: "active",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+        },
+      ],
+    });
+
+    const { container } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={blackjackInPlayRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const playerScorePill = container.querySelector(".player-score-pill");
+    expect(playerScorePill?.textContent).toBe("21!");
+    expect(playerScorePill?.className).toContain("score-pill-gold");
+
+    const peerBjPill = container.querySelector(
+      ".peer-seat-slot[data-peer-slot='0'] .peer-score-pill",
+    );
+    expect(peerBjPill?.textContent).toBe("21!");
+    expect(peerBjPill?.className).toContain("score-pill-gold");
+  });
+
+  it("omits 'Soft' on settled/stood hands and shows only money pills on settled compact split peers", () => {
+    const baseSeat = makeRoom().seats[0];
+    const settledSoftAndSplitRoom = makeRoom({
+      mode: "online",
+      spectating: false,
+      mySeatIndex: 0,
+      mySeatId: "seat-0",
+      phase: "settled",
+      dealer: {
+        holeRevealed: true,
+        cards: [
+          { id: "d1", rank: "A", suit: "spades" },
+          { id: "d2", rank: "7", suit: "hearts" },
+        ],
+      },
+      seats: [
+        {
+          ...baseSeat,
+          id: "seat-0",
+          name: "emily",
+          displayName: "Emily",
+          isMine: true,
+          hands: [
+            {
+              id: "h-player-soft",
+              cards: [
+                { id: "p1", rank: "A", suit: "diamonds" },
+                { id: "p2", rank: "8", suit: "clubs" },
+              ],
+              wager: 50,
+              status: "stood",
+              isSplit: false,
+              isDoubled: false,
+              outcome: "win",
+              net: 50,
+              payout: 100,
+            },
+          ],
+        },
+        {
+          ...baseSeat,
+          id: "seat-1",
+          name: "nora",
+          displayName: "Nora",
+          isBot: true,
+          hands: [
+            {
+              id: "h-peer-split-1",
+              cards: [
+                { id: "n1", rank: "A", suit: "diamonds" },
+                { id: "n2", rank: "8", suit: "diamonds" },
+              ],
+              wager: 50,
+              status: "stood",
+              isSplit: true,
+              isDoubled: false,
+              outcome: "win",
+              net: 50,
+              payout: 100,
+            },
+            {
+              id: "h-peer-split-2",
+              cards: [
+                { id: "n3", rank: "A", suit: "spades" },
+                { id: "n4", rank: "8", suit: "spades" },
+              ],
+              wager: 50,
+              status: "stood",
+              isSplit: true,
+              isDoubled: false,
+              outcome: "win",
+              net: 50,
+              payout: 100,
+            },
+          ],
+        },
+      ],
+    });
+
+    const { container } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={settledSoftAndSplitRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(container.querySelector(".dealer-score-pill")?.textContent).toBe("18");
+
+    const playerPills = Array.from(
+      container.querySelectorAll(".player-zone .hand-meta-row .score-pill"),
+    ).map((el) => el.textContent);
+    expect(playerPills).toEqual(["19", "+$50"]);
+
+    const peerOpenPills = Array.from(
+      container.querySelectorAll(".peer-seat-slot .hand-meta-row"),
+    ).map((row) =>
+      Array.from(row.querySelectorAll(".score-pill"))
+        .filter((el) => el.getAttribute("data-open") !== "false")
+        .map((el) => el.textContent),
+    );
+    expect(peerOpenPills).toEqual([["+$50"], ["+$50"]]);
+  });
+
+  it("keeps 2× pills at settlement and shows separate insurance pills across insurance states", () => {
+    const baseSeat = makeRoom().seats[0];
+
+    const insurancePendingRoom = makeRoom({
+      mode: "online",
+      spectating: false,
+      mySeatIndex: 0,
+      mySeatId: "seat-0",
+      phase: "insurance",
+      dealer: {
+        holeRevealed: false,
+        cards: [
+          { id: "d1", faceDown: true },
+          { id: "d2", rank: "A", suit: "spades", faceDown: false },
+        ],
+      },
+      seats: [
+        {
+          ...baseSeat,
+          id: "seat-0",
+          name: "emily",
+          displayName: "Emily",
+          isMine: true,
+          insuranceBet: 25,
+          insuranceDecided: true,
+          hands: [
+            {
+              id: "h-ins-0",
+              cards: [
+                { id: "p1", rank: "10", suit: "spades" },
+                { id: "p2", rank: "8", suit: "diamonds" },
+              ],
+              wager: 50,
+              status: "active",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+        },
+        {
+          ...baseSeat,
+          id: "seat-1",
+          name: "alex",
+          displayName: "Alex",
+          isBot: false,
+          insuranceBet: 25,
+          insuranceDecided: true,
+          hands: [
+            {
+              id: "h-ins-1",
+              cards: [
+                { id: "a1", rank: "10", suit: "hearts" },
+                { id: "a2", rank: "9", suit: "clubs" },
+              ],
+              wager: 50,
+              status: "active",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+        },
+      ],
+    });
+
+    const { container, rerender } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={insurancePendingRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const openPillsIn = (selector: string) =>
+      Array.from(container.querySelectorAll(selector)).map((row) =>
+        Array.from(row.querySelectorAll(".score-pill"))
+          .filter((el) => el.getAttribute("data-open") !== "false")
+          .map((el) => el.textContent),
+      );
+
+    expect(openPillsIn(".player-zone .hand-meta-row")).toEqual([
+      ["18", "Insured"],
+    ]);
+    expect(openPillsIn(".peer-seat-slot .hand-meta-row")).toEqual([
+      ["19", "Insured"],
+    ]);
+
+    // Settled: Dealer has Blackjack (insurance wins 2:1)
+    const settledDealerBjRoom = makeRoom({
+      ...insurancePendingRoom,
+      revision: 6,
+      phase: "settled",
+      dealer: {
+        holeRevealed: true,
+        cards: [
+          { id: "d1", rank: "K", suit: "hearts" },
+          { id: "d2", rank: "A", suit: "spades" },
+        ],
+      },
+      seats: [
+        {
+          ...insurancePendingRoom.seats[0],
+          hands: [
+            {
+              ...insurancePendingRoom.seats[0].hands[0],
+              status: "stood",
+              outcome: "loss",
+              net: -50,
+              payout: 0,
+            },
+          ],
+        },
+        {
+          ...insurancePendingRoom.seats[1],
+          hands: [
+            {
+              ...insurancePendingRoom.seats[1].hands[0],
+              status: "stood",
+              outcome: "loss",
+              net: -50,
+              payout: 0,
+            },
+          ],
+        },
+      ],
+    });
+
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={settledDealerBjRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(openPillsIn(".player-zone .hand-meta-row")).toEqual([
+      ["18", "−$50", "Ins +$50"],
+    ]);
+    expect(openPillsIn(".peer-seat-slot .hand-meta-row")).toEqual([
+      ["19", "−$50", "Ins +$50"],
+    ]);
+
+    // Settled: Dealer does not have Blackjack, player & peer doubled and won, player had lost insurance
+    const settledDoubledRoom = makeRoom({
+      ...insurancePendingRoom,
+      revision: 7,
+      phase: "settled",
+      dealer: {
+        holeRevealed: true,
+        cards: [
+          { id: "d1", rank: "7", suit: "hearts" },
+          { id: "d2", rank: "A", suit: "spades" },
+        ],
+      },
+      seats: [
+        {
+          ...insurancePendingRoom.seats[0],
+          insuranceBet: 25,
+          hands: [
+            {
+              id: "h-dbl-0",
+              cards: [
+                { id: "p1", rank: "6", suit: "spades" },
+                { id: "p2", rank: "5", suit: "diamonds" },
+                { id: "p3", rank: "9", suit: "clubs" },
+              ],
+              wager: 100,
+              status: "stood",
+              isSplit: false,
+              isDoubled: true,
+              outcome: "win",
+              net: 100,
+              payout: 200,
+            },
+          ],
+        },
+        {
+          ...insurancePendingRoom.seats[1],
+          insuranceBet: 0,
+          hands: [
+            {
+              id: "h-dbl-1",
+              cards: [
+                { id: "a1", rank: "7", suit: "hearts" },
+                { id: "a2", rank: "4", suit: "clubs" },
+                { id: "a3", rank: "9", suit: "diamonds" },
+              ],
+              wager: 100,
+              status: "stood",
+              isSplit: false,
+              isDoubled: true,
+              outcome: "win",
+              net: 100,
+              payout: 200,
+            },
+          ],
+        },
+      ],
+    });
+
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={settledDoubledRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(openPillsIn(".player-zone .hand-meta-row")).toEqual([
+      ["20", "2×", "+$100", "Ins −$25"],
+    ]);
+    expect(openPillsIn(".peer-seat-slot .hand-meta-row")).toEqual([
+      ["20", "2×", "+$100"],
+    ]);
+  });
+
+  it("shows a peer speech tag above the acting seat without phase hints, then advances the active seat", () => {
+    vi.useFakeTimers();
+    try {
+      const sock = makeFakeSocket();
+      apiMocks.connectBlackjackSocket.mockReturnValue(sock);
+      const baseSeat = makeRoom().seats[0];
+      const initialRoom = makeRoom({
+        mode: "online",
+        spectating: false,
+        mySeatIndex: 0,
+        mySeatId: "seat-0",
+        phase: "player_turn",
+        revision: 5,
+        activeSeatIndex: 1,
+        dealer: {
+          holeRevealed: false,
+          cards: [
+            { id: "d1", faceDown: true },
+            { id: "d2", rank: "9", suit: "hearts", faceDown: false },
+          ],
+        },
+        seats: [
+          {
+            ...baseSeat,
+            id: "seat-0",
+            name: "emily",
+            displayName: "Emily",
+            isMine: true,
+            hands: [
+              {
+                id: "h0",
+                cards: [
+                  { id: "e1", rank: "10", suit: "spades" },
+                  { id: "e2", rank: "9", suit: "diamonds" },
+                ],
+                wager: 25,
+                status: "stood",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+          {
+            ...baseSeat,
+            id: "seat-1",
+            name: "claire",
+            displayName: "Claire",
+            isBot: true,
+            hands: [
+              {
+                id: "h1",
+                cards: [
+                  { id: "c1", rank: "10", suit: "clubs" },
+                  { id: "c2", rank: "8", suit: "hearts" },
+                ],
+                wager: 25,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+          {
+            ...baseSeat,
+            id: "seat-2",
+            name: "marcus",
+            displayName: "Marcus",
+            isBot: true,
+            hands: [
+              {
+                id: "h2",
+                cards: [
+                  { id: "m1", rank: "8", suit: "diamonds" },
+                  { id: "m2", rank: "7", suit: "clubs" },
+                ],
+                wager: 25,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+        ],
+        lastEvent: null,
+      });
+
+      const { container } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={initialRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      const phaseHint = () => container.querySelector(".phase-hint");
+      const claireSlot = () =>
+        container.querySelector(".peer-seat-slot[data-peer-slot='0']");
+      const marcusSlot = () =>
+        container.querySelector(".peer-seat-slot[data-peer-slot='1']");
+
+      expect(phaseHint()?.getAttribute("data-open")).toBe("false");
+      expect(phaseHint()?.textContent).toBe("");
+      expect(claireSlot()?.getAttribute("data-active")).toBe("true");
+      expect(marcusSlot()?.getAttribute("data-active")).toBe("false");
+      expect(claireSlot()?.querySelector(".peer-action-speech")).toBeNull();
+
+      const afterClaireStand: ServerRoomView = {
+        ...initialRoom,
+        revision: 6,
+        activeSeatIndex: 2,
+        seats: initialRoom.seats.map((s) =>
+          s.id === "seat-1"
+            ? {
+                ...s,
+                hands: s.hands.map((h) => ({ ...h, status: "stood" })),
+              }
+            : s,
+        ),
+        lastEvent: {
+          id: "stand-claire-1",
+          kind: "stand",
+          action: "stand",
+          seatId: "seat-1",
+          handId: "h1",
+          label: "Stand",
+          timestamp: Date.now(),
+        },
+      };
+
+      act(() => {
+        sock.handlers.get("blackjack:state")?.(afterClaireStand);
+      });
+
+      const speechTag = claireSlot()?.querySelector(".peer-action-speech");
+      expect(speechTag?.textContent).toBe("Stand");
+      expect(speechTag?.getAttribute("data-action")).toBe("stand");
+      expect(claireSlot()?.getAttribute("data-active")).toBe("true");
+      expect(phaseHint()?.getAttribute("data-open")).toBe("false");
+      expect(phaseHint()?.textContent).toBe("");
+
+      act(() => {
+        vi.advanceTimersByTime(650);
+      });
+
+      expect(claireSlot()?.querySelector(".peer-action-speech")).toBeNull();
+      expect(claireSlot()?.getAttribute("data-active")).toBe("false");
+      expect(marcusSlot()?.getAttribute("data-active")).toBe("true");
+      expect(phaseHint()?.getAttribute("data-open")).toBe("false");
+
+      const afterMarcusHit: ServerRoomView = {
+        ...afterClaireStand,
+        revision: 7,
+        seats: afterClaireStand.seats.map((s) =>
+          s.id === "seat-2"
+            ? {
+                ...s,
+                hands: s.hands.map((h) => ({
+                  ...h,
+                  cards: [
+                    ...h.cards,
+                    { id: "m3", rank: "4", suit: "spades" },
+                  ],
+                })),
+              }
+            : s,
+        ),
+        lastEvent: {
+          id: "hit-marcus-1",
+          kind: "hit_card",
+          action: "hit",
+          seatId: "seat-2",
+          handId: "h2",
+          label: "Hit",
+          timestamp: Date.now(),
+        },
+      };
+
+      act(() => {
+        sock.handlers.get("blackjack:state")?.(afterMarcusHit);
+      });
+
+      const hitTag = marcusSlot()?.querySelector(".peer-action-speech");
+      expect(hitTag?.textContent).toBe("Hit!");
+      expect(hitTag?.getAttribute("data-action")).toBe("hit");
+      expect(phaseHint()?.getAttribute("data-open")).toBe("false");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the local player's own speech tag above their seat without locking their turn", () => {
+    vi.useFakeTimers();
+    try {
+      const sock = makeFakeSocket();
+      apiMocks.connectBlackjackSocket.mockReturnValue(sock);
+      const baseSeat = makeRoom().seats[0];
+      const initialRoom = makeRoom({
+        mode: "online",
+        spectating: false,
+        mySeatIndex: 0,
+        mySeatId: "seat-0",
+        phase: "player_turn",
+        revision: 5,
+        activeSeatIndex: 0,
+        dealer: {
+          holeRevealed: false,
+          cards: [
+            { id: "d1", faceDown: true },
+            { id: "d2", rank: "7", suit: "hearts", faceDown: false },
+          ],
+        },
+        seats: [
+          {
+            ...baseSeat,
+            id: "seat-0",
+            name: "emily",
+            displayName: "Emily",
+            isMine: true,
+            hands: [
+              {
+                id: "h0",
+                cards: [
+                  { id: "e1", rank: "6", suit: "spades" },
+                  { id: "e2", rank: "5", suit: "diamonds" },
+                ],
+                wager: 25,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+        ],
+        lastEvent: null,
+      });
+
+      const { container } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={initialRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      expect(container.querySelector(".player-zone .player-action-speech")).toBeNull();
+
+      const afterMyHit: ServerRoomView = {
+        ...initialRoom,
+        revision: 6,
+        seats: initialRoom.seats.map((s) => ({
+          ...s,
+          hands: s.hands.map((h) => ({
+            ...h,
+            cards: [...h.cards, { id: "e3", rank: "4", suit: "clubs" }],
+          })),
+        })),
+        lastEvent: {
+          id: "hit-self-1",
+          kind: "hit_card",
+          action: "hit",
+          seatId: "seat-0",
+          handId: "h0",
+          label: "Hit",
+          timestamp: Date.now(),
+        },
+      };
+
+      act(() => {
+        sock.handlers.get("blackjack:state")?.(afterMyHit);
+      });
+
+      const selfTag = container.querySelector(
+        ".player-zone .player-action-speech",
+      );
+      expect(selfTag?.textContent).toBe("Hit!");
+      expect(selfTag?.getAttribute("data-action")).toBe("hit");
+
+      act(() => {
+        vi.advanceTimersByTime(750);
+      });
+
+      expect(container.querySelector(".player-zone .player-action-speech")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens phase hint for waiting-for-bets, insurance, and settlement, then shrinks it out cleanly", () => {
+    vi.useFakeTimers();
+    try {
+      const baseSeat = makeRoom().seats[0];
+      const lockedBetRoom = makeRoom({
+        mode: "online",
+        spectating: false,
+        mySeatIndex: 0,
+        mySeatId: "seat-0",
+        phase: "betting",
+        seats: [{ ...baseSeat, isMine: true, bet: 50, betLocked: true }],
+      });
+
+      const { container, rerender } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={lockedBetRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      const hint = () => container.querySelector(".phase-hint");
+      expect(hint()?.getAttribute("data-open")).toBe("true");
+      expect(hint()?.textContent).toContain("Waiting for other wagers");
+
+      const insuranceRoom = makeRoom({
+        ...lockedBetRoom,
+        revision: 6,
+        phase: "insurance",
+        dealer: {
+          holeRevealed: false,
+          cards: [
+            { id: "d1", faceDown: true },
+            { id: "d2", rank: "A", suit: "spades", faceDown: false },
+          ],
+        },
+        seats: [
+          {
+            ...baseSeat,
+            isMine: true,
+            bet: 50,
+            betLocked: true,
+            hands: [
+              {
+                id: "h1",
+                cards: [
+                  { id: "p1", rank: "10", suit: "spades" },
+                  { id: "p2", rank: "9", suit: "diamonds" },
+                ],
+                wager: 50,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+        ],
+      });
+
+      rerender(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={insuranceRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      expect(hint()?.getAttribute("data-open")).toBe("true");
+      expect(hint()?.textContent).toContain("Insurance (2:1)");
+
+      const playerTurnRoom = makeRoom({
+        ...insuranceRoom,
+        revision: 7,
+        phase: "player_turn",
+      });
+
+      rerender(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={playerTurnRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      // Immediately switches to data-open="false" while keeping text briefly for shrink-out
+      expect(hint()?.getAttribute("data-open")).toBe("false");
+      expect(hint()?.textContent).toContain("Insurance (2:1)");
+
+      act(() => {
+        vi.advanceTimersByTime(220);
+      });
+
+      expect(hint()?.getAttribute("data-open")).toBe("false");
+      expect(hint()?.textContent).toBe("");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

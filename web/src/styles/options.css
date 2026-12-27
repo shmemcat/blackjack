@@ -16,7 +16,7 @@
 }
 
 .opt-body {
-  width: min(100%, 460px);
+  width: min(100%, 600px);
   margin: 24px auto 0;
   text-align: center;
 }
@@ -681,6 +681,12 @@
 /* ==========================================================================
    Responsive & Reduced Motion
    ========================================================================== */
+@media (max-width: 768px) {
+  .opt-body {
+    width: min(100%, 460px);
+  }
+}
+
 @media (max-width: 540px) {
   .opt-cardback-compact {
     gap: 18px;

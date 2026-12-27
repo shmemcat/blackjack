@@ -1,5 +1,8 @@
 """Additional edge-case tests: limits, leaderboard Top-10 & tie-breaks, insurance, and rebuy."""
 
+import copy
+import pytest
+
 from blackjack_server import engine
 from blackjack_server.models import HandResult, Room, db
 from blackjack_server.time_utils import utcnow
@@ -394,3 +397,53 @@ def test_rebuy_during_betting_preserves_locked_and_existing_wagers(app_ctx):
     assert bob_rebuy_broke.get_json()["room"]["seats"][1]["bankroll"] == 1000.0
     assert bob_rebuy_broke.get_json()["room"]["seats"][1]["bet"] == 50.0
     assert bob_rebuy_broke.get_json()["room"]["seats"][1]["betLocked"] is False
+
+
+def test_bot_turn_pacing_allows_peer_cue_and_turn_prompt(app_ctx):
+    app, _socketio, runtime = app_ctx
+    saved_timings = app.config.get("BLACKJACK_TIMINGS")
+    app.config["BLACKJACK_TIMINGS"] = {}
+    try:
+        base_room = {
+            "status": "playing",
+            "mode": "online",
+            "closed": False,
+            "phase": "player_turn",
+            "activeSeatIndex": 1,
+            "dealer": {"cards": [], "holeRevealed": False},
+            "seats": [
+                {"id": "seat-0", "isBot": False, "left": False},
+                {"id": "seat-1", "isBot": True, "left": False},
+                {"id": "seat-2", "isBot": True, "left": False},
+            ],
+        }
+
+        # After the single human finishes their turn, bot 1 gets the full 0.9s turn beat
+        after_human = copy.deepcopy(base_room)
+        after_human["lastEvent"] = {"id": "e1", "kind": "stand", "action": "stand", "seatId": "seat-0"}
+        runtime.schedule_next_work(after_human, now=100.0)
+        assert after_human["next"]["kind"] == "bot_turn"
+        assert after_human["next"]["at"] == pytest.approx(100.9)
+
+        # After bot 1 stands, bot 2 waits for the stand cue (0.65s) plus the full 0.9s turn beat
+        after_bot_stand = copy.deepcopy(base_room)
+        after_bot_stand["activeSeatIndex"] = 2
+        after_bot_stand["lastEvent"] = {"id": "e2", "kind": "stand", "action": "stand", "seatId": "seat-1"}
+        runtime.schedule_next_work(after_bot_stand, now=100.0)
+        assert after_bot_stand["next"]["at"] == pytest.approx(101.55)
+
+        # After bot 1 hits, the next bot action waits for the hit cue (0.75s) plus 0.9s
+        after_bot_hit = copy.deepcopy(base_room)
+        after_bot_hit["lastEvent"] = {"id": "e3", "kind": "hit_card", "action": "hit", "seatId": "seat-1"}
+        runtime.schedule_next_work(after_bot_hit, now=100.0)
+        assert after_bot_hit["next"]["at"] == pytest.approx(101.65)
+
+        # Transitioning to dealer_turn after a bot's final action waits for the peer cue before flipping
+        to_dealer = copy.deepcopy(base_room)
+        to_dealer["phase"] = "dealer_turn"
+        to_dealer["lastEvent"] = {"id": "e4", "kind": "hit_card", "action": "double", "seatId": "seat-2"}
+        runtime.schedule_next_work(to_dealer, now=100.0)
+        assert to_dealer["next"]["kind"] == "dealer_step"
+        assert to_dealer["next"]["at"] == pytest.approx(100.0 + 0.62 + 0.8)
+    finally:
+        app.config["BLACKJACK_TIMINGS"] = saved_timings

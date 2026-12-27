@@ -1208,7 +1208,7 @@ describe("Multiplayer Peer Action Cues", () => {
     assert.ok(getPeerActionCueDurationMs("hit", false) > 520);
     assert.ok(getPeerActionCueDurationMs("double", false) > 520);
     assert.ok(getPeerActionCueDurationMs("split", false) > 630);
-    assert.ok(getPeerActionCueDurationMs("stand", false) >= 750);
+    assert.ok(getPeerActionCueDurationMs("stand", false) >= 650);
     assert.equal(getPeerActionCueDurationMs("stand", true), 260);
   });
 

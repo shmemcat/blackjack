@@ -23,7 +23,7 @@
   gap: 16px;
   flex: 1;
   min-height: 620px;
-  padding: 35px 35px 24px;
+  padding: 35px 35px 12px;
   border-radius: 24px;
   background:
     radial-gradient(
@@ -502,6 +502,7 @@
   transition:
     width 280ms cubic-bezier(0.22, 1, 0.36, 1),
     margin-left 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin-right 280ms cubic-bezier(0.22, 1, 0.36, 1),
     padding-inline 280ms cubic-bezier(0.22, 1, 0.36, 1),
     border-width 280ms cubic-bezier(0.22, 1, 0.36, 1),
     background-color 220ms ease,
@@ -525,25 +526,10 @@
 }
 
 .animated-score-pill[data-open="false"],
-.peer-status-pill-anim[data-open="false"] {
+.score-pill-compact[data-open="false"] {
   padding-inline: 0;
   border-width: 0;
   pointer-events: none;
-}
-
-.peer-status-pill-anim {
-  height: 21px;
-  box-sizing: border-box;
-  overflow: hidden;
-  white-space: nowrap;
-  flex-shrink: 0;
-  transition:
-    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    padding-inline 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    border-width 280ms cubic-bezier(0.22, 1, 0.36, 1),
-    background-color 220ms ease,
-    border-color 220ms ease,
-    color 220ms ease;
 }
 
 .animated-score-pill-text {
@@ -594,6 +580,7 @@
 .score-pill {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   min-height: 28px;
   padding: 4px 12px;
@@ -605,6 +592,20 @@
   line-height: 1.25;
   color: var(--text);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.score-pill-compact {
+  height: 21px;
+  min-height: 21px;
+  max-width: 100%;
+  padding: 2px 9px;
+  font-size: 11px;
+}
+
+.score-pill-compact[data-open="false"] {
+  padding-inline: 0;
+  border-width: 0;
 }
 
 .score-pill-active {
@@ -735,7 +736,7 @@
   line-height: 1.5;
 }
 
-/* Sister-Site Phase Hint (No Capsule Pill — Pure Centered Typography + Ellipses) */
+/* Sister-Site Phase Hint (No Capsule Pill — Pure Centered Typography + Subtle Grow/Shrink) */
 .phase-hint {
   margin: 0;
   min-height: 24px;
@@ -747,6 +748,29 @@
   letter-spacing: 0.015em;
   color: var(--text);
   opacity: 0.9;
+}
+
+.phase-hint-inner {
+  display: inline-block;
+  transform-origin: center center;
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease-out;
+}
+
+.phase-hint[data-open="true"] .phase-hint-inner {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.phase-hint[data-open="false"] .phase-hint-inner {
+  opacity: 0;
+  transform: scale(0.92);
+  pointer-events: none;
+  user-select: none;
+  transition:
+    transform 190ms cubic-bezier(0.4, 0, 1, 1),
+    opacity 180ms ease-in;
 }
 
 .phase-hint-turn {
@@ -1014,7 +1038,6 @@
 
 .online-seats-stage {
   position: relative;
-  z-index: 1;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 14px 10px;
@@ -1046,6 +1069,7 @@
 }
 
 .peer-seat-slot {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1054,6 +1078,129 @@
   min-width: 0;
   max-width: 100%;
   padding: 4px 2px 2px;
+}
+
+/* Keep static seat elements above the backdrop (0) while letting speech tags (48)
+   float above flying cards (45) without creating a trapping stacking context on the slot */
+.peer-seat-cards,
+.peer-card-placeholders,
+.peer-wager-stage,
+.peer-seat-slot .hand-meta-row,
+.peer-seat-slot .player-seat-badge {
+  position: relative;
+  z-index: 1;
+}
+
+/* Option 2: Parlor Speech Tag Floating Above Acting Peer's Cards (Above Flying Cards) */
+.peer-action-speech {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 7px);
+  z-index: 48;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  box-shadow: 0 5px 14px var(--shadow);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: 0.03em;
+  color: var(--text);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: bj-peer-speech var(--peer-speech-ms, 750ms)
+    cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+:root[data-theme="dark"] .peer-action-speech {
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+}
+
+.peer-action-speech::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  bottom: -4.5px;
+  width: 7px;
+  height: 7px;
+  background: inherit;
+  border-right: 1px solid;
+  border-bottom: 1px solid;
+  border-color: inherit;
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.peer-action-speech-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--primary);
+}
+
+.peer-action-speech-hit {
+  border-color: color-mix(in srgb, var(--primary) 72%, var(--line));
+}
+
+.peer-action-speech-hit .peer-action-speech-dot {
+  background: var(--primary);
+}
+
+.peer-action-speech-stand {
+  border-color: color-mix(in srgb, var(--success) 62%, var(--line));
+}
+
+.peer-action-speech-stand .peer-action-speech-dot {
+  background: var(--success);
+}
+
+.peer-action-speech-double {
+  border-color: color-mix(in srgb, var(--gold) 75%, var(--line));
+  color: color-mix(in srgb, var(--gold) 45%, var(--text));
+}
+
+:root[data-theme="dark"] .peer-action-speech-double {
+  color: var(--gold);
+}
+
+.peer-action-speech-double .peer-action-speech-dot {
+  background: var(--gold);
+}
+
+.peer-action-speech-split {
+  border-color: color-mix(in srgb, var(--silver) 72%, var(--line));
+}
+
+.peer-action-speech-split .peer-action-speech-dot {
+  background: var(--silver);
+}
+
+@keyframes bj-peer-speech {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, 6px) scale(0.88);
+  }
+  18% {
+    opacity: 1;
+    transform: translate(-50%, -2px) scale(1.03);
+  }
+  30% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  76% {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate(-50%, -3px) scale(0.95);
+  }
 }
 
 .peer-seat-cards {
@@ -1123,84 +1270,43 @@
   background: color-mix(in srgb, var(--panel) 24%, transparent);
 }
 
-.peer-status-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 21px;
-  max-width: 100%;
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: var(--soft);
-  border: 1px solid var(--line);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1.25;
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.peer-status-gold {
-  background: color-mix(in srgb, var(--gold) 20%, var(--soft));
-  border-color: color-mix(in srgb, var(--gold) 60%, var(--line));
-  color: color-mix(in srgb, var(--gold) 45%, var(--text));
-}
-
-:root[data-theme="dark"] .peer-status-gold {
-  color: var(--gold);
-}
-
-.peer-status-success {
-  background: color-mix(in srgb, var(--success) 18%, var(--soft));
-  border-color: color-mix(in srgb, var(--success) 54%, var(--line));
-  color: color-mix(in srgb, var(--success) 65%, var(--text));
-}
-
-:root[data-theme="dark"] .peer-status-success {
-  color: var(--success);
-}
-
-.peer-status-danger {
-  background: color-mix(in srgb, var(--danger) 16%, var(--soft));
-  border-color: color-mix(in srgb, var(--danger) 55%, var(--line));
-  color: color-mix(in srgb, var(--danger) 68%, var(--text));
-}
-
-:root[data-theme="dark"] .peer-status-danger {
-  color: var(--danger);
-}
-
-.peer-status-muted {
-  background: var(--soft);
-  border-color: var(--line);
-  color: var(--muted);
-}
-
-.peer-status-spacer {
-  visibility: hidden;
-  pointer-events: none;
-}
-
 /* ==========================================================================
    Player Hand Zone + Sister-Site Player Seat Badge
    ========================================================================== */
 .player-zone {
   position: relative;
-  z-index: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 14px;
+  gap: 6px;
 }
 
-/* Fixed-height player hand stage keeps total board height 100% static across phases */
+.player-hand-stage,
+.player-zone > .seats-rail,
+.player-zone > .coach-banner {
+  position: relative;
+  z-index: 1;
+}
+
+/* Fixed-height player hand stage keeps total board height 100% static across phases.
+   During play, cards + score pill sit slightly lower toward your seat badge so the
+   player's own speech tag floats cleanly above the cards without colliding with peers. */
 .player-hand-stage {
   display: flex;
   align-items: center;
   justify-content: center;
   width: 100%;
-  min-height: 204px;
+  min-height: 228px;
+}
+
+.player-hand-stage[data-playing="true"] {
+  align-items: flex-end;
+  padding-top: 26px;
+}
+
+.player-action-speech {
+  top: 6px;
+  bottom: auto;
 }
 
 .card-fan-spacer {
@@ -1237,8 +1343,8 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 10px;
-  padding: 10px 20px 10px;
+  gap: 9px;
+  padding: 12px 20px 10px;
   border-radius: 18px;
   border: 2px solid transparent;
   background: transparent;
@@ -1251,7 +1357,7 @@
 
 .hands-row-split .hand-panel {
   flex: 0 0 auto;
-  padding: 10px 8px 10px;
+  padding: 12px 8px 10px;
   background: transparent;
   border-color: transparent;
   box-shadow: none;
@@ -1282,6 +1388,36 @@
   flex-wrap: wrap;
   gap: 8px;
   min-height: 28px;
+}
+
+.hand-meta-row > .animated-score-pill[data-open="false"]:not(:last-child) {
+  margin-right: -8px;
+}
+
+.hand-meta-row-compact {
+  gap: 5px;
+  min-height: 21px;
+}
+
+.hand-meta-row-compact > .animated-score-pill[data-open="false"]:not(:last-child) {
+  margin-right: -5px;
+}
+
+.hand-meta-row-tight {
+  gap: 3px;
+}
+
+.hand-meta-row-tight > .score-pill-compact {
+  padding: 2px 7px;
+}
+
+.hand-meta-row-tight > .animated-score-pill[data-open="false"] {
+  padding-inline: 0;
+  border-width: 0;
+}
+
+.hand-meta-row-tight > .animated-score-pill[data-open="false"]:not(:last-child) {
+  margin-right: -3px;
 }
 
 /* Sister-Site Seats Rail & Player Seat Badge (Hand & Foot / Golf 1:1) */
@@ -2110,7 +2246,11 @@
     grid-row: 2;
     min-width: 0;
     width: 100%;
-    gap: 10px;
+    gap: 6px;
+  }
+
+  .online-seats-stage .player-hand-stage {
+    min-height: 204px;
   }
 
   .online-seats-stage > .peer-seat-slot[data-peer-slot="4"] {
@@ -2228,12 +2368,31 @@
 
   .online-seats-stage .player-zone .hands-row-split .hand-meta-row {
     gap: 4px;
+    min-height: 22px;
   }
 
-  .online-seats-stage .player-zone .hands-row-split .score-pill {
+  .online-seats-stage
+    .player-zone
+    .hands-row-split
+    .hand-meta-row
+    > .animated-score-pill[data-open="false"]:not(:last-child) {
+    margin-right: -4px;
+  }
+
+  .online-seats-stage .player-zone .hands-row-split .score-pill,
+  .online-seats-stage .player-zone .hands-row-split .animated-score-pill {
+    height: 22px;
     min-height: 22px;
     padding: 2px 8px;
     font-size: 11px;
+  }
+
+  .online-seats-stage
+    .player-zone
+    .hands-row-split
+    .animated-score-pill[data-open="false"] {
+    padding-inline: 0;
+    border-width: 0;
   }
 
   .online-seats-stage .wager-stage {
@@ -2636,6 +2795,17 @@
     min-height: var(--m-hand-slot-h);
     align-items: center;
     justify-content: center;
+    padding-top: 0;
+  }
+
+  .player-hand-stage[data-playing="true"] {
+    align-items: center;
+    padding-top: 0;
+  }
+
+  .player-action-speech {
+    top: auto;
+    bottom: calc(100% + 7px);
   }
 
   .player-seat-badge {
@@ -2722,12 +2892,50 @@
     gap: 7px;
   }
 
+  .hand-meta-row > .animated-score-pill[data-open="false"]:not(:last-child) {
+    margin-right: -7px;
+  }
+
+  .hand-meta-row-compact {
+    min-height: 21px;
+    gap: 5px;
+  }
+
+  .hand-meta-row-compact > .animated-score-pill[data-open="false"]:not(:last-child) {
+    margin-right: -5px;
+  }
+
+  .hand-meta-row-tight {
+    gap: 3px;
+  }
+
+  .hand-meta-row-tight > .score-pill-compact {
+    padding: 2px 7px;
+  }
+
+  .hand-meta-row-tight > .animated-score-pill[data-open="false"]:not(:last-child) {
+    margin-right: -3px;
+  }
+
   .score-pill,
   .animated-score-pill {
     height: var(--m-score-pill-h);
     min-height: var(--m-score-pill-h);
     padding: 2px 11px;
     font-size: clamp(11px, 1.45dvh, 13px);
+  }
+
+  .score-pill-compact {
+    height: 21px;
+    min-height: 21px;
+    padding: 2px 9px;
+    font-size: 11px;
+  }
+
+  .animated-score-pill[data-open="false"],
+  .score-pill-compact[data-open="false"] {
+    padding-inline: 0;
+    border-width: 0;
   }
 
   /* Split hands scale fluidly while staying cleanly side-by-side even at 360px */
@@ -2913,8 +3121,13 @@
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: calc(var(--m-ov-peer-card-h) + 28px);
+    min-height: calc(var(--m-ov-peer-card-h) + 28px);
     width: 100%;
+  }
+
+  .table-arena[data-mobile-layout="overview"]
+    .peer-seat-stage-content:has(.peer-seat-cards-split) {
+    justify-content: flex-start;
   }
 
   .table-arena[data-mobile-layout="overview"] .peer-seat-cards {
@@ -3027,7 +3240,8 @@
     flex: 1;
     min-height: 0;
     width: 100%;
-    overflow: clip;
+    overflow-x: clip;
+    overflow-y: visible;
     overflow-clip-margin: 8px;
     touch-action: pan-y pinch-zoom;
     outline-offset: -3px;
@@ -3143,12 +3357,43 @@
     height: calc(var(--m-player-card-w) * 0.36);
   }
 
-  .table-arena[data-mobile-layout="cycle"] .peer-status-pill,
-  .table-arena[data-mobile-layout="cycle"] .peer-status-pill-anim {
-    height: var(--m-score-pill-h);
-    min-height: var(--m-score-pill-h);
-    padding: 2px 11px;
-    font-size: clamp(11px, 1.45dvh, 13px);
+  .table-arena[data-mobile-layout="cycle"] .peer-seat-cards-split {
+    gap: 14px;
+  }
+
+  .table-arena[data-mobile-layout="cycle"] .peer-split-hand {
+    gap: 8px;
+  }
+
+  .table-arena[data-mobile-layout="cycle"] .peer-seat-cards-split .playing-card-sm,
+  .table-arena[data-mobile-layout="cycle"] .peer-seat-cards-split .bj-flip-card-sm,
+  .table-arena[data-mobile-layout="cycle"] .peer-seat-cards-split .peer-card-spacer {
+    width: var(--m-split-card-w);
+    height: var(--m-split-card-h);
+    border-radius: calc(var(--m-split-card-w) * 0.12);
+  }
+
+  .table-arena[data-mobile-layout="cycle"]
+    .peer-seat-cards-split
+    .playing-card-sm
+    .playing-card-rank {
+    font-size: calc(var(--m-split-card-w) * 0.21);
+  }
+
+  .table-arena[data-mobile-layout="cycle"]
+    .peer-seat-cards-split
+    .playing-card-sm
+    .playing-card-corner-suit {
+    width: calc(var(--m-split-card-w) * 0.14);
+    height: calc(var(--m-split-card-w) * 0.14);
+  }
+
+  .table-arena[data-mobile-layout="cycle"]
+    .peer-seat-cards-split
+    .playing-card-sm
+    .playing-card-center-suit {
+    width: calc(var(--m-split-card-w) * 0.34);
+    height: calc(var(--m-split-card-w) * 0.34);
   }
 
   .bj-carousel-arrow {
@@ -3554,6 +3799,7 @@
   display: block;
   position: absolute;
   inset: 0;
+  border-radius: inherit;
   z-index: 2;
   pointer-events: none;
   animation: bj-opening-deck-shuffle 1500ms both;
@@ -3671,11 +3917,12 @@
   transform: rotateY(-180deg);
 }
 
-/* Fixed Overlay Card Flights (Shoe -> Seat / Dealer Slot) */
+/* Fixed Overlay Card Flights (Shoe -> Seat / Dealer Slot)
+   Sits above the shoe/table header (40) & static seats (1), and below peer speech tags (48) & popovers (65/90) */
 .bj-flight-layer {
   position: fixed;
   inset: 0;
-  z-index: 100;
+  z-index: 45;
   pointer-events: none;
 }
 
@@ -3688,11 +3935,27 @@
 
 .peer-seat-cards-split {
   gap: 8px;
+  align-items: flex-start;
+}
+
+.peer-split-hand {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  flex: 0 1 auto;
+  min-width: 0;
+  transition: opacity 0.2s ease;
+}
+
+.peer-split-hand-inactive {
+  opacity: 0.58;
 }
 
 .peer-split-group {
   display: flex;
   align-items: center;
+  justify-content: center;
 }
 
 /* Flying cards mirror the exact computed typography/corner metrics of their destination card */
@@ -3966,11 +4229,21 @@
 @media (prefers-reduced-motion: reduce) {
   :where(:root:not([data-motion-override="true"])) .table-shoe-shuffle-card,
   :where(:root:not([data-motion-override="true"])) .bj-card-flight,
+  :where(:root:not([data-motion-override="true"])) .peer-action-speech,
   :where(:root:not([data-motion-override="true"])) .wager-circle-pulse,
   :where(:root:not([data-motion-override="true"])) .payout-float-delta,
   :where(:root:not([data-motion-override="true"])) .bj-turn-edge::before,
   :where(:root:not([data-motion-override="true"])) .bj-turn-edge::after {
     animation: none !important;
+  }
+
+  :where(:root:not([data-motion-override="true"])) .peer-action-speech {
+    transform: translateX(-50%);
+  }
+
+  :where(:root:not([data-motion-override="true"])) .phase-hint-inner {
+    transition: none !important;
+    transform: none !important;
   }
 
   :where(:root:not([data-motion-override="true"])) .bj-turn-edge::before,
@@ -3985,7 +4258,6 @@
 
   :where(:root:not([data-motion-override="true"])) .bj-flip-rotator,
   :where(:root:not([data-motion-override="true"])) .animated-score-pill,
-  :where(:root:not([data-motion-override="true"])) .peer-status-pill-anim,
   :where(:root:not([data-motion-override="true"]))
     .table-arena[data-mobile-layout="cycle"]
     .online-seats-stage

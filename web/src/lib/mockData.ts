@@ -880,7 +880,7 @@ export const TABLE_SCENARIOS: Record<TableScenarioId, TableScenario> = {
         totalLabel: "Blackjack · 21",
         bet: 100,
         outcome: "blackjack",
-        payoutLabel: "+$150 (3:2)",
+        payoutLabel: "+$150",
       },
     ],
     promptEyebrow: "Round Complete",

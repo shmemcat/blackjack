@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import {
   useLocation,
@@ -31,13 +32,17 @@ import {
   getDealerUpcard,
   insuranceCostForWager,
   MIN_BET,
-  summarizeSeatSettlement,
 } from "../game/engine";
+import {
+  getPeerActionCueDurationMs,
+  type PeerActionCue,
+} from "../game/peerActionCue";
 import type {
   PastBetEntry,
   PlayerHand,
   PlayingCardData,
   TableSeat,
+  TurnActionVerb,
 } from "../game/types";
 import { useBlackjackTable } from "../hooks/useBlackjackTable";
 import { useCardSlideFlip } from "../hooks/useCardSlideFlip";
@@ -55,7 +60,6 @@ import "../styles/table.css";
 
 type QuadrantPopover = "strategy" | "menu";
 type TableOverlay = QuadrantPopover | "past-bets" | "rules" | null;
-type PeerStatusTone = "default" | "gold" | "success" | "danger" | "muted";
 
 export interface PlayerSeatBadgeProps {
   name: string;
@@ -171,122 +175,142 @@ function modeDisplayLabel(mode: TableMode): string {
   return "Solo vs Dealer";
 }
 
-function peerStatusForSeat(
-  seat: TableSeat,
-  phase: string,
-  dealerCards: readonly PlayingCardData[],
-): { label: string; tone: PeerStatusTone; title: string } | null {
-  if (seat.hands.length === 0) {
-    if (phase === "betting" && seat.betLocked && seat.bet > 0) {
-      return {
-        label: "Bet Locked",
-        tone: "muted",
-        title: `${seat.displayName} bet ${formatCurrency(seat.bet)}`,
-      };
-    }
-    return null;
-  }
-
-  // Wait until at least one card has been dealt before showing a numeric total
-  const dealtCards = seat.hands.reduce((sum, h) => sum + h.cards.length, 0);
-  if (dealtCards === 0) return null;
-
-  if (phase === "settled") {
-    const summary = summarizeSeatSettlement(seat, dealerCards);
-    if (!summary) return null;
-    if (summary.status === "blackjack") {
-      return {
-        label: `${formatSignedCurrency(summary.totalNet)} 3:2`,
-        tone: "gold",
-        title: summary.headline,
-      };
-    }
-    if (summary.totalNet > 0) {
-      return {
-        label: formatSignedCurrency(summary.totalNet),
-        tone: "success",
-        title: summary.headline,
-      };
-    }
-    if (summary.totalNet < 0) {
-      return {
-        label: formatSignedCurrency(summary.totalNet),
-        tone: "danger",
-        title: summary.headline,
-      };
-    }
-    return {
-      label: summary.shortLabel,
-      tone: "muted",
-      title: summary.headline,
-    };
-  }
-
-  if (seat.hands.length > 1) {
-    const totals = seat.hands.map((h) => {
-      const e = evaluateHand(h.cards, h.isSplit);
-      return e.isBust ? "Bust" : String(e.total);
-    });
-    return {
-      label: totals.join(" · "),
-      tone: "default",
-      title: `${seat.displayName} split: ${totals.join(" / ")}`,
-    };
-  }
-
-  const hand = seat.hands[0];
-  const ev = evaluateHand(hand.cards, hand.isSplit);
-
-  if (ev.isBlackjack) {
-    return { label: "21!", tone: "gold", title: "Natural 21" };
-  }
-  if (ev.isBust) {
-    return { label: "Bust", tone: "danger", title: `Busted with ${ev.total}` };
-  }
-  if (hand.isDoubled) {
-    return {
-      label: `${ev.total} · 2×`,
-      tone: "default",
-      title: `Doubled to ${ev.total}`,
-    };
-  }
-  return {
-    label: ev.label,
-    tone: "default",
-    title: `${seat.displayName}: ${ev.label}`,
-  };
-}
-
 function handOutcomeBadge(hand: PlayerHand): {
   label: string;
   tone: "gold" | "success" | "danger" | "muted";
 } | null {
   if (!hand.outcome) return null;
   const net = hand.net ?? 0;
+  const label = formatSignedCurrency(net);
   switch (hand.outcome) {
     case "blackjack":
-      return {
-        label: `${formatSignedCurrency(net)} (3:2)`,
-        tone: "gold",
-      };
+      return { label, tone: "gold" };
     case "win":
-      return {
-        label: `${formatSignedCurrency(net)}`,
-        tone: "success",
-      };
+      return { label, tone: "success" };
     case "push":
-      return { label: "Push", tone: "muted" };
+      return { label, tone: "muted" };
     case "bust":
-      return {
-        label: `${formatSignedCurrency(net)}`,
-        tone: "danger",
-      };
     case "loss":
-      return {
-        label: `${formatSignedCurrency(net)}`,
-        tone: "danger",
-      };
+      return { label, tone: "danger" };
   }
+}
+
+type InsuranceBadgeInfo = {
+  label: string;
+  tone: "gold" | "success" | "danger";
+};
+
+function insuranceBadgeForSeat(
+  seat: TableSeat,
+  phase: string,
+  showSettledUI: boolean,
+  dealerCards: readonly PlayingCardData[],
+): InsuranceBadgeInfo | null {
+  if (seat.insuranceBet <= 0) return null;
+
+  if (phase === "insurance") {
+    return { label: "Insured", tone: "gold" };
+  }
+
+  if (!showSettledUI) return null;
+
+  const dealerHasBlackjack = evaluateHand(dealerCards, false).isBlackjack;
+  if (dealerHasBlackjack) {
+    const net = Math.round(seat.insuranceBet * 2 * 100) / 100;
+    return { label: `Ins ${formatSignedCurrency(net)}`, tone: "success" };
+  }
+
+  return {
+    label: `Ins ${formatSignedCurrency(-seat.insuranceBet)}`,
+    tone: "danger",
+  };
+}
+
+const PEER_SPEECH_LABELS: Record<TurnActionVerb, string> = {
+  hit: "Hit!",
+  stand: "Stand",
+  double: "Double 2×",
+  split: "Split!",
+};
+
+function PeerActionSpeechTag({
+  cue,
+  reducedMotion,
+  className,
+}: {
+  cue: PeerActionCue;
+  reducedMotion: boolean;
+  className?: string;
+}) {
+  const durationMs = getPeerActionCueDurationMs(cue.action, reducedMotion);
+  const label = PEER_SPEECH_LABELS[cue.action];
+  return (
+    <span
+      key={cue.eventId}
+      className={`peer-action-speech peer-action-speech-${cue.action}${
+        className ? ` ${className}` : ""
+      }`}
+      data-action={cue.action}
+      role="status"
+      aria-live="polite"
+      style={{ "--peer-speech-ms": `${durationMs}ms` } as CSSProperties}
+    >
+      <span className="peer-action-speech-dot" aria-hidden="true" />
+      <span className="peer-action-speech-label">{label}</span>
+    </span>
+  );
+}
+
+const PHASE_HINT_EXIT_MS = 210;
+
+function AnimatedPhaseHint({
+  content,
+  toneClass,
+  reducedMotion,
+}: {
+  content: ReactNode | null;
+  toneClass: string;
+  reducedMotion: boolean;
+}) {
+  const open = content !== null;
+  const [renderedContent, setRenderedContent] = useState<ReactNode | null>(
+    content,
+  );
+  const [renderedToneClass, setRenderedToneClass] = useState(toneClass);
+
+  if (open) {
+    if (content !== renderedContent) {
+      setRenderedContent(content);
+    }
+    if (toneClass !== renderedToneClass) {
+      setRenderedToneClass(toneClass);
+    }
+  }
+
+  useEffect(() => {
+    if (open || renderedContent === null) return;
+    if (reducedMotion) {
+      setRenderedContent(null);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setRenderedContent(null);
+    }, PHASE_HINT_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [open, renderedContent, reducedMotion]);
+
+  return (
+    <p
+      className={`phase-hint${renderedToneClass ? ` ${renderedToneClass}` : ""}`}
+      data-open={open ? "true" : "false"}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+      aria-hidden={!open || undefined}
+    >
+      <span className="phase-hint-inner">{renderedContent}</span>
+    </p>
+  );
 }
 
 type ScorePillTone =
@@ -307,11 +331,15 @@ function AnimatedScorePill({
   label,
   tone = "default",
   variant = "player",
+  compact = false,
+  tight = false,
   title,
 }: {
   label: string;
   tone?: ScorePillTone;
   variant?: "dealer" | "player" | "peer";
+  compact?: boolean;
+  tight?: boolean;
   title?: string;
 }) {
   const open = label.length > 0;
@@ -333,19 +361,20 @@ function AnimatedScorePill({
       return;
     }
     const textWidth = textRef.current?.getBoundingClientRect().width ?? 0;
-    // Peer pills have 9px horizontal padding (+2px border = 20px); score pills have 12px (+2px = 26px)
-    const horizontalChrome = variant === "peer" ? 20 : 26;
+    // Tight compact pills have 7px horizontal padding (+2px border = 16px); compact 9px (20px); standard 12px (26px)
+    const horizontalChrome = compact ? (tight ? 16 : 20) : 26;
     setWidthPx(Math.ceil(textWidth) + horizontalChrome);
-  }, [open, renderedLabel, variant]);
+  }, [open, renderedLabel, compact, tight]);
 
-  const baseClass =
-    variant === "peer"
-      ? `peer-status-pill peer-status-pill-anim${
-          renderedTone !== "default" ? ` peer-status-${renderedTone}` : ""
-        }`
-      : `score-pill animated-score-pill${
-          variant === "dealer" ? " dealer-score-pill" : " player-score-pill"
-        }${renderedTone !== "default" ? ` score-pill-${renderedTone}` : ""}`;
+  const variantClass =
+    variant === "dealer"
+      ? " dealer-score-pill"
+      : variant === "peer"
+        ? " peer-score-pill"
+        : " player-score-pill";
+  const baseClass = `score-pill animated-score-pill${variantClass}${
+    compact ? " score-pill-compact" : ""
+  }${renderedTone !== "default" ? ` score-pill-${renderedTone}` : ""}`;
 
   return (
     <span
@@ -363,6 +392,125 @@ function AnimatedScorePill({
 }
 
 /**
+ * Unified under-card pills used for both the local player and all online peers:
+ * score pill, separate gold `2×` pill when doubled, separate settled money pill,
+ * and separate insurance side-bet pill when insured.
+ */
+function HandMetaPills({
+  hand,
+  flyingCardIds,
+  showScore,
+  showDouble = true,
+  showSettledUI,
+  isActiveHand,
+  insuranceBadge = null,
+  variant = "player",
+  compact = false,
+  fallbackLabel = "",
+  fallbackTone = "default",
+  fallbackTitle,
+}: {
+  hand?: PlayerHand;
+  flyingCardIds: ReadonlySet<string>;
+  showScore: boolean;
+  showDouble?: boolean;
+  showSettledUI: boolean;
+  isActiveHand: boolean;
+  insuranceBadge?: InsuranceBadgeInfo | null;
+  variant?: "player" | "peer";
+  compact?: boolean;
+  fallbackLabel?: string;
+  fallbackTone?: ScorePillTone;
+  fallbackTitle?: string;
+}) {
+  const landedHandCards = hand
+    ? hand.cards.filter((c) => !flyingCardIds.has(c.id))
+    : [];
+  const handHasFlyingCard = hand
+    ? landedHandCards.length < hand.cards.length
+    : false;
+  const hasLandedCards = landedHandCards.length > 0;
+  const ev =
+    hasLandedCards && hand ? evaluateHand(landedHandCards, hand.isSplit) : null;
+  const isNaturalBlackjack = Boolean(
+    ev?.isBlackjack || (showSettledUI && hand?.outcome === "blackjack"),
+  );
+  const isBusted = Boolean(ev?.isBust);
+  const outcomeInfo = hand && showSettledUI ? handOutcomeBadge(hand) : null;
+
+  const isFinalHand = Boolean(
+    hand &&
+      (showSettledUI ||
+        hand.status === "stood" ||
+        (hand.isDoubled && !handHasFlyingCard)),
+  );
+  const formattedScoreLabel = ev
+    ? isFinalHand && ev.soft && !ev.isBlackjack && !ev.isBust
+      ? String(ev.total)
+      : ev.label
+    : "";
+
+  const scoreLabel =
+    hand && hasLandedCards
+      ? showScore
+        ? formattedScoreLabel
+        : ""
+      : fallbackLabel;
+
+  const scoreTone: ScorePillTone =
+    hand && hasLandedCards
+      ? isNaturalBlackjack
+        ? "gold"
+        : isBusted
+          ? "danger"
+          : isActiveHand
+            ? "active"
+            : "default"
+      : fallbackTone;
+
+  const showDoublePill = Boolean(
+    showDouble && hand?.isDoubled && !handHasFlyingCard,
+  );
+  const openPillCount =
+    (scoreLabel ? 1 : 0) +
+    (showDoublePill ? 1 : 0) +
+    (outcomeInfo ? 1 : 0) +
+    (insuranceBadge ? 1 : 0);
+  const tight = compact && openPillCount >= 3;
+  const extraPillClass = compact ? "score-pill score-pill-compact" : "score-pill";
+
+  return (
+    <div
+      className={`hand-meta-row${compact ? " hand-meta-row-compact" : ""}${
+        tight ? " hand-meta-row-tight" : ""
+      }`}
+    >
+      <AnimatedScorePill
+        variant={variant}
+        compact={compact}
+        tight={tight}
+        label={scoreLabel}
+        tone={scoreTone}
+        title={hand && hasLandedCards ? undefined : fallbackTitle}
+      />
+      {showDoublePill && (
+        <span className={`${extraPillClass} score-pill-gold`}>2×</span>
+      )}
+      {outcomeInfo && (
+        <span className={`${extraPillClass} score-pill-${outcomeInfo.tone}`}>
+          {outcomeInfo.label}
+        </span>
+      )}
+      {insuranceBadge && (
+        <span className={`${extraPillClass} score-pill-${insuranceBadge.tone}`}>
+          {insuranceBadge.label}
+        </span>
+      )}
+    </div>
+  );
+}
+
+/**
  * Overflow-safe peer card fan: keeps cards at comfortable default overlap until
  * the next drawn/split card would hit the outer edge of the peer slot, then
  * squishes only as much as needed while never covering the top-left rank/suit.
@@ -370,14 +518,20 @@ function AnimatedScorePill({
 function PeerCardsFan({
   peer,
   phase,
+  showSettledUI,
+  isPeerActive,
+  compact,
+  insuranceBadge = null,
   flyingCardIds,
-  statusTone,
   backDesign,
 }: {
   peer: TableSeat;
   phase: string;
+  showSettledUI: boolean;
+  isPeerActive: boolean;
+  compact: boolean;
+  insuranceBadge?: InsuranceBadgeInfo | null;
   flyingCardIds: ReadonlySet<string>;
-  statusTone?: string;
   backDesign?: CardBackId;
 }) {
   const containerRef = useRef<HTMLDivElement>(null);
@@ -393,7 +547,9 @@ function PeerCardsFan({
     if (!el) return;
 
     const updateOverlap = () => {
-      const slotWidth = el.parentElement?.clientWidth ?? el.clientWidth;
+      const slotEl = el.closest<HTMLElement>(".peer-seat-slot") ?? el;
+      const slotWidth =
+        el.parentElement?.clientWidth || slotEl.clientWidth || el.clientWidth;
       const availableWidth = Math.max(0, slotWidth - 6);
       const firstCard = el.querySelector<HTMLElement>(".playing-card");
       const cardW = firstCard?.offsetWidth || (window.innerWidth <= 768 ? 44 : 52);
@@ -425,7 +581,10 @@ function PeerCardsFan({
 
     updateOverlap();
     if (typeof ResizeObserver === "undefined") return;
-    const target = el.parentElement ?? el;
+    const target =
+      el.parentElement && el.parentElement.clientWidth > 0
+        ? el.parentElement
+        : (el.closest<HTMLElement>(".peer-seat-slot") ?? el);
     const observer = new ResizeObserver(updateOverlap);
     observer.observe(target);
     return () => observer.disconnect();
@@ -439,29 +598,53 @@ function PeerCardsFan({
       aria-label={`${peer.displayName}'s cards`}
     >
       {isSplit ? (
-        peer.hands.map((hand) => (
-          <div
-            key={hand.id}
-            className="peer-split-group"
-            data-celebrate-hand={hand.id}
-          >
-            {hand.cards.map((card) => (
-              <div
-                key={card.id}
-                className="peer-card-item"
-                data-card-slot={card.id}
-                data-flying={flyingCardIds.has(card.id) ? "true" : undefined}
-              >
-                <Card
-                  card={card}
-                  backDesign={backDesign}
-                  size="sm"
-                  highlight={phase === "settled" && hand.outcome === "blackjack"}
-                />
+        peer.hands.map((hand, handIndex) => {
+          const isActiveSplitHand =
+            isPeerActive &&
+            handIndex === peer.activeHandIndex &&
+            hand.status === "active";
+          const isInactiveSplitHand =
+            isPeerActive && handIndex !== peer.activeHandIndex;
+          return (
+            <div
+              key={hand.id}
+              className={`peer-split-hand${
+                isInactiveSplitHand ? " peer-split-hand-inactive" : ""
+              }`}
+            >
+              <div className="peer-split-group" data-celebrate-hand={hand.id}>
+                {hand.cards.map((card) => (
+                  <div
+                    key={card.id}
+                    className="peer-card-item"
+                    data-card-slot={card.id}
+                    data-flying={flyingCardIds.has(card.id) ? "true" : undefined}
+                  >
+                    <Card
+                      card={card}
+                      backDesign={backDesign}
+                      size="sm"
+                      highlight={showSettledUI && hand.outcome === "blackjack"}
+                    />
+                  </div>
+                ))}
               </div>
-            ))}
-          </div>
-        ))
+              <HandMetaPills
+                hand={hand}
+                flyingCardIds={flyingCardIds}
+                showScore={!(compact && showSettledUI)}
+                showDouble={!(compact && showSettledUI)}
+                showSettledUI={showSettledUI}
+                isActiveHand={isActiveSplitHand}
+                insuranceBadge={
+                  !compact && handIndex === 0 ? insuranceBadge : null
+                }
+                variant="peer"
+                compact={compact}
+              />
+            </div>
+          );
+        })
       ) : (
         <>
           {peerCards.map((card) => (
@@ -475,7 +658,9 @@ function PeerCardsFan({
                 card={card}
                 backDesign={backDesign}
                 size="sm"
-                highlight={phase === "settled" && statusTone === "gold"}
+                highlight={
+                  showSettledUI && peer.hands[0]?.outcome === "blackjack"
+                }
               />
             </div>
           ))}
@@ -571,6 +756,7 @@ function LiveTableBoard({
     shuffling,
     holeCardFlipping,
     peerActionCue,
+    selfActionCue,
     flights,
     flyingCardIds,
     wagerPulseKey,
@@ -977,11 +1163,7 @@ function LiveTableBoard({
     });
   }
 
-  function renderPhaseHint() {
-    if (peerActionCue) {
-      return peerActionCue.label;
-    }
-
+  function renderPhaseHint(): ReactNode | null {
     if (state.phase === "betting") {
       if (isSpectating) {
         return mobile ? (
@@ -1000,11 +1182,6 @@ function LiveTableBoard({
           </>
         );
       }
-      if (needsRebuy) {
-        return mobile
-          ? "Out of chips — top up to deal."
-          : "Out of chips — top up your parlor stack to deal";
-      }
       if (mySeat.betLocked) {
         return mobile ? (
           <>
@@ -1022,38 +1199,7 @@ function LiveTableBoard({
           </>
         );
       }
-      if (mobile) {
-        return "Place your bet.";
-      }
-      return (
-        <>
-          {isOnlineMode ? "Place your bet for the next deal" : "Place your wager"}
-          <span className="waiting-ellipsis" aria-hidden="true">
-            ...
-          </span>
-        </>
-      );
-    }
-
-    if (state.phase === "dealing") {
-      if (mobile) {
-        return (
-          <>
-            {shuffling ? "Shuffling" : "Dealing"}
-            <span className="waiting-ellipsis" aria-hidden="true">
-              ...
-            </span>
-          </>
-        );
-      }
-      return (
-        <>
-          {shuffling ? `Shuffling fresh ${state.decks}-deck shoe` : "Dealing cards"}
-          <span className="waiting-ellipsis" aria-hidden="true">
-            ...
-          </span>
-        </>
-      );
+      return null;
     }
 
     if (state.phase === "insurance") {
@@ -1068,50 +1214,8 @@ function LiveTableBoard({
         : `Dealer shows Ace — Take ${formatCurrency(insuranceCost)} Insurance (2:1)?`;
     }
 
-    if (state.phase === "player_turn") {
-      if (!isMyTurn && activeSeat) {
-        return (
-          <>
-            {activeSeat.displayName}&apos;s turn
-            <span className="waiting-ellipsis" aria-hidden="true">
-              ...
-            </span>
-          </>
-        );
-      }
-      if (mySeat.hands.length > 1) {
-        return mobile
-          ? `Hand ${mySeat.activeHandIndex + 1} of ${mySeat.hands.length}.`
-          : `Your turn — Hand ${mySeat.activeHandIndex + 1} of ${mySeat.hands.length}`;
-      }
-      return mobile ? "Your turn." : "Your turn";
-    }
-
-    if (state.phase === "dealer_turn" || !showSettledUI) {
-      if (holeCardFlipping || !state.dealer.holeRevealed) {
-        return (
-          <>
-            Dealer reveals hole card
-            <span className="waiting-ellipsis" aria-hidden="true">
-              ...
-            </span>
-          </>
-        );
-      }
-      if (dealerDisplay.eval?.isBust) {
-        return `Dealer busts with ${dealerDisplay.eval.total}!`;
-      }
-      if (dealerDisplay.eval?.isBlackjack) {
-        return "Dealer reveals Blackjack!";
-      }
-      return (
-        <>
-          Dealer reveals {dealerDisplay.label}
-          <span className="waiting-ellipsis" aria-hidden="true">
-            ...
-          </span>
-        </>
-      );
+    if (!showSettledUI) {
+      return null;
     }
 
     if (isSpectating) {
@@ -1122,6 +1226,19 @@ function LiveTableBoard({
       ? (lastRoundDelta?.headline ?? state.statusMessage)
       : (lastRoundDelta?.soloHeadline ?? state.statusMessage);
   }
+
+  const phaseHintContent = renderPhaseHint();
+  const phaseHintToneClass = showSettledUI
+    ? lastRoundDelta?.tone === "gold"
+      ? "phase-hint-result"
+      : lastRoundDelta?.tone === "success"
+        ? "phase-hint-win"
+        : lastRoundDelta?.tone === "danger"
+          ? "phase-hint-loss"
+          : "phase-hint-push"
+    : needsInsuranceDecision
+      ? "phase-hint-turn"
+      : "";
 
   const wagerCircleTone =
     showSettledUI && lastRoundDelta
@@ -1262,7 +1379,17 @@ function LiveTableBoard({
           : undefined
       }
     >
-      <div className="player-hand-stage">
+      {selfActionCue && (
+        <PeerActionSpeechTag
+          cue={selfActionCue}
+          reducedMotion={reducedMotion}
+          className="player-action-speech"
+        />
+      )}
+      <div
+        className="player-hand-stage"
+        data-playing={state.phase !== "betting" ? "true" : undefined}
+      >
         {state.phase === "betting" ? (
           isOnlineMode || mobile ? (
             onlineWagerStageNode
@@ -1281,14 +1408,13 @@ function LiveTableBoard({
                 const landedHandCards = hand.cards.filter(
                   (c) => !flyingCardIds.has(c.id),
                 );
-                const handHasFlyingCard = landedHandCards.length < hand.cards.length;
                 const ev = evaluateHand(landedHandCards, hand.isSplit);
                 const isSplitHand = mySeat.hands.length > 1;
-                const isActiveSplitHand =
-                  isSplitHand &&
+                const isActiveHand =
                   isMyTurn &&
                   handIndex === mySeat.activeHandIndex &&
                   hand.status === "active";
+                const isActiveSplitHand = isSplitHand && isActiveHand;
                 const isInactiveSplitHand =
                   isSplitHand &&
                   isMyTurn &&
@@ -1299,7 +1425,6 @@ function LiveTableBoard({
                 const isNaturalWinner =
                   showSettledUI && hand.outcome === "blackjack";
                 const isBusted = ev.isBust;
-                const outcomeInfo = showSettledUI ? handOutcomeBadge(hand) : null;
                 const needsDealSpacer =
                   state.phase === "dealing" && hand.cards.length === 1;
 
@@ -1359,37 +1484,24 @@ function LiveTableBoard({
                       )}
                     </div>
 
-                    <div className="hand-meta-row">
-                      <AnimatedScorePill
-                        variant="player"
-                        label={
-                          showPlayerHandTotal && landedHandCards.length > 0
-                            ? ev.label
-                            : ""
-                        }
-                        tone={
-                          isNaturalWinner
-                            ? "gold"
-                            : isBusted
-                              ? "danger"
-                              : isMyTurn &&
-                                  handIndex === mySeat.activeHandIndex &&
-                                  hand.status === "active"
-                                ? "active"
-                                : "default"
-                        }
-                      />
-                      {hand.isDoubled && !handHasFlyingCard && !showSettledUI && (
-                        <span className="score-pill score-pill-gold">2×</span>
-                      )}
-                      {outcomeInfo && (
-                        <span
-                          className={`score-pill score-pill-${outcomeInfo.tone}`}
-                        >
-                          {outcomeInfo.label}
-                        </span>
-                      )}
-                    </div>
+                    <HandMetaPills
+                      hand={hand}
+                      flyingCardIds={flyingCardIds}
+                      showScore={showPlayerHandTotal}
+                      showSettledUI={showSettledUI}
+                      isActiveHand={isActiveHand}
+                      insuranceBadge={
+                        handIndex === 0
+                          ? insuranceBadgeForSeat(
+                              mySeat,
+                              state.phase,
+                              showSettledUI,
+                              state.dealer.cards,
+                            )
+                          : null
+                      }
+                      variant="player"
+                    />
                   </div>
                 );
               })}
@@ -1740,7 +1852,15 @@ function LiveTableBoard({
             <AnimatedScorePill
               variant="dealer"
               label={
-                landedDealer.cards.length > 0 ? dealerDisplay.label : ""
+                landedDealer.cards.length > 0
+                  ? showSettledUI &&
+                    dealerDisplay.eval &&
+                    dealerDisplay.eval.soft &&
+                    !dealerDisplay.eval.isBlackjack &&
+                    !dealerDisplay.eval.isBust
+                    ? String(dealerDisplay.eval.total)
+                    : dealerDisplay.label
+                  : ""
               }
               tone={
                 dealerDisplay.eval?.isBust
@@ -1867,26 +1987,11 @@ function LiveTableBoard({
             BLACKJACK PAYS 3 TO 2 · DEALER HITS SOFT 17
           </p>
 
-          <p
-            className={`phase-hint${
-              showSettledUI
-                ? lastRoundDelta?.tone === "gold"
-                  ? " phase-hint-result"
-                  : lastRoundDelta?.tone === "success"
-                    ? " phase-hint-win"
-                    : lastRoundDelta?.tone === "danger"
-                      ? " phase-hint-loss"
-                      : " phase-hint-push"
-                : isMyTurn || needsInsuranceDecision || Boolean(peerActionCue)
-                  ? " phase-hint-turn"
-                  : ""
-            }`}
-            role="status"
-            aria-live="polite"
-            aria-atomic="true"
-          >
-            {renderPhaseHint()}
-          </p>
+          <AnimatedPhaseHint
+            content={phaseHintContent}
+            toneClass={phaseHintToneClass}
+            reducedMotion={reducedMotion}
+          />
 
           {needOwnSeat && (
             <button
@@ -1945,24 +2050,27 @@ function LiveTableBoard({
                       state.phase === "betting"
                         ? Math.max(0, peer.bankroll - peer.bet)
                         : peer.bankroll;
-                    const landedPeer = showSettledUI
-                      ? peer
-                      : {
-                          ...peer,
-                          hands: peer.hands.map((h) => ({
-                            ...h,
-                            cards: h.cards.filter((c) => !flyingCardIds.has(c.id)),
-                          })),
-                        };
-                    const status = peerStatusForSeat(
-                      landedPeer,
-                      showSettledUI
-                        ? "settled"
-                        : state.phase === "settled"
-                          ? "dealer_turn"
-                          : state.phase,
+                    const isPeerSplit = peer.hands.length > 1;
+                    const peerSingleHand = !isPeerSplit ? peer.hands[0] : undefined;
+                    const peerInsuranceBadge = insuranceBadgeForSeat(
+                      peer,
+                      state.phase,
+                      showSettledUI,
                       state.dealer.cards,
                     );
+                    const peerBetLockedLabel =
+                      state.phase === "betting" && peer.betLocked && peer.bet > 0
+                        ? "Bet Locked"
+                        : "";
+                    const peerBetLockedTitle =
+                      peerBetLockedLabel
+                        ? `${peer.displayName} bet ${formatCurrency(peer.bet)}`
+                        : undefined;
+
+                    const peerCue =
+                      peerActionCue && peerActionCue.seatId === peer.id
+                        ? peerActionCue
+                        : null;
 
                     return (
                       <div
@@ -1992,6 +2100,12 @@ function LiveTableBoard({
                         }
                         data-active={isPeerActive ? "true" : "false"}
                       >
+                        {peerCue && (
+                          <PeerActionSpeechTag
+                            cue={peerCue}
+                            reducedMotion={reducedMotion}
+                          />
+                        )}
                         <div className="peer-seat-stage-content">
                           {mobile && state.phase === "betting" ? (
                             <div className="wager-stage peer-wager-stage">
@@ -2038,8 +2152,11 @@ function LiveTableBoard({
                                 <PeerCardsFan
                                   peer={peer}
                                   phase={state.phase}
+                                  showSettledUI={showSettledUI}
+                                  isPeerActive={isPeerActive}
+                                  compact={!cycled}
+                                  insuranceBadge={peerInsuranceBadge}
                                   flyingCardIds={flyingCardIds}
-                                  statusTone={status?.tone}
                                   backDesign={tableCardBack}
                                 />
                               ) : (
@@ -2052,12 +2169,25 @@ function LiveTableBoard({
                                 </div>
                               )}
 
-                              <AnimatedScorePill
-                                variant="peer"
-                                label={status?.label ?? ""}
-                                tone={status?.tone ?? "muted"}
-                                title={status?.title}
-                              />
+                              {!isPeerSplit && (
+                                <HandMetaPills
+                                  hand={peerSingleHand}
+                                  flyingCardIds={flyingCardIds}
+                                  showScore
+                                  showSettledUI={showSettledUI}
+                                  isActiveHand={Boolean(
+                                    isPeerActive &&
+                                      peer.activeHandIndex === 0 &&
+                                      peerSingleHand?.status === "active",
+                                  )}
+                                  insuranceBadge={peerInsuranceBadge}
+                                  variant="peer"
+                                  compact={!cycled}
+                                  fallbackLabel={peerBetLockedLabel}
+                                  fallbackTone="muted"
+                                  fallbackTitle={peerBetLockedTitle}
+                                />
+                              )}
                             </>
                           )}
                         </div>

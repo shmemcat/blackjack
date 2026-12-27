@@ -31,6 +31,22 @@ export function getPeerActionCueFromEvent(
   };
 }
 
+export function getSelfActionCueFromEvent(
+  event: TableEvent | null,
+  targetSeatId: string,
+): PeerActionCue | null {
+  if (!event || !event.action) return null;
+  if (!event.seatId || event.seatId !== targetSeatId) {
+    return null;
+  }
+  return {
+    eventId: event.id,
+    seatId: event.seatId,
+    action: event.action,
+    label: PEER_ACTION_LABELS[event.action],
+  };
+}
+
 export function getPeerActionCueDurationMs(
   action: TurnActionVerb,
   reducedMotion: boolean,
@@ -38,12 +54,12 @@ export function getPeerActionCueDurationMs(
   if (reducedMotion) return 260;
   switch (action) {
     case "stand":
-      return 800;
+      return 650;
     case "hit":
-      return 900;
+      return 750;
     case "double":
-      return 950;
+      return 800;
     case "split":
-      return 1000;
+      return 850;
   }
 }

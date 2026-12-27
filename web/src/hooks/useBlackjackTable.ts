@@ -13,6 +13,7 @@ import { getBasicStrategyRecommendation } from "../game/strategy";
 import {
   getPeerActionCueDurationMs,
   getPeerActionCueFromEvent,
+  getSelfActionCueFromEvent,
   type PeerActionCue,
 } from "../game/peerActionCue";
 import type {
@@ -224,11 +225,15 @@ export function useBlackjackTable({
   const [peerActionCue, setPeerActionCue] = useState<PeerActionCue | null>(
     null,
   );
+  const [selfActionCue, setSelfActionCue] = useState<PeerActionCue | null>(
+    null,
+  );
   const [flights, setFlights] = useState<ActiveCardFlight[]>([]);
   const [wagerPulseKey, setWagerPulseKey] = useState<number>(0);
 
   const holeFlipTimerRef = useRef<number | null>(null);
   const peerActionTimerRef = useRef<number | null>(null);
+  const selfActionTimerRef = useRef<number | null>(null);
   const completedFlightIdsRef = useRef<Set<string>>(new Set());
 
   const [state, setState] = useState<TableState>(() =>
@@ -291,6 +296,9 @@ export function useBlackjackTable({
       }
       if (peerActionTimerRef.current !== null) {
         window.clearTimeout(peerActionTimerRef.current);
+      }
+      if (selfActionTimerRef.current !== null) {
+        window.clearTimeout(selfActionTimerRef.current);
       }
     };
   }, []);
@@ -595,6 +603,27 @@ export function useBlackjackTable({
         peerActionTimerRef.current = null;
         setPeerActionCue(null);
       }, getPeerActionCueDurationMs(nextCue.action, reducedMotion));
+    } else if (evt.kind === "dealer_flip" || evt.kind === "dealer_hit") {
+      if (peerActionTimerRef.current !== null) {
+        window.clearTimeout(peerActionTimerRef.current);
+        peerActionTimerRef.current = null;
+      }
+      setPeerActionCue(null);
+    }
+
+    const focusSeatId =
+      (state.seats.find((s) => s.id === mySeatId) ?? state.seats[0])?.id ??
+      mySeatId;
+    const nextSelfCue = getSelfActionCueFromEvent(evt, focusSeatId);
+    if (nextSelfCue) {
+      if (selfActionTimerRef.current !== null) {
+        window.clearTimeout(selfActionTimerRef.current);
+      }
+      setSelfActionCue(nextSelfCue);
+      selfActionTimerRef.current = window.setTimeout(() => {
+        selfActionTimerRef.current = null;
+        setSelfActionCue(null);
+      }, getPeerActionCueDurationMs(nextSelfCue.action, reducedMotion));
     }
 
     if (evt.kind === "stand") return;
@@ -719,6 +748,16 @@ export function useBlackjackTable({
     }
   }, [state.phase, peerActionCue]);
 
+  useEffect(() => {
+    if (state.phase === "betting" && selfActionCue !== null) {
+      if (selfActionTimerRef.current !== null) {
+        window.clearTimeout(selfActionTimerRef.current);
+        selfActionTimerRef.current = null;
+      }
+      setSelfActionCue(null);
+    }
+  }, [state.phase, selfActionCue]);
+
   const unseenLastEvent =
     state.lastEvent && state.lastEvent.id !== seenEventIdRef.current
       ? state.lastEvent
@@ -729,8 +768,21 @@ export function useBlackjackTable({
     state.mode,
   );
   const activePeerActionCue =
-    state.phase === "player_turn" || state.phase === "dealer_turn"
+    state.phase === "player_turn" ||
+    (state.phase === "dealer_turn" && !state.dealer.holeRevealed)
       ? (pendingPeerActionCue ?? peerActionCue)
+      : null;
+
+  const focusSeatId =
+    (state.seats.find((s) => s.id === mySeatId) ?? state.seats[0])?.id ??
+    mySeatId;
+  const pendingSelfActionCue = getSelfActionCueFromEvent(
+    unseenLastEvent,
+    focusSeatId,
+  );
+  const activeSelfActionCue =
+    state.phase !== "betting"
+      ? (pendingSelfActionCue ?? selfActionCue)
       : null;
 
   const activeSeat = state.seats[state.activeSeatIndex] ?? null;
@@ -914,6 +966,7 @@ export function useBlackjackTable({
     shuffling,
     holeCardFlipping: isHoleCardFlipping,
     peerActionCue: activePeerActionCue,
+    selfActionCue: activeSelfActionCue,
     flights: allFlights,
     flyingCardIds,
     wagerPulseKey,
