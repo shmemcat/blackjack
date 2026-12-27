@@ -453,13 +453,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       void refreshAccount(controller.signal);
     };
 
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (!event.persisted || document.visibilityState === "hidden") return;
+      void refreshAccount(controller.signal);
+    };
+
     window.addEventListener("focus", onWake);
-    window.addEventListener("pageshow", onWake);
+    window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onWake);
     return () => {
       controller.abort();
       window.removeEventListener("focus", onWake);
-      window.removeEventListener("pageshow", onWake);
+      window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onWake);
     };
   }, [refreshAccount]);

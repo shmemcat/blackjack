@@ -211,4 +211,24 @@ describe("AppContext", () => {
     });
     expect(apiMocks.unlockServerAchievement).toHaveBeenCalledTimes(2);
   });
+
+  it("ignores non-persisted initial pageshow events and refreshes on persisted bfcache restores", async () => {
+    const { result } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => expect(result.current.user?.id).toBe("alice-1"));
+    expect(accountMocks.session).toHaveBeenCalledTimes(1);
+
+    const initialPageShow = new Event("pageshow");
+    Object.defineProperty(initialPageShow, "persisted", { value: false });
+    act(() => {
+      window.dispatchEvent(initialPageShow);
+    });
+    expect(accountMocks.session).toHaveBeenCalledTimes(1);
+
+    const bfcachePageShow = new Event("pageshow");
+    Object.defineProperty(bfcachePageShow, "persisted", { value: true });
+    act(() => {
+      window.dispatchEvent(bfcachePageShow);
+    });
+    await waitFor(() => expect(accountMocks.session).toHaveBeenCalledTimes(2));
+  });
 });

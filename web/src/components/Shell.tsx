@@ -41,11 +41,13 @@ export function Shell({ children }: { children: ReactNode }) {
     }
 
     document.title = pageLabel ? `${pageLabel} | Blackjack` : "Blackjack";
+  }, [pathname, user]);
 
+  useEffect(() => {
     if (!isTable) {
       window.scrollTo(0, 0);
     }
-  }, [pathname, user, isTable]);
+  }, [pathname, isTable]);
 
   const frameClass = [
     "site-frame",
