@@ -16,6 +16,7 @@ from flask import Flask, current_app, jsonify, request, session
 from flask_socketio import ConnectionRefusedError as SocketConnectionRefusedError, SocketIO, disconnect
 from sqlalchemy.engine import make_url
 from werkzeug.middleware.proxy_fix import ProxyFix
+from wsproto.utilities import ProtocolError as WebSocketProtocolError
 
 from .account_cleanup import delete_user_data
 from .account_contracts import AccountsUnavailable
@@ -308,6 +309,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     active_sockets: set[str] = set()
     pending_eio_connects = 0
     pending_eio_env_key = "_blackjack_pending_eio_slot"
+    pending_connect_local = threading.local()
     app.extensions["blackjack_http_hits"] = http_hits
     app.extensions["blackjack_active_sockets"] = active_sockets
 
@@ -322,12 +324,11 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def _close_eio_session(eio_sid: str) -> None:
         eio = socketio.server.eio
         sock = eio.sockets.get(eio_sid)
-        if sock is None:
-            return
-        try:
-            sock.close(wait=False, reason=eio.reason.SERVER_DISCONNECT)
-        except Exception:
-            pass
+        if sock is not None:
+            try:
+                sock.close(wait=False, reason=eio.reason.SERVER_DISCONNECT)
+            except Exception:
+                pass
         eio.sockets.pop(eio_sid, None)
         socketio.server.environ.pop(eio_sid, None)
 
@@ -335,6 +336,23 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     orig_eio_handle_connect = eio_server._handle_connect
     orig_sio_handle_eio_connect = socketio.server._handle_eio_connect
     orig_sio_handle_connect = socketio.server._handle_connect
+
+    def _bad_websocket_request(message: str = "Invalid websocket upgrade"):
+        bad = eio_server._bad_request(message)
+        bad["headers"] = [
+            *bad["headers"],
+            ("Cache-Control", "no-store"),
+            ("X-Content-Type-Options", "nosniff"),
+        ]
+        return bad
+
+    def _has_websocket_upgrade_headers(environ: dict) -> bool:
+        upgrade = (environ.get("HTTP_UPGRADE") or "").strip().lower()
+        connections = [
+            part.strip().lower()
+            for part in (environ.get("HTTP_CONNECTION") or "").split(",")
+        ]
+        return upgrade == "websocket" and "upgrade" in connections
 
     def _release_pending_eio_slot(environ: dict) -> None:
         nonlocal pending_eio_connects
@@ -347,6 +365,8 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
 
     def _capped_eio_handle_connect(environ, start_response, transport, jsonp_index=None):
         nonlocal pending_eio_connects
+        if transport == "websocket" and not _has_websocket_upgrade_headers(environ):
+            return _bad_websocket_request()
         max_conns = app.config["BLACKJACK_MAX_SOCKET_CONNECTIONS"]
         with rate_lock:
             open_eio = sum(
@@ -368,19 +388,30 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             pending_eio_connects += 1
         token = [True]
         environ[pending_eio_env_key] = token
+        pending_connect_local.eio_sid = None
+        failed = False
         try:
             return orig_eio_handle_connect(
                 environ, start_response, transport, jsonp_index=jsonp_index
             )
+        except WebSocketProtocolError:
+            failed = True
+            if transport == "websocket":
+                return _bad_websocket_request()
+            raise
+        except BaseException:
+            failed = True
+            raise
         finally:
-            if token[0]:
-                with rate_lock:
-                    if token[0]:
-                        token[0] = False
-                        pending_eio_connects = max(0, pending_eio_connects - 1)
-                environ.pop(pending_eio_env_key, None)
+            eio_sid = getattr(pending_connect_local, "eio_sid", None)
+            pending_connect_local.eio_sid = None
+            _release_pending_eio_slot(environ)
+            if eio_sid is not None and (transport == "websocket" or failed):
+                if eio_sid in eio_server.sockets or eio_sid in socketio.server.environ:
+                    _close_eio_session(eio_sid)
 
     def _wrapped_sio_handle_eio_connect(eio_sid, environ):
+        pending_connect_local.eio_sid = eio_sid
         _release_pending_eio_slot(environ)
         return orig_sio_handle_eio_connect(eio_sid, environ)
 

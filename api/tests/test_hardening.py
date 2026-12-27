@@ -1577,3 +1577,463 @@ def test_guest_lobby_transfer_after_signout_and_join_lobby_dedup(app_ctx, accoun
         "account:2",
         "account:1",
     ]
+
+
+def _raw_http_get(port: int, path: str, headers: dict[str, str]):
+    import http.client
+
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        conn.request("GET", path, headers=headers)
+        resp = conn.getresponse()
+        body = resp.read()
+        return resp.status, body
+    finally:
+        conn.close()
+
+
+def _wait_for(predicate, timeout: float = 2.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return True
+        time.sleep(0.02)
+    return bool(predicate())
+
+
+def test_malformed_websocket_upgrade_returns_400_and_never_leaks_eio_sessions(tmp_path):
+    import threading
+    import simple_websocket
+    from werkzeug.serving import make_server
+
+    app, socketio = _make_non_testing_app(
+        tmp_path, extra_config={"BLACKJACK_MAX_SOCKET_CONNECTIONS": 2}
+    )
+    sio = socketio.server
+    eio = sio.eio
+    active_sockets = app.extensions["blackjack_active_sockets"]
+    server = make_server("127.0.0.1", 0, app, threaded=True)
+    port = server.server_port
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    ws_path = "/blackjack/socket.io/?EIO=4&transport=websocket"
+    polling_path = "/blackjack/socket.io/?EIO=4&transport=polling"
+    ws_url = f"ws://127.0.0.1:{port}{ws_path}"
+
+    try:
+        # 1. WSGI test client check: missing Connection: Upgrade -> 400 with zero leaks
+        wsgi_resp = app.test_client().get(ws_path, headers={"Upgrade": "websocket"})
+        assert wsgi_resp.status_code == 400
+        assert len(eio.sockets) == 0
+        assert len(sio.environ) == 0
+        assert len(active_sockets) == 0
+
+        # 2. Live make_server: malformed Upgrade/Connection headers -> 400 with zero leaks
+        for headers in (
+            {"Upgrade": "websocket"},
+            {"Upgrade": "websocket", "Connection": "keep-alive"},
+        ):
+            status, _body = _raw_http_get(port, ws_path, headers)
+            assert status == 400
+            assert len(eio.sockets) == 0
+            assert len(sio.environ) == 0
+            assert len(active_sockets) == 0
+
+        # 3. Live make_server: Upgrade + Connection without valid Sec-WebSocket-* -> 400 (not 500) & zero leaks
+        for headers in (
+            {"Upgrade": "websocket", "Connection": "Upgrade"},
+            {
+                "Upgrade": "websocket",
+                "Connection": "keep-alive, Upgrade",
+                "Sec-WebSocket-Version": "13",
+            },
+            {
+                "Upgrade": "websocket",
+                "Connection": "Upgrade",
+                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+            },
+            {
+                "Upgrade": "websocket",
+                "Connection": "Upgrade",
+                "Sec-WebSocket-Version": "99",
+                "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+            },
+        ):
+            status, _body = _raw_http_get(port, ws_path, headers)
+            assert status == 400
+            assert len(eio.sockets) == 0
+            assert len(sio.environ) == 0
+            assert len(active_sockets) == 0
+
+        # 4. Under BLACKJACK_MAX_SOCKET_CONNECTIONS=2, subsequent polling + WebSocket both succeed
+        poll_status, poll_body = _raw_http_get(port, polling_path, {})
+        assert poll_status == 200
+        assert poll_body.startswith(b"0")
+        assert len(eio.sockets) == 1
+
+        ws_client = simple_websocket.Client.connect(ws_url)
+        try:
+            open_pkt = ws_client.receive(timeout=2)
+            assert open_pkt.startswith("0")
+            assert len(eio.sockets) == 2
+        finally:
+            if ws_client.connected:
+                ws_client.close()
+        assert _wait_for(lambda: len(eio.sockets) == 1 and len(sio.environ) == 1)
+    finally:
+        for sid, sock in list(eio.sockets.items()):
+            try:
+                sock.close(wait=False)
+            except Exception:
+                pass
+            eio.sockets.pop(sid, None)
+            sio.environ.pop(sid, None)
+        eio.shutdown()
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_removed_by_host_cannot_bypass_via_guest_transfer_or_join_lobby(app_ctx):
+    app, socketio, runtime = app_ctx
+
+    # --- Path A: transfer_guest_lobbies ---
+    bob_client, bob_headers = make_client(app, user_id=2)
+    alice_browser, alice_headers = make_client(app, user_id=1)
+
+    # Bob creates lobby 1, Alice joins, Bob kicks Alice (removed_by_host)
+    banned_code = bob_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 4, "bankroll": 1000},
+        headers=bob_headers,
+    ).get_json()["room"]["code"]
+    alice_seat_id = alice_browser.post(
+        "/api/blackjack/lobbies/join",
+        json={"code": banned_code},
+        headers=alice_headers,
+    ).get_json()["room"]["mySeatId"]
+
+    kick_resp = bob_client.post(
+        f"/api/blackjack/rooms/{banned_code}/command",
+        json={"action": "remove_player", "seatId": alice_seat_id},
+        headers=bob_headers,
+    )
+    assert kick_resp.status_code == 200
+
+    # Also create lobby 2 where Alice voluntarily left earlier (stale "left" in removed, NOT banned)
+    charlie_client, charlie_headers = make_client(app, user_id=3)
+    ok_code = charlie_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 4, "bankroll": 1000},
+        headers=charlie_headers,
+    ).get_json()["room"]["code"]
+    assert (
+        alice_browser.post(
+            "/api/blackjack/lobbies/join",
+            json={"code": ok_code},
+            headers=alice_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        alice_browser.post(
+            f"/api/blackjack/rooms/{ok_code}/command",
+            json={"action": "leave"},
+            headers=alice_headers,
+        ).status_code
+        == 200
+    )
+    assert db.session.get(Room, ok_code).payload["removed"].get("account:1") == "left"
+
+    # Alice signs out on browser and joins BOTH lobbies as a guest
+    guest_headers = {k: v for k, v in alice_headers.items() if k != "X-Test-User"}
+    assert (
+        alice_browser.post(
+            "/api/blackjack/lobbies/join",
+            json={"code": banned_code, "guestName": "SneakyGuest"},
+            headers=guest_headers,
+        ).status_code
+        == 200
+    )
+    assert (
+        alice_browser.post(
+            "/api/blackjack/lobbies/join",
+            json={"code": ok_code, "guestName": "FriendlyGuest"},
+            headers=guest_headers,
+        ).status_code
+        == 200
+    )
+    with alice_browser.session_transaction() as sess_data:
+        guest_key = sess_data["guest"]
+
+    # Seed departure timers and connect guest sockets to both lobbies
+    runtime.lobby_departures[(banned_code, guest_key)] = time.time() + 60.0
+    runtime.lobby_departures[(ok_code, guest_key)] = time.time() + 60.0
+
+    sio_guest_banned = socketio.test_client(
+        app,
+        namespace="/blackjack",
+        flask_test_client=alice_browser,
+        headers={"Origin": "http://localhost:3005"},
+        auth={"csrf_token": guest_headers["X-Blackjack-CSRF"]},
+    )
+    assert (
+        sio_guest_banned.emit(
+            "blackjack:join", {"code": banned_code}, namespace="/blackjack", callback=True
+        )["room"]["code"]
+        == banned_code
+    )
+    sio_guest_banned.get_received("/blackjack")
+
+    sio_guest_ok = socketio.test_client(
+        app,
+        namespace="/blackjack",
+        flask_test_client=alice_browser,
+        headers={"Origin": "http://localhost:3005"},
+        auth={"csrf_token": guest_headers["X-Blackjack-CSRF"]},
+    )
+    assert (
+        sio_guest_ok.emit(
+            "blackjack:join", {"code": ok_code}, namespace="/blackjack", callback=True
+        )["room"]["code"]
+        == ok_code
+    )
+    sio_guest_ok.get_received("/blackjack")
+
+    # Alice signs back in -> GET /api/blackjack/session runs transfer_guest_lobbies
+    sess_resp = alice_browser.get("/api/blackjack/session", headers=alice_headers)
+    assert sess_resp.status_code == 200
+
+    # Banned lobby: guest seat removed (NOT upgraded), ban preserved, guest socket kicked with removed_by_host
+    banned_row = db.session.get(Room, banned_code)
+    assert [s["displayName"] for s in banned_row.payload["seats"]] == ["Bob"]
+    assert banned_row.payload["removed"].get("account:1") == "removed_by_host"
+    assert (banned_code, guest_key) not in runtime.lobby_departures
+    assert not sio_guest_banned.is_connected("/blackjack")
+    banned_events = [
+        pkt
+        for pkt in sio_guest_banned.queue
+        if pkt["namespace"] == "/blackjack" and pkt["name"] == "blackjack:removed"
+    ]
+    assert banned_events == [
+        {
+            "name": "blackjack:removed",
+            "args": [{"code": banned_code, "reason": "removed_by_host"}],
+            "namespace": "/blackjack",
+        }
+    ]
+    alice_banned_get = alice_browser.get(
+        f"/api/blackjack/rooms/{banned_code}", headers=alice_headers
+    )
+    assert alice_banned_get.status_code == 403
+    assert alice_banned_get.get_json()["reason"] == "removed_by_host"
+
+    # Non-banned lobby: guest seat legitimately upgraded, stale "left" & lobby_departures cleared
+    ok_row = db.session.get(Room, ok_code)
+    assert [s["displayName"] for s in ok_row.payload["seats"]] == ["Charlie", "Alice"]
+    assert "account:1" not in (ok_row.payload.get("removed") or {})
+    assert (ok_code, guest_key) not in runtime.lobby_departures
+    assert not sio_guest_ok.is_connected("/blackjack")
+    ok_events = [
+        pkt
+        for pkt in sio_guest_ok.queue
+        if pkt["namespace"] == "/blackjack" and pkt["name"] == "blackjack:removed"
+    ]
+    assert ok_events == [
+        {
+            "name": "blackjack:removed",
+            "args": [{"code": ok_code, "reason": "signed_in"}],
+            "namespace": "/blackjack",
+        }
+    ]
+
+    # --- Path B: join_lobby when guest_lobbies_claimed is already set ---
+    banned_code_2 = bob_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 4, "bankroll": 1000},
+        headers=bob_headers,
+    ).get_json()["room"]["code"]
+    alice_seat_2 = alice_browser.post(
+        "/api/blackjack/lobbies/join",
+        json={"code": banned_code_2},
+        headers=alice_headers,
+    ).get_json()["room"]["mySeatId"]
+    assert (
+        bob_client.post(
+            f"/api/blackjack/rooms/{banned_code_2}/command",
+            json={"action": "remove_player", "seatId": alice_seat_2},
+            headers=bob_headers,
+        ).status_code
+        == 200
+    )
+
+    # Alice signs out, joins banned_code_2 as guest, connects guest socket
+    assert (
+        alice_browser.post(
+            "/api/blackjack/lobbies/join",
+            json={"code": banned_code_2, "guestName": "SneakyGuest2"},
+            headers=guest_headers,
+        ).status_code
+        == 200
+    )
+    sio_guest_b2 = socketio.test_client(
+        app,
+        namespace="/blackjack",
+        flask_test_client=alice_browser,
+        headers={"Origin": "http://localhost:3005"},
+        auth={"csrf_token": guest_headers["X-Blackjack-CSRF"]},
+    )
+    assert (
+        sio_guest_b2.emit(
+            "blackjack:join", {"code": banned_code_2}, namespace="/blackjack", callback=True
+        )["room"]["code"]
+        == banned_code_2
+    )
+    sio_guest_b2.get_received("/blackjack")
+
+    # Force guest_lobbies_claimed so POST /lobbies/join hits Path B directly
+    with alice_browser.session_transaction() as sess_data:
+        sess_data["guest_lobbies_claimed"] = f"1:{sess_data['guest']}"
+
+    rejoin_resp = alice_browser.post(
+        "/api/blackjack/lobbies/join",
+        json={"code": banned_code_2},
+        headers=alice_headers,
+    )
+    assert rejoin_resp.status_code == 403
+    assert rejoin_resp.get_json()["code"] == "REMOVED_BY_HOST"
+    assert rejoin_resp.get_json()["reason"] == "removed_by_host"
+
+    # Guest seat dropped, ban intact, guest socket disconnected with removed_by_host
+    b2_row = db.session.get(Room, banned_code_2)
+    assert [s["displayName"] for s in b2_row.payload["seats"]] == ["Bob"]
+    assert b2_row.payload["removed"].get("account:1") == "removed_by_host"
+    assert not sio_guest_b2.is_connected("/blackjack")
+    b2_events = [
+        pkt
+        for pkt in sio_guest_b2.queue
+        if pkt["namespace"] == "/blackjack" and pkt["name"] == "blackjack:removed"
+    ]
+    assert b2_events == [
+        {
+            "name": "blackjack:removed",
+            "args": [{"code": banned_code_2, "reason": "removed_by_host"}],
+            "namespace": "/blackjack",
+        }
+    ]
+
+
+def test_spectators_disconnected_when_online_table_closes_on_leave_or_deletion(app_ctx):
+    app, socketio, runtime = app_ctx
+
+    # Case 1: Last seated human leaves an active online table
+    alice_client, alice_headers = make_client(app, user_id=1)
+    charlie_client, charlie_headers = make_client(app, user_id=3)
+
+    code1 = alice_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 3, "bankroll": 1000},
+        headers=alice_headers,
+    ).get_json()["room"]["code"]
+    assert (
+        alice_client.post(
+            f"/api/blackjack/rooms/{code1}/command",
+            json={"action": "start", "fillBots": True},
+            headers=alice_headers,
+        ).status_code
+        == 200
+    )
+
+    sio_spec_1 = socketio.test_client(
+        app,
+        namespace="/blackjack",
+        flask_test_client=charlie_client,
+        headers={"Origin": "http://localhost:3005", "X-Test-User": "3"},
+        auth={"csrf_token": charlie_headers["X-Blackjack-CSRF"]},
+    )
+    join_ack_1 = sio_spec_1.emit(
+        "blackjack:join", {"code": code1}, namespace="/blackjack", callback=True
+    )
+    assert join_ack_1["room"]["spectating"] is True
+    assert any(c == code1 and a == "account:3" for c, a in runtime.spectators.values())
+    sio_spec_1.get_received("/blackjack")
+
+    leave_resp = alice_client.post(
+        f"/api/blackjack/rooms/{code1}/command",
+        json={"action": "leave"},
+        headers=alice_headers,
+    )
+    assert leave_resp.status_code == 200
+    assert db.session.get(Room, code1).status == "closed"
+
+    assert not sio_spec_1.is_connected("/blackjack")
+    assert not any(c == code1 for c, _ in runtime.spectators.values())
+    spec1_removed = [
+        pkt
+        for pkt in sio_spec_1.queue
+        if pkt["namespace"] == "/blackjack" and pkt["name"] == "blackjack:removed"
+    ]
+    assert spec1_removed == [
+        {
+            "name": "blackjack:removed",
+            "args": [{"code": code1, "reason": "room_closed"}],
+            "namespace": "/blackjack",
+        }
+    ]
+
+    # Case 2: Last seated human's account is deleted via internal delete-user callback
+    bob_client, bob_headers = make_client(app, user_id=2)
+    code2 = bob_client.post(
+        "/api/blackjack/lobbies",
+        json={"capacity": 3, "bankroll": 1000},
+        headers=bob_headers,
+    ).get_json()["room"]["code"]
+    assert (
+        bob_client.post(
+            f"/api/blackjack/rooms/{code2}/command",
+            json={"action": "start", "fillBots": True},
+            headers=bob_headers,
+        ).status_code
+        == 200
+    )
+
+    sio_spec_2 = socketio.test_client(
+        app,
+        namespace="/blackjack",
+        flask_test_client=charlie_client,
+        headers={"Origin": "http://localhost:3005", "X-Test-User": "3"},
+        auth={"csrf_token": charlie_headers["X-Blackjack-CSRF"]},
+    )
+    join_ack_2 = sio_spec_2.emit(
+        "blackjack:join", {"code": code2}, namespace="/blackjack", callback=True
+    )
+    assert join_ack_2["room"]["spectating"] is True
+    assert any(c == code2 and a == "account:3" for c, a in runtime.spectators.values())
+    sio_spec_2.get_received("/blackjack")
+
+    del_resp = bob_client.post(
+        "/_internal/games/v1/blackjack/delete-user",
+        json={"user_id": 2, "request_id": "s" * 32},
+        headers={
+            "X-Cards-Service": "accounts",
+            "Authorization": f"Bearer {DELETE_TOKEN}",
+        },
+    )
+    assert del_resp.status_code == 200
+    assert db.session.get(Room, code2).status == "closed"
+
+    assert not sio_spec_2.is_connected("/blackjack")
+    assert not any(c == code2 for c, _ in runtime.spectators.values())
+    spec2_removed = [
+        pkt
+        for pkt in sio_spec_2.queue
+        if pkt["namespace"] == "/blackjack" and pkt["name"] == "blackjack:removed"
+    ]
+    assert spec2_removed == [
+        {
+            "name": "blackjack:removed",
+            "args": [{"code": code2, "reason": "room_closed"}],
+            "namespace": "/blackjack",
+        }
+    ]

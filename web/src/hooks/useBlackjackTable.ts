@@ -482,7 +482,8 @@ export function useBlackjackTable({
         if (!alive || (info?.code && info.code !== code)) return;
         if (
           info?.reason === "removed_by_host" ||
-          info?.reason === "account_deleted"
+          info?.reason === "account_deleted" ||
+          info?.reason === "room_closed"
         ) {
           removed = true;
           socketLive = false;
@@ -490,7 +491,9 @@ export function useBlackjackTable({
           setLoadError(
             info.reason === "account_deleted"
               ? "This account has been deleted."
-              : "The host removed you from this table.",
+              : info.reason === "room_closed"
+                ? "This table has closed."
+                : "The host removed you from this table.",
           );
         }
         void refreshSavedGames();

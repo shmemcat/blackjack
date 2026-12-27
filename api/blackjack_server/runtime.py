@@ -478,8 +478,9 @@ class BlackjackRuntime:
         guest_name: str | None = None,
         utc_offset: int = 0,
     ) -> dict:
-        disconnected_guest: tuple[str, str] | None = None
+        disconnected_guest: tuple[str, str, str] | None = None
         publish_data: dict | None = None
+        rejected_banned: Rejected | None = None
         with self.lock:
             row = self._get_row(code)
             data = copy.deepcopy(row.payload)
@@ -518,7 +519,31 @@ class BlackjackRuntime:
                 else None
             )
 
-            if account_seat is not None or guest_seat is not None:
+            if (
+                account_seat is None
+                and guest_seat is not None
+                and (data.get("removed") or {}).get(actor["key"]) == "removed_by_host"
+            ):
+                data["seats"] = [s for s in data["seats"] if s is not guest_seat]
+                self.lobby_departures.pop((row.code, guest_key), None)
+                if not data["seats"]:
+                    mark_closed(data, "empty")
+                    row.status = "closed"
+                elif data["hostActorKey"] == guest_key:
+                    data["hostActorKey"] = data["seats"][0]["actorKey"]
+                data["revision"] += 1
+                row.payload = data
+                row.updated_at = utcnow()
+                db.session.commit()
+                disconnected_guest = (row.code, guest_key, "removed_by_host")
+                publish_data = data
+                rejected_banned = Rejected(
+                    "The host removed you from this lobby.",
+                    code="REMOVED_BY_HOST",
+                    status=403,
+                    reason="removed_by_host",
+                )
+            elif account_seat is not None or guest_seat is not None:
                 if (
                     account_seat is not None
                     and guest_seat is not None
@@ -530,7 +555,7 @@ class BlackjackRuntime:
                         data["hostActorKey"] = actor["key"]
                         data["seats"] = [seat, *[s for s in data["seats"] if s is not seat]]
                     self.lobby_departures.pop((row.code, guest_key), None)
-                    disconnected_guest = (row.code, guest_key)
+                    disconnected_guest = (row.code, guest_key, "signed_in")
                 elif account_seat is not None:
                     seat = account_seat
                 else:
@@ -538,7 +563,7 @@ class BlackjackRuntime:
                     if data["hostActorKey"] == guest_key:
                         data["hostActorKey"] = actor["key"]
                     self.lobby_departures.pop((row.code, guest_key), None)
-                    disconnected_guest = (row.code, guest_key)
+                    disconnected_guest = (row.code, guest_key, "signed_in")
 
                 if actor["user"] is not None:
                     seat["actorKey"] = actor["key"]
@@ -548,6 +573,8 @@ class BlackjackRuntime:
                     seat["name"] = "".join(actor["user"].username.lower().split()) or "player"
                     seat["iconKey"] = actor["user"].profile_icon or "crown"
                     seat["cardBack"] = actor["user"].blackjack_card_back or "midnight-espresso"
+                if isinstance(data.get("removed"), dict):
+                    data["removed"].pop(actor["key"], None)
                 seat["utcOffsetMinutes"] = utc_offset
                 seat["lastSeen"] = time.time()
                 self.lobby_departures.pop((row.code, actor["key"]), None)
@@ -600,9 +627,15 @@ class BlackjackRuntime:
                 view = self.view(data, actor["key"])
 
         if disconnected_guest is not None:
-            self.disconnect_from_room(disconnected_guest[0], disconnected_guest[1], reason="signed_in")
+            self.disconnect_from_room(
+                disconnected_guest[0],
+                disconnected_guest[1],
+                reason=disconnected_guest[2],
+            )
         if publish_data is not None:
             self.publish(publish_data)
+        if rejected_banned is not None:
+            raise rejected_banned
         return view
 
     def transfer_guest_lobbies(self, actor: dict, guest_key: str) -> None:
@@ -615,6 +648,7 @@ class BlackjackRuntime:
             return
         account_key = actor["key"]
         touched: list[dict] = []
+        disconnected: list[tuple[str, str, str]] = []
 
         with self.lock:
             rows = Room.query.filter_by(mode="online", status="lobby").all()
@@ -635,6 +669,21 @@ class BlackjackRuntime:
                     None,
                 )
                 if not guest_seat:
+                    continue
+
+                if (data.get("removed") or {}).get(account_key) == "removed_by_host":
+                    data["seats"] = [s for s in data["seats"] if s is not guest_seat]
+                    self.lobby_departures.pop((row.code, guest_key), None)
+                    if not data["seats"]:
+                        mark_closed(data, "empty")
+                        row.status = "closed"
+                    elif data["hostActorKey"] == guest_key:
+                        data["hostActorKey"] = data["seats"][0]["actorKey"]
+                    data["revision"] += 1
+                    row.payload = data
+                    row.updated_at = utcnow()
+                    touched.append(data)
+                    disconnected.append((row.code, guest_key, "removed_by_host"))
                     continue
 
                 account_seat = next(
@@ -661,6 +710,11 @@ class BlackjackRuntime:
                 target["cardBack"] = user.blackjack_card_back or "midnight-espresso"
                 target["lastSeen"] = time.time()
 
+                if isinstance(data.get("removed"), dict):
+                    data["removed"].pop(account_key, None)
+                self.lobby_departures.pop((row.code, guest_key), None)
+                self.lobby_departures.pop((row.code, account_key), None)
+
                 if data["hostActorKey"] in (guest_key, account_key):
                     data["hostActorKey"] = account_key
                     data["seats"] = [target, *[s for s in data["seats"] if s is not target]]
@@ -669,12 +723,14 @@ class BlackjackRuntime:
                 row.payload = data
                 row.updated_at = utcnow()
                 touched.append(data)
+                disconnected.append((row.code, guest_key, "signed_in"))
 
             if touched:
                 db.session.commit()
 
         if touched:
-            self.disconnect_actor(guest_key, reason="signed_in")
+            for code, target_key, reason in disconnected:
+                self.disconnect_from_room(code, target_key, reason=reason)
             for data in touched:
                 self.publish(data)
 
@@ -1458,10 +1514,36 @@ class BlackjackRuntime:
             except Exception:
                 pass
 
+    def disconnect_spectators(self, code: str, reason: str = "room_closed") -> None:
+        sids_to_drop: list[str] = []
+        with self.lock:
+            for sid, (c, actor_key) in list(self.spectators.items()):
+                if c == code:
+                    self.spectators.pop(sid, None)
+                    sids_to_drop.append(sid)
+                    user_sids = self.user_sockets.get(actor_key)
+                    if user_sids:
+                        user_sids.discard(sid)
+                        if not user_sids:
+                            self.user_sockets.pop(actor_key, None)
+        for sid in sids_to_drop:
+            try:
+                self.socketio.emit(
+                    "blackjack:removed",
+                    {"code": code, "reason": reason},
+                    to=sid,
+                    namespace=NAMESPACE,
+                )
+                self.socketio.server.disconnect(sid, namespace=NAMESPACE)
+            except Exception:
+                pass
+
     def publish(self, data: dict) -> None:
         code = data.get("code")
         if not code:
             return
+        if data.get("closed") or data.get("status") == "closed":
+            self.disconnect_spectators(code, reason="room_closed")
         with self.lock:
             targets = [
                 (sid, actor)

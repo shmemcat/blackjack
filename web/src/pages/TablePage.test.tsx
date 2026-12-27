@@ -853,4 +853,38 @@ describe("TablePage", () => {
     );
     expect(screen.getByRole("button", { name: /Add \$1,000 Chips/i })).toBeTruthy();
   });
+
+  it("exits cleanly when a spectating table receives blackjack:removed room_closed", async () => {
+    const fakeSocket = makeFakeSocket();
+    apiMocks.connectBlackjackSocket.mockReturnValue(fakeSocket);
+    const spectatorRoom = makeRoom({ spectating: true });
+
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={spectatorRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByText("Watching · VE21AB")).toBeTruthy();
+
+    const removedHandler = fakeSocket.handlers.get("blackjack:removed");
+    expect(removedHandler).toBeDefined();
+    act(() => {
+      removedHandler?.({ code: "VE21AB", reason: "room_closed" });
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "This table has closed.",
+      );
+    });
+    expect(fakeSocket.disconnect).toHaveBeenCalled();
+  });
 });
