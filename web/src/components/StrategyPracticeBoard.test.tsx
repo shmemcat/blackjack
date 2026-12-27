@@ -80,12 +80,54 @@ describe("StrategyPracticeBoard", () => {
     expect(strategyBtn.nextElementSibling).toBe(menuBtn);
 
     fireEvent.click(strategyBtn);
-    expect(
-      screen.getByRole("dialog", { name: "Basic Strategy" }),
-    ).toBeTruthy();
+    const dialog = screen.getByRole("dialog", { name: "Basic Strategy" });
+    expect(dialog).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Hard Totals" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Soft Totals" })).toBeTruthy();
     expect(screen.getByRole("tab", { name: "Pairs" })).toBeTruthy();
+
+    // Verify strategy table rows are listed from small to big
+    const getRowHands = () =>
+      Array.from(dialog.querySelectorAll("tbody th")).map(
+        (th) => th.textContent,
+      );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Hard Totals" }));
+    expect(getRowHands()).toEqual([
+      "8 or less",
+      "9",
+      "10",
+      "11",
+      "12",
+      "13–14",
+      "15",
+      "16",
+      "17",
+      "18+",
+    ]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Soft Totals" }));
+    expect(getRowHands()).toEqual([
+      "A,2–A,3",
+      "A,4–A,5",
+      "A,6",
+      "A,7",
+      "A,8",
+      "A,9",
+    ]);
+
+    fireEvent.click(screen.getByRole("tab", { name: "Pairs" }));
+    expect(getRowHands()).toEqual([
+      "2,2–3,3",
+      "4,4",
+      "5,5",
+      "6,6",
+      "7,7",
+      "8,8",
+      "9,9",
+      "10,10",
+      "A,A",
+    ]);
 
     fireEvent.keyDown(document, { key: "Escape" });
     expect(

@@ -3,6 +3,13 @@ import { ButtonLink } from "../components/Buttons";
 import { Card } from "../components/Card";
 import { Icon } from "../components/Icon";
 import { PageTitle } from "../components/PageTitle";
+import {
+  DEALER_UPCARDS,
+  HARD_STRATEGY,
+  PAIR_STRATEGY,
+  SOFT_STRATEGY,
+  type StrategyRow,
+} from "../game/strategy";
 import "../styles/rules.css";
 
 type RulesTabId =
@@ -18,49 +25,6 @@ const RULES_TABS: readonly { id: RulesTabId; label: string }[] = [
   { id: "turn", label: "Your Turn" },
   { id: "payouts", label: "Dealer & Payouts" },
   { id: "strategy", label: "Basic Strategy" },
-];
-
-type StratCode = "H" | "S" | "D" | "P";
-
-interface StrategyRow {
-  hand: string;
-  moves: readonly StratCode[];
-}
-
-const DEALER_UPCARDS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "A"] as const;
-
-const HARD_STRATEGY: readonly StrategyRow[] = [
-  { hand: "18+", moves: ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"] },
-  { hand: "17", moves: ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"] },
-  { hand: "16", moves: ["S", "S", "S", "S", "S", "H", "H", "H", "H", "H"] },
-  { hand: "15", moves: ["S", "S", "S", "S", "S", "H", "H", "H", "H", "H"] },
-  { hand: "13–14", moves: ["S", "S", "S", "S", "S", "H", "H", "H", "H", "H"] },
-  { hand: "12", moves: ["H", "H", "S", "S", "S", "H", "H", "H", "H", "H"] },
-  { hand: "11", moves: ["D", "D", "D", "D", "D", "D", "D", "D", "D", "D"] },
-  { hand: "10", moves: ["D", "D", "D", "D", "D", "D", "D", "D", "H", "H"] },
-  { hand: "9", moves: ["H", "D", "D", "D", "D", "H", "H", "H", "H", "H"] },
-  { hand: "8 or less", moves: ["H", "H", "H", "H", "H", "H", "H", "H", "H", "H"] },
-];
-
-const SOFT_STRATEGY: readonly StrategyRow[] = [
-  { hand: "A,9", moves: ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"] },
-  { hand: "A,8", moves: ["S", "S", "S", "S", "D", "S", "S", "S", "S", "S"] },
-  { hand: "A,7", moves: ["D", "D", "D", "D", "D", "S", "S", "H", "H", "H"] },
-  { hand: "A,6", moves: ["H", "D", "D", "D", "D", "H", "H", "H", "H", "H"] },
-  { hand: "A,4–A,5", moves: ["H", "H", "D", "D", "D", "H", "H", "H", "H", "H"] },
-  { hand: "A,2–A,3", moves: ["H", "H", "H", "D", "D", "H", "H", "H", "H", "H"] },
-];
-
-const PAIR_STRATEGY: readonly StrategyRow[] = [
-  { hand: "A,A", moves: ["P", "P", "P", "P", "P", "P", "P", "P", "P", "P"] },
-  { hand: "10,10", moves: ["S", "S", "S", "S", "S", "S", "S", "S", "S", "S"] },
-  { hand: "9,9", moves: ["P", "P", "P", "P", "P", "S", "P", "P", "S", "S"] },
-  { hand: "8,8", moves: ["P", "P", "P", "P", "P", "P", "P", "P", "P", "P"] },
-  { hand: "7,7", moves: ["P", "P", "P", "P", "P", "P", "H", "H", "H", "H"] },
-  { hand: "6,6", moves: ["P", "P", "P", "P", "P", "H", "H", "H", "H", "H"] },
-  { hand: "5,5", moves: ["D", "D", "D", "D", "D", "D", "D", "D", "H", "H"] },
-  { hand: "4,4", moves: ["H", "H", "H", "P", "P", "H", "H", "H", "H", "H"] },
-  { hand: "2,2–3,3", moves: ["P", "P", "P", "P", "P", "P", "H", "H", "H", "H"] },
 ];
 
 function StrategyTableBlock({

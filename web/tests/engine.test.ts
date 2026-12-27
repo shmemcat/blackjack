@@ -48,7 +48,12 @@ import {
   startLobbyRoom,
   transferGuestLobbies,
 } from "../src/lib/lobbyStore";
-import { getBasicStrategyRecommendation } from "../src/game/strategy";
+import {
+  HARD_STRATEGY,
+  PAIR_STRATEGY,
+  SOFT_STRATEGY,
+  getBasicStrategyRecommendation,
+} from "../src/game/strategy";
 import type { PlayingCardData, Rank, Suit, TableSeat, TableState } from "../src/game/types";
 
 function card(rank: Rank, suit: Suit = "spades", id?: string): PlayingCardData {
@@ -503,6 +508,21 @@ describe("Blackjack 6-Deck H17 Engine", () => {
 });
 
 describe("6-Deck H17 Basic Strategy & Bot Sanity", () => {
+  it("orders strategy table rows from small to big", () => {
+    assert.deepEqual(
+      HARD_STRATEGY.map((r) => r.hand),
+      ["8 or less", "9", "10", "11", "12", "13–14", "15", "16", "17", "18+"],
+    );
+    assert.deepEqual(
+      SOFT_STRATEGY.map((r) => r.hand),
+      ["A,2–A,3", "A,4–A,5", "A,6", "A,7", "A,8", "A,9"],
+    );
+    assert.deepEqual(
+      PAIR_STRATEGY.map((r) => r.hand),
+      ["2,2–3,3", "4,4", "5,5", "6,6", "7,7", "8,8", "9,9", "10,10", "A,A"],
+    );
+  });
+
   it("matches published 6-Deck H17 chart including Soft 12 fallback", () => {
     assert.equal(
       getBasicStrategyRecommendation([card("10"), card("6")], card("K"), {
