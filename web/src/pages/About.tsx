@@ -27,87 +27,55 @@ export function About() {
       <div className="page-body">
         <div className="about-content">
           <p className="about-lead">
-            <strong>Blackjack</strong> is the fifth parlor table in the{" "}
-            <a
-              className="link"
-              href={`${CARDS_ORIGIN}/`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Cards
-            </a>{" "}
-            family — designed and crafted by{" "}
-            <a
-              className="link sparkle-container about-sparkle-name"
-              href="https://github.com/shmemcat"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            Welcome to my <strong>Blackjack</strong> web app! I&rsquo;m{" "}
+            <strong>Emily</strong>, aka{" "}
+            <strong className="sparkle-container about-sparkle-name">
               shmemcat
               <SparkleStar />
               <SparkleStar />
               <SparkleStar />
               <SparkleStar />
               <SparkleStar />
+            </strong>
+            .
+          </p>
+
+          <p>
+            Shoutout to Grant, who got me absolutely hooked on Blackjack. He
+            gave me the confidence to play at a table for the first time in
+            Vegas and we had a blast. I made this so I could practice for our
+            next trip!
+          </p>
+
+          <p>
+            Blackjack is part of my{" "}
+            <a className="link" href={`${CARDS_ORIGIN}/`}>
+              Cards
             </a>{" "}
-            for calm, tactile card play without pop-ups, ads, or neon casino
-            clutter.
-          </p>
-
-          <p>
-            Dressed in a warm Velvet Espresso salon palette, every table pays a
-            true 3:2 on natural Blackjacks and pairs crisp ivory faces with
-            collectible custom card backs. Whether you are practicing basic
-            strategy over an afternoon espresso or dealing a lively shoe with
-            friends, the table stays focused on the cards.
-          </p>
-
-          <p>
-            One shared account carries your profile icon, theme preference, and
-            achievements across the whole parlor — explore sister games{" "}
-            <a
-              className="link"
-              href={`${CARDS_ORIGIN}/hearts/`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            project, alongside{" "}
+            <a className="link" href={`${CARDS_ORIGIN}/hearts/`}>
               Hearts
             </a>
             ,{" "}
-            <a
-              className="link"
-              href={`${CARDS_ORIGIN}/euchre/`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <a className="link" href={`${CARDS_ORIGIN}/euchre/`}>
               Euchre
             </a>
             ,{" "}
-            <a
-              className="link"
-              href={`${CARDS_ORIGIN}/golf/`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
+            <a className="link" href={`${CARDS_ORIGIN}/golf/`}>
               Golf
             </a>
             , and{" "}
+            <a className="link" href={`${CARDS_ORIGIN}/hand-and-foot/`}>
+              Hand and Foot
+            </a>
+            . Find the code on{" "}
             <a
               className="link"
-              href={`${CARDS_ORIGIN}/hand-and-foot/`}
+              href="https://github.com/shmemcat/blackjack"
               target="_blank"
               rel="noopener noreferrer"
             >
-              Hand &amp; Foot
-            </a>{" "}
-            from the{" "}
-            <a
-              className="link"
-              href={`${CARDS_ORIGIN}/`}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              Cards Hub
+              GitHub
             </a>
             .
           </p>

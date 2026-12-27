@@ -2,7 +2,7 @@
   "id": "./",
   "name": "Blackjack",
   "short_name": "Blackjack",
-  "description": "Play Blackjack in the Cards salon — beat the dealer to 21 with classic table rules, solo play, and multiplayer rooms.",
+  "description": "Play the classic card game 👑 Beat the dealer to 21, or go for broke doing it 🃏",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
