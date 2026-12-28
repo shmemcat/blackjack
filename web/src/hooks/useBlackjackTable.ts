@@ -269,6 +269,7 @@ export function useBlackjackTable({
   const [activeCode, setActiveCode] = useState<string | null>(
     serverRoom?.code ?? roomCode ?? null,
   );
+  const [roomReady, setRoomReady] = useState<boolean>(Boolean(serverRoom));
   const [mySeatId, setMySeatId] = useState<string>(
     serverRoom?.mySeatId ?? "self",
   );
@@ -329,6 +330,7 @@ export function useBlackjackTable({
       activeCodeRef.current = view.code;
       loadedRoomRef.current = true;
       setActiveCode(view.code);
+      setRoomReady(true);
       if (view.mySeatId) {
         setMySeatId(view.mySeatId);
       } else if (view.seats[0]) {
@@ -417,7 +419,18 @@ export function useBlackjackTable({
       return;
     }
 
+    if (
+      retryCount === 0 &&
+      requestedCode &&
+      loadedRoomRef.current &&
+      activeCodeRef.current?.toUpperCase() === requestedCode.toUpperCase()
+    ) {
+      return;
+    }
+
     async function bootstrap() {
+      setRoomReady(false);
+      loadedRoomRef.current = false;
       setLoading(true);
       setLoadError("");
       try {
@@ -433,12 +446,23 @@ export function useBlackjackTable({
         }
       } catch (err) {
         if (!active) return;
+        terminateRoomConnectionRef.current?.();
+        loadedRoomRef.current = false;
+        setRoomReady(false);
+        const terminalMsg =
+          err instanceof BlackjackApiError
+            ? terminalRoomErrorMessage(err.code, err.reason, err.message)
+            : null;
         setLoadError(
-          err instanceof Error
-            ? err.message
-            : "Could not load this Blackjack table.",
+          terminalMsg ??
+            (err instanceof Error
+              ? err.message
+              : "Could not load this Blackjack table."),
         );
         setLoading(false);
+        if (terminalMsg) {
+          void refreshWallet();
+        }
       }
     }
 
@@ -452,11 +476,12 @@ export function useBlackjackTable({
     botCount,
     retryCount,
     applyServerView,
+    refreshWallet,
   ]);
 
   // Live Socket.IO subscription with wake resilience & 3s HTTP polling fallback
   useEffect(() => {
-    if (!activeCode) return;
+    if (!activeCode || !roomReady) return;
     const code = activeCode.toUpperCase();
     let alive = true;
     let removed = false;
@@ -654,7 +679,7 @@ export function useBlackjackTable({
       socket.removeAllListeners();
       socket.disconnect();
     };
-  }, [activeCode, retryCount, applyServerView, pushToast, refreshWallet]);
+  }, [activeCode, roomReady, retryCount, applyServerView, pushToast, refreshWallet]);
 
   // Authoritative server command sender with automatic 409 STALE_STATE reconciliation
   const sendCommand = useCallback(
@@ -1123,6 +1148,8 @@ export function useBlackjackTable({
   }, [claimDaily, applyServerView]);
 
   const retry = useCallback(() => {
+    setRoomReady(false);
+    loadedRoomRef.current = false;
     setLoadError("");
     setRetryCount((n) => n + 1);
   }, []);

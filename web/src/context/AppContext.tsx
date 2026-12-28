@@ -338,10 +338,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [authLoading, setAuthLoading] = useState(true);
   const authLoadingRef = useRef(true);
   const [walletLoading, setWalletLoading] = useState(true);
+  const walletLoadingRef = useRef(true);
   const accountCsrfRef = useRef<string>("");
   const identityRef = useRef<string | null>(null);
   const authGenerationRef = useRef(0);
-  const authWorkingRef = useRef(false);
+  const authWorkingCountRef = useRef(0);
   const navigationGuardRef = useRef<NavigationGuard | null>(null);
 
   const [options, setOptions] = useState<UserOptions>(loadStoredOptions);
@@ -372,6 +373,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   musicVolumeRef.current = musicVolume;
 
   const [wallet, setWallet] = useState<WalletState | null>(null);
+  const walletRef = useRef<WalletState | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastCounter = useRef(0);
   const geezerSyncingRef = useRef<string | null>(null);
@@ -402,9 +404,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [toasts]);
 
+  const finishAuthLoading = useCallback(() => {
+    authLoadingRef.current = false;
+    setAuthLoading(false);
+  }, []);
+
+  const setWalletLoadingState = useCallback((next: boolean) => {
+    walletLoadingRef.current = next;
+    setWalletLoading(next);
+  }, []);
+
   const setWalletFromServer = useCallback(
     (next: WalletState | null | undefined) => {
       if (!next) return;
+      walletRef.current = next;
       setWallet((prev) => {
         if (
           prev &&
@@ -419,6 +432,28 @@ export function AppProvider({ children }: { children: ReactNode }) {
       });
     },
     [],
+  );
+
+  const syncWalletForGeneration = useCallback(
+    async (version: number, signal?: AbortSignal) => {
+      try {
+        const gameSess = await syncGameSession();
+        if (
+          !signal?.aborted &&
+          version === authGenerationRef.current &&
+          gameSess.wallet
+        ) {
+          setWalletFromServer(gameSess.wallet);
+        }
+      } catch {
+        // Ignore if game server is starting up or offline
+      } finally {
+        if (!signal?.aborted && version === authGenerationRef.current) {
+          setWalletLoadingState(false);
+        }
+      }
+    },
+    [setWalletFromServer, setWalletLoadingState],
   );
 
   const registerNavigationGuard = useCallback(
@@ -440,7 +475,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refreshWallet = useCallback(async () => {
-    if (authLoadingRef.current || authWorkingRef.current) return;
+    if (authLoadingRef.current || authWorkingCountRef.current > 0) return;
     const version = authGenerationRef.current;
     const expectedIdentity = identityRef.current;
     try {
@@ -484,29 +519,33 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [pushToast, setWalletFromServer],
   );
 
-  const applyAccountSession = useCallback((sess: AccountSession) => {
-    accountCsrfRef.current = sess.csrf_token;
-    const nextUser = toAppUser(sess.user);
-    const nextId = nextUser?.id ?? null;
-    if (identityRef.current !== nextId) {
-      identityRef.current = nextId;
-      setWallet(null);
-      setWalletLoading(true);
-      invalidateBlackjackSession();
-      if (turnSoundSyncTimerRef.current !== null) {
-        window.clearTimeout(turnSoundSyncTimerRef.current);
-        turnSoundSyncTimerRef.current = null;
+  const applyAccountSession = useCallback(
+    (sess: AccountSession) => {
+      accountCsrfRef.current = sess.csrf_token;
+      const nextUser = toAppUser(sess.user);
+      const nextId = nextUser?.id ?? null;
+      if (identityRef.current !== nextId) {
+        identityRef.current = nextId;
+        walletRef.current = null;
+        setWallet(null);
+        setWalletLoadingState(true);
+        invalidateBlackjackSession();
+        if (turnSoundSyncTimerRef.current !== null) {
+          window.clearTimeout(turnSoundSyncTimerRef.current);
+          turnSoundSyncTimerRef.current = null;
+        }
       }
-    }
-    setUser((prev) => (sameAppUser(prev, nextUser) ? prev : nextUser));
-    if (sess.user) {
-      setOptions((prev) => mergeAccountPreferences(prev, sess.user));
-    }
-  }, []);
+      setUser((prev) => (sameAppUser(prev, nextUser) ? prev : nextUser));
+      if (sess.user) {
+        setOptions((prev) => mergeAccountPreferences(prev, sess.user));
+      }
+    },
+    [setWalletLoadingState],
+  );
 
   const refreshAccount = useCallback(
     async (signal?: AbortSignal) => {
-      if (authWorkingRef.current) return;
+      if (authWorkingCountRef.current > 0) return;
       const version = ++authGenerationRef.current;
       try {
         const sess = await accountClient.session(signal);
@@ -517,36 +556,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // Standalone guest mode when Cards accounts service is not running locally
         if (identityRef.current !== null) {
           identityRef.current = null;
+          walletRef.current = null;
           setWallet(null);
-          setWalletLoading(true);
+          setWalletLoadingState(true);
           invalidateBlackjackSession();
         }
         setUser(null);
       } finally {
         if (!signal?.aborted && version === authGenerationRef.current) {
-          authLoadingRef.current = false;
-          setAuthLoading(false);
+          finishAuthLoading();
         }
       }
       if (signal?.aborted || version !== authGenerationRef.current) return;
-      try {
-        const gameSess = await syncGameSession();
-        if (
-          !signal?.aborted &&
-          version === authGenerationRef.current &&
-          gameSess.wallet
-        ) {
-          setWalletFromServer(gameSess.wallet);
-        }
-      } catch {
-        // Ignore if backend is offline
-      } finally {
-        if (!signal?.aborted && version === authGenerationRef.current) {
-          setWalletLoading(false);
-        }
-      }
+      await syncWalletForGeneration(version, signal);
     },
-    [applyAccountSession, setWalletFromServer],
+    [
+      applyAccountSession,
+      finishAuthLoading,
+      setWalletLoadingState,
+      syncWalletForGeneration,
+    ],
   );
 
   // Initial session load + cross-tab wake refresh (focus, visibilitychange, pageshow)
@@ -772,7 +801,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const fresh = await accountClient.session();
         if (!fresh.user || fresh.user.id !== expectedUserId) {
-          applyAccountSession(fresh);
+          if (authWorkingCountRef.current === 0) {
+            const version = ++authGenerationRef.current;
+            applyAccountSession(fresh);
+            finishAuthLoading();
+            await syncWalletForGeneration(version);
+          }
           return;
         }
         const next = await accountClient.updateProfile(
@@ -789,36 +823,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // Gracefully tolerate standalone mode or older Cards account services
       }
     },
-    [applyAccountSession],
+    [applyAccountSession, finishAuthLoading, syncWalletForGeneration],
   );
 
   const signIn = useCallback(
     async (username: string, password: string) => {
-      authWorkingRef.current = true;
+      authWorkingCountRef.current += 1;
       const version = ++authGenerationRef.current;
+      let freshSession: AccountSession | null = null;
       try {
-        const fresh = await accountClient.session();
+        freshSession = await accountClient.session();
         const sess = await accountClient.login(
           username.trim(),
           password,
-          fresh.csrf_token,
+          freshSession.csrf_token,
         );
         if (version === authGenerationRef.current) {
           applyAccountSession(sess);
+          finishAuthLoading();
         }
         if (version === authGenerationRef.current) {
-          try {
-            const gameSess = await syncGameSession();
-            if (version === authGenerationRef.current && gameSess.wallet) {
-              setWalletFromServer(gameSess.wallet);
-            }
-          } catch {
-            // Ignore if game server is starting up
-          } finally {
-            if (version === authGenerationRef.current) {
-              setWalletLoading(false);
-            }
-          }
+          await syncWalletForGeneration(version);
         }
         const signedInUser = toAppUser(sess.user);
         if (signedInUser && version === authGenerationRef.current) {
@@ -828,15 +853,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
             icon: "crown-solid",
           });
         }
+      } catch (err) {
+        if (version === authGenerationRef.current) {
+          if (freshSession) {
+            applyAccountSession(freshSession);
+          }
+          finishAuthLoading();
+          if (walletLoadingRef.current || walletRef.current === null) {
+            await syncWalletForGeneration(version);
+          }
+        }
+        throw err;
       } finally {
-        authWorkingRef.current = false;
+        authWorkingCountRef.current = Math.max(
+          0,
+          authWorkingCountRef.current - 1,
+        );
       }
     },
-    [applyAccountSession, pushToast, setWalletFromServer],
+    [
+      applyAccountSession,
+      finishAuthLoading,
+      pushToast,
+      syncWalletForGeneration,
+    ],
   );
 
   const signOut = useCallback(async () => {
-    authWorkingRef.current = true;
+    authWorkingCountRef.current += 1;
     const version = ++authGenerationRef.current;
     try {
       try {
@@ -844,30 +888,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         const sess = await accountClient.logout(fresh.csrf_token);
         if (version === authGenerationRef.current) {
           applyAccountSession(sess);
+          finishAuthLoading();
         }
       } catch {
         // Clear local auth view even if accounts endpoint already expired
         if (version === authGenerationRef.current) {
           identityRef.current = null;
           setUser(null);
+          walletRef.current = null;
           setWallet(null);
-          setWalletLoading(true);
+          setWalletLoadingState(true);
           invalidateBlackjackSession();
+          finishAuthLoading();
         }
       }
       if (version === authGenerationRef.current) {
-        try {
-          const gameSess = await syncGameSession();
-          if (version === authGenerationRef.current && gameSess.wallet) {
-            setWalletFromServer(gameSess.wallet);
-          }
-        } catch {
-          // Ignore
-        } finally {
-          if (version === authGenerationRef.current) {
-            setWalletLoading(false);
-          }
-        }
+        await syncWalletForGeneration(version);
       }
       if (version === authGenerationRef.current) {
         pushToast({
@@ -877,25 +913,38 @@ export function AppProvider({ children }: { children: ReactNode }) {
         });
       }
     } finally {
-      authWorkingRef.current = false;
+      authWorkingCountRef.current = Math.max(
+        0,
+        authWorkingCountRef.current - 1,
+      );
     }
-  }, [applyAccountSession, pushToast, setWalletFromServer]);
+  }, [
+    applyAccountSession,
+    finishAuthLoading,
+    pushToast,
+    setWalletLoadingState,
+    syncWalletForGeneration,
+  ]);
 
   const updateProfile = useCallback(
     async (
       patch: Partial<Pick<DemoUser, "profileIcon" | "email" | "emailVerified">>,
     ) => {
-      if (authWorkingRef.current) {
+      if (authWorkingCountRef.current > 0) {
         throw new Error("Please wait for your account to finish updating.");
       }
-      authWorkingRef.current = true;
+      authWorkingCountRef.current += 1;
       const expectedUserId = identityRef.current;
       const version = ++authGenerationRef.current;
+      let syncedWallet = false;
       try {
         const fresh = await accountClient.session();
         if (!expectedUserId || fresh.user?.id !== expectedUserId) {
           if (version === authGenerationRef.current) {
             applyAccountSession(fresh);
+            finishAuthLoading();
+            syncedWallet = true;
+            await syncWalletForGeneration(version);
           }
           throw new Error("Your account changed. Please refresh and try again.");
         }
@@ -912,27 +961,50 @@ export function AppProvider({ children }: { children: ReactNode }) {
         );
         if (version === authGenerationRef.current) {
           applyAccountSession(sess);
+          finishAuthLoading();
+          if (walletLoadingRef.current || walletRef.current === null) {
+            syncedWallet = true;
+            await syncWalletForGeneration(version);
+          }
         }
+      } catch (err) {
+        if (version === authGenerationRef.current) {
+          finishAuthLoading();
+          if (
+            !syncedWallet &&
+            (walletLoadingRef.current || walletRef.current === null)
+          ) {
+            await syncWalletForGeneration(version);
+          }
+        }
+        throw err;
       } finally {
-        authWorkingRef.current = false;
+        authWorkingCountRef.current = Math.max(
+          0,
+          authWorkingCountRef.current - 1,
+        );
       }
     },
-    [applyAccountSession],
+    [applyAccountSession, finishAuthLoading, syncWalletForGeneration],
   );
 
   const deleteAccount = useCallback(
     async (password: string) => {
-      if (authWorkingRef.current) {
+      if (authWorkingCountRef.current > 0) {
         throw new Error("Please wait for your account to finish updating.");
       }
-      authWorkingRef.current = true;
+      authWorkingCountRef.current += 1;
       const expectedUserId = identityRef.current;
       const version = ++authGenerationRef.current;
+      let syncedWallet = false;
       try {
         const fresh = await accountClient.session();
         if (!expectedUserId || fresh.user?.id !== expectedUserId) {
           if (version === authGenerationRef.current) {
             applyAccountSession(fresh);
+            finishAuthLoading();
+            syncedWallet = true;
+            await syncWalletForGeneration(version);
           }
           throw new Error("Your account changed. Please refresh and try again.");
         }
@@ -942,6 +1014,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         );
         if (version === authGenerationRef.current) {
           applyAccountSession(sess);
+          finishAuthLoading();
+          syncedWallet = true;
           try {
             const nextWallet = await fetchWallet();
             if (
@@ -954,7 +1028,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             // Keep cleared wallet if backend is temporarily unreachable
           } finally {
             if (version === authGenerationRef.current) {
-              setWalletLoading(false);
+              setWalletLoadingState(false);
             }
           }
         }
@@ -965,11 +1039,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
             icon: "check-circle",
           });
         }
+      } catch (err) {
+        if (version === authGenerationRef.current) {
+          finishAuthLoading();
+          if (
+            !syncedWallet &&
+            (walletLoadingRef.current || walletRef.current === null)
+          ) {
+            await syncWalletForGeneration(version);
+          }
+        }
+        throw err;
       } finally {
-        authWorkingRef.current = false;
+        authWorkingCountRef.current = Math.max(
+          0,
+          authWorkingCountRef.current - 1,
+        );
       }
     },
-    [applyAccountSession, pushToast, setWalletFromServer],
+    [
+      applyAccountSession,
+      finishAuthLoading,
+      pushToast,
+      setWalletFromServer,
+      setWalletLoadingState,
+      syncWalletForGeneration,
+    ],
   );
 
   const updateOptions = useCallback(

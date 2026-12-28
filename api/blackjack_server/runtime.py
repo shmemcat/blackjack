@@ -23,6 +23,7 @@ import math
 import secrets
 import threading
 import time
+from collections import OrderedDict
 
 from . import bots, engine, wallets
 from .game_limits import CreationLimiter, ensure_capacity
@@ -37,6 +38,9 @@ NAMESPACE = "/blackjack"
 SOCKET_PATH = "/blackjack/socket.io"
 ROOM_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 DEFAULT_DISCONNECT_LEAVE_SECONDS = 8.0
+MAX_ACTOR_PREF_ENTRIES = 2048
+FORCE_SETTLE_MAX_STEPS = 400
+FORCE_SETTLE_STAND_THRESHOLD = 320
 
 DEFAULT_TIMINGS = {
     "tick": 0.1,
@@ -122,8 +126,8 @@ class BlackjackRuntime:
         self.user_sockets: dict[str, set[str]] = {}  # actor_key -> {sid}
         self.seat_departures: dict[tuple[str, str], float] = {}
         self.room_last_poll: dict[str, float] = {}  # code -> last HTTP poll / subscribe unix ts
-        self.actor_utc_offsets: dict[str, int] = {}
-        self.actor_time_zones: dict[str, str | None] = {}
+        self.actor_utc_offsets: OrderedDict[str, int] = OrderedDict()
+        self.actor_time_zones: OrderedDict[str, str | None] = OrderedDict()
         self.worker: threading.Thread | None = None
         self.stop_event = threading.Event()
         self.next_storage_cleanup = time.monotonic() + CLEANUP_INTERVAL_SECONDS
@@ -201,6 +205,37 @@ class BlackjackRuntime:
             result = cleanup_closed_rooms(self, now=now)
             self.next_storage_cleanup = time.monotonic() + CLEANUP_INTERVAL_SECONDS
             return result
+
+    def _assert_not_deleted(self, actor: dict) -> None:
+        user = actor.get("user")
+        if user is not None and db.session.get(DeletedAccount, user.id) is not None:
+            raise Rejected(
+                "This account is no longer available.",
+                code="ACCOUNT_DELETED",
+                status=401,
+            )
+
+    def _remember_actor_prefs(
+        self,
+        actor_key: str,
+        *,
+        utc_offset: int | None = None,
+        time_zone: str | None = None,
+    ) -> None:
+        if utc_offset is not None:
+            self.actor_utc_offsets[actor_key] = utc_offset
+            self.actor_utc_offsets.move_to_end(actor_key)
+            while len(self.actor_utc_offsets) > MAX_ACTOR_PREF_ENTRIES:
+                self.actor_utc_offsets.popitem(last=False)
+        if time_zone is not None:
+            self.actor_time_zones[actor_key] = time_zone
+            self.actor_time_zones.move_to_end(actor_key)
+            while len(self.actor_time_zones) > MAX_ACTOR_PREF_ENTRIES:
+                self.actor_time_zones.popitem(last=False)
+
+    def forget_actor_prefs(self, actor_key: str) -> None:
+        self.actor_utc_offsets.pop(actor_key, None)
+        self.actor_time_zones.pop(actor_key, None)
 
     def _connected_actors(self, code: str) -> set[str]:
         return {actor for c, actor in self.connections.values() if c == code}
@@ -291,7 +326,7 @@ class BlackjackRuntime:
         """Resolve any active hand to settlement (auto-standing humans) and settle wallets."""
         if data.get("phase") not in ("dealing", "insurance", "player_turn", "dealer_turn"):
             return data
-        for _ in range(80):
+        for step in range(FORCE_SETTLE_MAX_STEPS):
             phase = data.get("phase")
             if phase == "dealing":
                 data = self._run_engine_with_wallets(data, engine.advance_deal_step)
@@ -316,7 +351,8 @@ class BlackjackRuntime:
                     break
                 active = data["seats"][idx]
                 sid = active["id"]
-                if active.get("isBot"):
+                prev_rev = data.get("revision")
+                if active.get("isBot") and step < FORCE_SETTLE_STAND_THRESHOLD:
                     tc = bots.compute_hi_lo_true_count(data["shoe"], data["dealer"]["cards"])
                     move = bots.choose_bot_action(
                         active,
@@ -339,15 +375,72 @@ class BlackjackRuntime:
                         data = self._run_engine_with_wallets(
                             data, lambda d, s=sid: engine.apply_stand(d, s, track_strategy=False)
                         )
+                    if data.get("revision") == prev_rev:
+                        data = self._run_engine_with_wallets(
+                            data, lambda d, s=sid: engine.apply_stand(d, s, track_strategy=False)
+                        )
                 else:
-                    # Human hands ALWAYS auto-stand so no extra chips are risked after leaving
+                    # Human hands (and bots once approaching the step bound) stand deterministically
                     data = self._run_engine_with_wallets(
                         data, lambda d, s=sid: engine.apply_stand(d, s, track_strategy=False)
                     )
+                if data.get("revision") == prev_rev:
+                    break
             elif phase == "dealer_turn":
                 data = self._run_engine_with_wallets(data, engine.advance_dealer_step)
             else:
                 break
+
+        # Deterministic fallback if the main loop exited before reaching settlement
+        if data.get("phase") != "settled":
+            for _ in range(64):
+                if data.get("phase") != "dealing":
+                    break
+                data = self._run_engine_with_wallets(data, engine.advance_deal_step)
+            for _ in range(16):
+                if data.get("phase") != "insurance":
+                    break
+                pending = next(
+                    (
+                        s["id"]
+                        for s in data["seats"]
+                        if s.get("hands") and not s.get("insuranceDecided")
+                    ),
+                    None,
+                )
+                if not pending:
+                    break
+                data = self._run_engine_with_wallets(
+                    data,
+                    lambda d, sid=pending: engine.resolve_insurance_decision(d, sid, False),
+                )
+            if data.get("phase") == "player_turn":
+                for _ in range(64):
+                    if data.get("phase") != "player_turn":
+                        break
+                    idx = data.get("activeSeatIndex", 0)
+                    if not (0 <= idx < len(data["seats"])):
+                        break
+                    sid = data["seats"][idx]["id"]
+                    prev_rev = data.get("revision")
+                    data = self._run_engine_with_wallets(
+                        data, lambda d, s=sid: engine.apply_stand(d, s, track_strategy=False)
+                    )
+                    if data.get("revision") == prev_rev:
+                        break
+                if data.get("phase") == "player_turn":
+                    for seat in data.get("seats", []):
+                        for hand in seat.get("hands", []):
+                            if hand.get("status") == "active":
+                                hand["status"] = "stood"
+                    data = engine.start_dealer_turn(data)
+            for _ in range(64):
+                if data.get("phase") != "dealer_turn":
+                    break
+                data = self._run_engine_with_wallets(data, engine.advance_dealer_step)
+            if data.get("phase") != "settled":
+                data = self._run_engine_with_wallets(data, engine.settle_table_round)
+
         self._record_settled_round_if_needed(data)
         return data
 
@@ -373,17 +466,23 @@ class BlackjackRuntime:
         if not (actor_key.startswith("account:") or actor_key.startswith("guest:")):
             return None
         uid = _user_id_from_actor_key(actor_key)
+        if uid is not None and db.session.get(DeletedAccount, uid) is not None:
+            return None
         w = wallets.get_or_create_wallet(actor_key, user_id=uid)
-        offset = (
-            utc_offset
-            if utc_offset is not None
-            else self.actor_utc_offsets.get(actor_key, 0)
-        )
-        tz = (
-            time_zone
-            if time_zone is not None
-            else self.actor_time_zones.get(actor_key)
-        )
+        if utc_offset is not None:
+            offset = utc_offset
+        elif actor_key in self.actor_utc_offsets:
+            self.actor_utc_offsets.move_to_end(actor_key)
+            offset = self.actor_utc_offsets[actor_key]
+        else:
+            offset = 0
+        if time_zone is not None:
+            tz = time_zone
+        elif actor_key in self.actor_time_zones:
+            self.actor_time_zones.move_to_end(actor_key)
+            tz = self.actor_time_zones[actor_key]
+        else:
+            tz = None
         return wallets.serialize_wallet(w, utc_offset=offset, time_zone=tz)
 
     def get_wallet_view(
@@ -394,9 +493,10 @@ class BlackjackRuntime:
         time_zone: str | None = None,
     ) -> dict:
         with self.lock:
-            self.actor_utc_offsets[actor["key"]] = utc_offset
-            if time_zone is not None:
-                self.actor_time_zones[actor["key"]] = time_zone
+            self._assert_not_deleted(actor)
+            self._remember_actor_prefs(
+                actor["key"], utc_offset=utc_offset, time_zone=time_zone
+            )
             uid = actor["user"].id if actor.get("user") is not None else None
             w = wallets.get_or_create_wallet(actor["key"], user_id=uid)
             db.session.commit()
@@ -442,9 +542,10 @@ class BlackjackRuntime:
         target_code = str(room_code).strip().upper() if room_code else None
 
         with self.lock:
-            self.actor_utc_offsets[actor["key"]] = utc_offset
-            if time_zone is not None:
-                self.actor_time_zones[actor["key"]] = time_zone
+            self._assert_not_deleted(actor)
+            self._remember_actor_prefs(
+                actor["key"], utc_offset=utc_offset, time_zone=time_zone
+            )
             w = wallets.get_or_create_wallet(actor["key"], user_id=actor["user"].id)
             rows = Room.query.filter_by(status="playing").all()
             has_active_hands = self._has_active_in_flight_hand(actor["key"], rows)
@@ -549,15 +650,28 @@ class BlackjackRuntime:
     def view(
         self, data: dict, actor_key: str, *, utc_offset: int | None = None
     ) -> dict:
+        uid = _user_id_from_actor_key(actor_key)
+        if uid is not None and db.session.get(DeletedAccount, uid) is not None:
+            raise Rejected(
+                "This account is no longer available.",
+                code="ACCOUNT_DELETED",
+                status=401,
+            )
         mine = self._viewer_seat_index(data, actor_key)
         snapshot = copy.deepcopy(data)
         if not snapshot.get("_storage_pruned"):
             self._sync_seats_from_wallets(snapshot)
-        tokens = (
-            {act: self.action_token(snapshot, mine, act) for act in ACTIONS}
-            if mine is not None and not snapshot.get("_storage_pruned")
-            else {}
-        )
+        if mine is not None and not snapshot.get("_storage_pruned"):
+            tokens = {act: self.action_token(snapshot, mine, act) for act in ACTIONS}
+        elif (
+            mine is None
+            and snapshot.get("mode") == "online"
+            and not snapshot.get("_storage_pruned")
+            and not snapshot.get("closed")
+        ):
+            tokens = {"take_seat": self.action_token(snapshot, None, "take_seat")}
+        else:
+            tokens = {}
         wallet_view = self._wallet_view_for_actor(actor_key, utc_offset=utc_offset)
         return engine.project_room(
             snapshot,
@@ -675,8 +789,7 @@ class BlackjackRuntime:
     ) -> dict:
         user = actor["user"]
         if user is not None:
-            if db.session.get(DeletedAccount, user.id) is not None:
-                raise Rejected("This account has been deleted.", code="ACCOUNT_DELETED", status=403)
+            self._assert_not_deleted(actor)
             display_name = user.username
             icon_key = user.profile_icon or "crown"
             card_back = user.blackjack_card_back or "midnight-espresso"
@@ -735,7 +848,8 @@ class BlackjackRuntime:
     ) -> dict:
         bots_n = self._validate_bot_count(bot_count)
         with self.lock:
-            self.actor_utc_offsets[actor["key"]] = utc_offset
+            self._assert_not_deleted(actor)
+            self._remember_actor_prefs(actor["key"], utc_offset=utc_offset)
             if request_id:
                 existing = self._find_created_room(actor["key"], request_id)
                 if existing:
@@ -807,7 +921,8 @@ class BlackjackRuntime:
         """Create an immediately-active 6-seat human-only drop-in Online table."""
         del capacity  # Online tables always have 6 open human seats
         with self.lock:
-            self.actor_utc_offsets[actor["key"]] = utc_offset
+            self._assert_not_deleted(actor)
+            self._remember_actor_prefs(actor["key"], utc_offset=utc_offset)
             if request_id:
                 existing = self._find_created_room(actor["key"], request_id)
                 if existing:
@@ -913,7 +1028,8 @@ class BlackjackRuntime:
         """Drop into an active Online table (takes an open seat if <6 & >=$5, else spectates)."""
         publish_data: dict | None = None
         with self.lock:
-            self.actor_utc_offsets[actor["key"]] = utc_offset
+            self._assert_not_deleted(actor)
+            self._remember_actor_prefs(actor["key"], utc_offset=utc_offset)
             row = self._get_row(code)
             data = copy.deepcopy(row.payload)
             if data.get("_storage_pruned") or data.get("closed"):
@@ -1020,8 +1136,9 @@ class BlackjackRuntime:
     def state(self, actor: dict, code: str, utc_offset: int | None = None) -> dict:
         publish_data = None
         with self.lock:
+            self._assert_not_deleted(actor)
             if utc_offset is not None:
-                self.actor_utc_offsets[actor["key"]] = utc_offset
+                self._remember_actor_prefs(actor["key"], utc_offset=utc_offset)
             row = self._get_row(code)
             data = copy.deepcopy(row.payload)
             mine = self._viewer_seat_index(data, actor["key"])
@@ -1163,8 +1280,9 @@ class BlackjackRuntime:
         disconnected_actor: tuple[str, str] | None = None
 
         with self.lock:
+            self._assert_not_deleted(actor)
             if utc_offset is not None:
-                self.actor_utc_offsets[actor["key"]] = utc_offset
+                self._remember_actor_prefs(actor["key"], utc_offset=utc_offset)
             row = self._get_row(code)
             data = copy.deepcopy(row.payload)
 
@@ -1838,6 +1956,7 @@ class BlackjackRuntime:
         clean = str(code or "").strip().upper()
         prev_publish_data: dict | None = None
         with self.lock:
+            self._assert_not_deleted(actor)
             row = self._get_row(clean)
             data = copy.deepcopy(row.payload)
             mine = self._viewer_seat_index(data, actor["key"])

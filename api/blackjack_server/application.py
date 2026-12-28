@@ -26,6 +26,7 @@ from .models import DeletedAccount, db
 from .runtime import BlackjackRuntime, NAMESPACE, Rejected, SOCKET_PATH
 from .schema import schema_ready, upgrade_schema
 from .statistics import (
+    AccountDeletedError,
     LEADERBOARD_CATEGORIES,
     leaderboard_data,
     recent_results,
@@ -566,6 +567,18 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             body["state"] = err.state
         return jsonify(body), err.status
 
+    @app.errorhandler(AccountDeletedError)
+    def _handle_account_deleted(_err: AccountDeletedError):
+        return (
+            jsonify(
+                {
+                    "code": "ACCOUNT_DELETED",
+                    "error": "This account is no longer available.",
+                }
+            ),
+            401,
+        )
+
     @app.errorhandler(LimitExceeded)
     def _handle_limit(err: LimitExceeded):
         response = jsonify({"code": err.code, "error": str(err)})
@@ -765,9 +778,16 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         correct = body.get("correct")
         if category not in ("hard", "soft", "pairs") or type(correct) is not bool:
             raise Rejected("Invalid practice answer payload.", code="INVALID_PAYLOAD", status=400)
-        stats_data, newly_unlocked = record_practice_answer(
-            actor["user"].id, category, correct
-        )
+        try:
+            stats_data, newly_unlocked = record_practice_answer(
+                actor["user"].id, category, correct
+            )
+        except AccountDeletedError as err:
+            raise Rejected(
+                "This account is no longer available.",
+                code="ACCOUNT_DELETED",
+                status=401,
+            ) from err
         return jsonify({"practice": stats_data, "newly_unlocked": newly_unlocked})
 
     @app.route("/api/blackjack/achievements", methods=["POST"])
@@ -783,6 +803,12 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             raise Rejected("Invalid achievement ID.", code="INVALID_PAYLOAD", status=400)
         try:
             unlocks = unlock_client_achievement(actor["user"].id, ach_id)
+        except AccountDeletedError as err:
+            raise Rejected(
+                "This account is no longer available.",
+                code="ACCOUNT_DELETED",
+                status=401,
+            ) from err
         except ValueError as err:
             raise Rejected(str(err), code="INVALID_ACHIEVEMENT", status=400) from err
         return jsonify({"unlocks": unlocks})
@@ -924,17 +950,19 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         except Rejected as err:
             if err.code in ("ACCOUNT_DELETED", "AUTH_CHANGED", "SIGNED_OUT"):
                 _drop_current_socket()
-            return {"error": str(err), "code": err.code, "reason": err.reason}
+            return {"ok": False, "error": str(err), "code": err.code, "reason": err.reason}
         if not isinstance(payload, dict) or not payload.get("code"):
-            return {"error": "Missing room code", "code": "INVALID_PAYLOAD"}
+            return {"ok": False, "error": "Missing room code", "code": "INVALID_PAYLOAD"}
         try:
             view = runtime.subscribe(request.sid, str(payload["code"]), actor)
             return {"room": view}
         except AccountsUnavailable:
             _drop_current_socket()
-            return {"error": "Account service unavailable", "code": "ACCOUNTS_UNAVAILABLE"}
+            return {"ok": False, "error": "Account service unavailable", "code": "ACCOUNTS_UNAVAILABLE"}
         except Rejected as err:
-            return {"error": str(err), "code": err.code, "reason": err.reason}
+            if err.code in ("ACCOUNT_DELETED", "AUTH_CHANGED", "SIGNED_OUT"):
+                _drop_current_socket()
+            return {"ok": False, "error": str(err), "code": err.code, "reason": err.reason}
 
     @socketio.on("blackjack:leave", namespace=NAMESPACE)
     def on_socket_leave(_payload=None):
@@ -942,10 +970,10 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             _resolve_socket_actor()
         except AccountsUnavailable:
             _drop_current_socket()
-            return {"error": "Account service unavailable", "code": "ACCOUNTS_UNAVAILABLE"}
+            return {"ok": False, "error": "Account service unavailable", "code": "ACCOUNTS_UNAVAILABLE"}
         except Rejected as err:
             _drop_current_socket()
-            return {"error": str(err), "code": err.code, "reason": err.reason}
+            return {"ok": False, "error": str(err), "code": err.code, "reason": err.reason}
         runtime.unsubscribe(request.sid)
         return {"ok": True}
 

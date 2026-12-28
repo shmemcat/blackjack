@@ -3148,4 +3148,261 @@ describe("TablePage", () => {
       /@media \(max-width: 768px\)\s*\{\s*\.table-top-left\s*\{[^}]*display:\s*flex;/s,
     );
   });
+
+  it("gates Socket.IO and 3s polling until bootstrap succeeds, refreshes wallet on terminal bootstrap error, and recovers on retry", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = makeFakeSocket();
+      apiMocks.connectBlackjackSocket.mockReset().mockReturnValue(socket);
+      appState.refreshWallet.mockReset().mockResolvedValue(undefined);
+
+      const recoveredRoom = makeRoom({
+        spectating: false,
+        mySeatId: "seat-0",
+        mySeatIndex: 0,
+        phase: "betting",
+        seats: [
+          {
+            ...makeRoom().seats[0],
+            isMine: true,
+            bankroll: 1000,
+            bet: 50,
+            betLocked: false,
+          },
+        ],
+      });
+
+      // 1. Initial direct /room/VE21AB load fails with a transient 503 error
+      apiMocks.fetchRoomState
+        .mockReset()
+        .mockRejectedValueOnce(
+          new BlackjackApiError("Service temporarily unavailable", "UNAVAILABLE", 503),
+        )
+        // 2. First retry fails with a terminal ROOM_CLOSED error
+        .mockRejectedValueOnce(
+          new BlackjackApiError("Closed", "ROOM_CLOSED", 410, undefined, "room_closed"),
+        )
+        // 3. Second retry succeeds
+        .mockResolvedValueOnce(recoveredRoom);
+
+      render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route path="/room/:code" element={<TablePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      await act(async () => {
+        await Promise.resolve();
+      });
+
+      expect(screen.getByRole("heading", { name: "TABLE UNAVAILABLE" })).toBeTruthy();
+      expect(screen.getByRole("alert").textContent).toContain(
+        "Service temporarily unavailable",
+      );
+      expect(apiMocks.connectBlackjackSocket).not.toHaveBeenCalled();
+      expect(appState.refreshWallet).not.toHaveBeenCalled();
+
+      // No background polling or reconnect loops while on TABLE UNAVAILABLE
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000);
+      });
+      expect(apiMocks.fetchRoomState).toHaveBeenCalledTimes(1);
+      expect(apiMocks.connectBlackjackSocket).not.toHaveBeenCalled();
+
+      // First retry hits terminal ROOM_CLOSED -> refreshes wallet and STILL does not start socket/polling
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+        await Promise.resolve();
+      });
+
+      expect(screen.getByRole("alert").textContent).toContain(
+        "This table has closed.",
+      );
+      expect(appState.refreshWallet).toHaveBeenCalledTimes(1);
+      expect(apiMocks.connectBlackjackSocket).not.toHaveBeenCalled();
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(9000);
+      });
+      expect(apiMocks.fetchRoomState).toHaveBeenCalledTimes(2);
+      expect(apiMocks.connectBlackjackSocket).not.toHaveBeenCalled();
+
+      // Second retry succeeds -> renders live table and starts Socket.IO subscription cleanly
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+        await Promise.resolve();
+      });
+
+      expect(screen.queryByRole("heading", { name: "TABLE UNAVAILABLE" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Deal" })).toBeTruthy();
+      expect(apiMocks.connectBlackjackSocket).toHaveBeenCalledTimes(1);
+      expect(socket.handlers.has("blackjack:state")).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows out-of-chips phase hint instead of Ready for the next hand for a broke sat-out player in settled phase", () => {
+    const baseSeat = makeRoom().seats[0];
+    const peerSeat = {
+      ...baseSeat,
+      id: "seat-1",
+      name: "peer",
+      displayName: "Peer",
+      isMine: false,
+      bankroll: 800,
+      hands: [
+        {
+          id: "h-peer",
+          cards: [
+            { id: "c1", rank: "10" as const, suit: "spades" as const },
+            { id: "c2", rank: "9" as const, suit: "hearts" as const },
+          ],
+          wager: 50,
+          status: "stood" as const,
+          isSplit: false,
+          isDoubled: false,
+          outcome: "win" as const,
+          net: 50,
+          payout: 100,
+        },
+      ],
+    };
+
+    const makeBrokeSatOutSettledRoom = (bankroll: number, revision: number) =>
+      makeRoom({
+        mode: "online",
+        spectating: false,
+        mySeatId: "seat-0",
+        mySeatIndex: 0,
+        phase: "settled",
+        revision,
+        dealer: {
+          holeRevealed: true,
+          cards: [
+            { id: "d1", rank: "10", suit: "clubs" },
+            { id: "d2", rank: "8", suit: "diamonds" },
+          ],
+        },
+        seats: [
+          {
+            ...baseSeat,
+            id: "seat-0",
+            isMine: true,
+            bankroll,
+            bet: 0,
+            betLocked: false,
+            hands: [],
+          },
+          peerSeat,
+        ],
+      });
+
+    // 1. Signed-in with Daily $1,000 available
+    appState.user = {
+      id: "alice-1",
+      name: "Alice",
+      email: "alice@example.com",
+      emailVerified: true,
+      profileIcon: "crown",
+      memberSince: "",
+    };
+    appState.wallet = {
+      balance: 0,
+      balanceCents: 0,
+      isGuest: false,
+      dailyAvailable: true,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+
+    const { rerender } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={makeBrokeSatOutSettledRoom(0, 10)} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(
+      screen.getByText("Out of chips — claim your Daily $1,000 to keep playing"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Ready for the next hand")).toBeNull();
+
+    // 2. Signed-in with Daily $1,000 already claimed
+    appState.wallet = {
+      ...appState.wallet,
+      dailyAvailable: false,
+      lastDailyClaimDate: "2026-12-27",
+    };
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={makeBrokeSatOutSettledRoom(0, 11)} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    expect(
+      screen.getByText("Out of chips — come back tomorrow for Daily $1,000"),
+    ).toBeTruthy();
+    expect(screen.queryByText("Ready for the next hand")).toBeNull();
+
+    // 3. Guest out of chips
+    appState.user = null;
+    appState.wallet = {
+      balance: 0,
+      balanceCents: 0,
+      isGuest: true,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={makeBrokeSatOutSettledRoom(0, 12)} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    expect(
+      screen.getByText(
+        "Out of guest chips — sign in for $5,000 + Daily $1,000",
+      ),
+    ).toBeTruthy();
+    expect(screen.queryByText("Ready for the next hand")).toBeNull();
+
+    // 4. Sat-out player WITH chips still sees "Ready for the next hand"
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={makeBrokeSatOutSettledRoom(250, 13)} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    expect(screen.getByText("Ready for the next hand")).toBeTruthy();
+  });
 });

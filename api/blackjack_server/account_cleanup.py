@@ -67,9 +67,16 @@ def delete_user_data(user_id: int, request_id: str, runtime) -> dict:
             {"principal": "deleted"}, synchronize_session=False
         )
 
-        # Clear any pending disconnect-departure timers for this actor
+        # Clear any pending disconnect-departure timers and cached actor prefs for this actor
         for dep_key in [k for k in runtime.seat_departures if k[1] == actor_key]:
             runtime.seat_departures.pop(dep_key, None)
+        if hasattr(runtime, "forget_actor_prefs"):
+            runtime.forget_actor_prefs(actor_key)
+        else:
+            runtime.actor_utc_offsets.pop(actor_key, None)
+            runtime.actor_time_zones.pop(actor_key, None)
+        if hasattr(runtime, "limiter") and hasattr(runtime.limiter, "_events"):
+            runtime.limiter._events.pop(actor_key, None)
 
         # Scrub and depart active/lobby/closed rooms
         rooms = Room.query.all()

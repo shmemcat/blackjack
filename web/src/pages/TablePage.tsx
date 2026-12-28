@@ -1347,6 +1347,15 @@ function LiveTableBoard({
     });
   }
 
+  function outOfChipsHint(): string {
+    if (canClaimDailyHere) {
+      return "Out of chips — claim your Daily $1,000 to keep playing";
+    }
+    return user
+      ? "Out of chips — come back tomorrow for Daily $1,000"
+      : "Out of guest chips — sign in for $5,000 + Daily $1,000";
+  }
+
   function renderPhaseHint(): ReactNode | null {
     if (isWaitingForNextRound) {
       return mobile ? "Joining next hand…" : "Seated — you'll be dealt in on the next hand";
@@ -1371,12 +1380,7 @@ function LiveTableBoard({
         );
       }
       if (needsRebuy) {
-        if (canClaimDailyHere) {
-          return "Out of chips — claim your Daily $1,000 to keep playing";
-        }
-        return user
-          ? "Out of chips — come back tomorrow for Daily $1,000"
-          : "Out of guest chips — sign in for $5,000 + Daily $1,000";
+        return outOfChipsHint();
       }
       if (mySeat.betLocked) {
         return mobile ? (
@@ -1437,6 +1441,9 @@ function LiveTableBoard({
     }
 
     if (mySeat.hands.length === 0) {
+      if (needsRebuy) {
+        return outOfChipsHint();
+      }
       return "Ready for the next hand";
     }
 

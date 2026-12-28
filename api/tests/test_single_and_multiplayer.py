@@ -169,7 +169,8 @@ def test_multiplayer_lobby_transfer_play_spectate_and_socketio(app_ctx):
         f"/api/blackjack/rooms/{code}", headers=charlie_headers
     ).get_json()["room"]
     assert spec_view["spectating"] is True
-    assert spec_view["actionTokens"] == {}
+    assert set(spec_view["actionTokens"]) == {"take_seat"}
+    assert isinstance(spec_view["actionTokens"]["take_seat"], str)
 
     # Both Alice & Bob lock their bets -> round deals and plays out
     assert alice_client.post(

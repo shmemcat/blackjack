@@ -56,6 +56,10 @@ LEADERBOARD_LIMIT = 10
 _stats_write_lock = threading.RLock()
 
 
+class AccountDeletedError(ValueError):
+    """Raised when a stats/practice/achievement mutation targets a deleted account."""
+
+
 def _deleted_user_ids() -> set[int]:
     return {uid for (uid,) in db.session.query(DeletedAccount.user_id).all()}
 
@@ -361,7 +365,7 @@ def record_practice_answer(
     with _stats_write_lock:
         for attempt in range(3):
             if user_id in _deleted_user_ids():
-                raise ValueError("Account deleted")
+                raise AccountDeletedError("Account deleted")
 
             now = utcnow()
             month_key = utc_month_key(now)
@@ -442,7 +446,7 @@ def unlock_client_achievement(user_id: int, achievement_id: str) -> list[str]:
 
     with _stats_write_lock:
         if user_id in _deleted_user_ids():
-            raise ValueError("Account deleted")
+            raise AccountDeletedError("Account deleted")
         existing = db.session.get(AchievementUnlock, (user_id, achievement_id))
         if existing is None:
             try:

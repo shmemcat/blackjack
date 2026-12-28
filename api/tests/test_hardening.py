@@ -777,7 +777,8 @@ def test_concurrent_action_tokens_and_spectator_restrictions(app_ctx):
     assert spec_playing.status_code == 200
     spec_room = spec_playing.get_json()["room"]
     assert spec_room["spectating"] is True
-    assert spec_room["actionTokens"] == {}
+    assert set(spec_room["actionTokens"]) == {"take_seat"}
+    assert isinstance(spec_room["actionTokens"]["take_seat"], str)
     assert "shoe" not in spec_room
     if not spec_room["dealer"]["holeRevealed"] and spec_room["dealer"]["cards"]:
         assert "rank" not in spec_room["dealer"]["cards"][0]

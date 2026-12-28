@@ -570,4 +570,441 @@ describe("AppContext", () => {
     expect(result.current.user).toBeNull();
     expect(result.current.wallet?.balance).toBe(1000);
   });
+
+  it("clears authLoading and walletLoading when signIn succeeds or fails while initial refreshAccount is still in flight", async () => {
+    const guestWallet = {
+      balance: 1000,
+      balanceCents: 100000,
+      isGuest: true,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    const aliceWallet = {
+      balance: 8500,
+      balanceCents: 850000,
+      isGuest: false,
+      dailyAvailable: true,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+
+    // --- Case 1: failed signIn (401) while initial refreshAccount is pending ---
+    let resolveInitialSession!: (sess: AccountSession) => void;
+    accountMocks.session
+      .mockReset()
+      .mockImplementationOnce(
+        () =>
+          new Promise<AccountSession>((resolve) => {
+            resolveInitialSession = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ user: null, csrf_token: "csrf-guest" });
+    accountMocks.login.mockRejectedValueOnce(new Error("Invalid credentials"));
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-guest",
+      accounts_enabled: true,
+      wallet: guestWallet,
+    });
+
+    const failedRender = renderHook(() => useApp(), { wrapper });
+    expect(failedRender.result.current.authLoading).toBe(true);
+    expect(failedRender.result.current.walletLoading).toBe(true);
+
+    let loginErr: unknown;
+    await act(async () => {
+      try {
+        await failedRender.result.current.signIn("Alice", "wrong-pw");
+      } catch (err) {
+        loginErr = err;
+      }
+    });
+    expect((loginErr as Error)?.message).toBe("Invalid credentials");
+
+    // Stale initial refreshAccount resolves later and is ignored
+    await act(async () => {
+      resolveInitialSession({ user: null, csrf_token: "csrf-stale" });
+    });
+
+    expect(failedRender.result.current.authLoading).toBe(false);
+    expect(failedRender.result.current.walletLoading).toBe(false);
+    expect(failedRender.result.current.wallet?.balance).toBe(1000);
+
+    // refreshWallet must work (not silently no-op on wedged authLoadingRef)
+    apiMocks.fetchWallet.mockResolvedValueOnce({
+      ...guestWallet,
+      balance: 1150,
+      balanceCents: 115000,
+    });
+    await act(async () => {
+      await failedRender.result.current.refreshWallet();
+    });
+    expect(apiMocks.fetchWallet).toHaveBeenCalledTimes(1);
+    expect(failedRender.result.current.wallet?.balance).toBe(1150);
+    failedRender.unmount();
+
+    // --- Case 2: successful signIn while initial refreshAccount is pending ---
+    let resolveInitialSession2!: (sess: AccountSession) => void;
+    accountMocks.session
+      .mockReset()
+      .mockImplementationOnce(
+        () =>
+          new Promise<AccountSession>((resolve) => {
+            resolveInitialSession2 = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ user: null, csrf_token: "csrf-guest-2" });
+    accountMocks.login.mockResolvedValueOnce(aliceSession);
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-alice",
+      accounts_enabled: true,
+      wallet: aliceWallet,
+    });
+
+    const successRender = renderHook(() => useApp(), { wrapper });
+    expect(successRender.result.current.authLoading).toBe(true);
+
+    await act(async () => {
+      await successRender.result.current.signIn("Alice", "secret");
+    });
+    await act(async () => {
+      resolveInitialSession2({ user: null, csrf_token: "csrf-stale-2" });
+    });
+
+    expect(successRender.result.current.user?.id).toBe("alice-1");
+    expect(successRender.result.current.authLoading).toBe(false);
+    expect(successRender.result.current.walletLoading).toBe(false);
+    expect(successRender.result.current.wallet?.balance).toBe(8500);
+
+    apiMocks.fetchWallet.mockResolvedValueOnce({
+      ...aliceWallet,
+      balance: 9000,
+      balanceCents: 900000,
+    });
+    await act(async () => {
+      await successRender.result.current.refreshWallet();
+    });
+    expect(apiMocks.fetchWallet).toHaveBeenCalledTimes(2);
+    expect(successRender.result.current.wallet?.balance).toBe(9000);
+    successRender.unmount();
+  });
+
+  it("syncs wallet and clears walletLoading on updateProfile/deleteAccount during initial wallet sync and cross-tab mismatch", async () => {
+    const aliceWallet = {
+      balance: 6400,
+      balanceCents: 640000,
+      isGuest: false,
+      dailyAvailable: true,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    const bobWallet = {
+      balance: 3200,
+      balanceCents: 320000,
+      isGuest: false,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: "2026-12-27",
+    };
+    const guestWallet = {
+      balance: 1000,
+      balanceCents: 100000,
+      isGuest: true,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+
+    // 1. Initial refreshAccount resolves session (Alice), but stalls on syncGameSession
+    let resolveInitialWalletSync!: (v: {
+      csrf_token: string;
+      accounts_enabled: boolean;
+      wallet: typeof aliceWallet;
+    }) => void;
+    apiMocks.syncGameSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveInitialWalletSync = resolve;
+        }),
+    );
+
+    const { result } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.user?.id).toBe("alice-1");
+      expect(result.current.authLoading).toBe(false);
+    });
+    expect(result.current.wallet).toBeNull();
+    expect(result.current.walletLoading).toBe(true);
+
+    // Same-identity updateProfile runs while initial wallet sync is still in flight
+    accountMocks.session.mockResolvedValueOnce(aliceSession);
+    accountMocks.updateProfile.mockResolvedValueOnce({
+      ...aliceSession,
+      user: { ...aliceSession.user!, profile_icon: "owl" },
+    });
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-alice-2",
+      accounts_enabled: true,
+      wallet: aliceWallet,
+    });
+
+    await act(async () => {
+      await result.current.updateProfile({ profileIcon: "owl" });
+    });
+
+    // Resolve stale initial syncGameSession afterward
+    await act(async () => {
+      resolveInitialWalletSync({
+        csrf_token: "game-csrf-stale",
+        accounts_enabled: true,
+        wallet: { ...aliceWallet, balance: 111, balanceCents: 11100 },
+      });
+    });
+
+    expect(result.current.user?.profileIcon).toBe("owl");
+    expect(result.current.walletLoading).toBe(false);
+    expect(result.current.wallet?.balance).toBe(6400);
+
+    // 2. Cross-tab identity mismatch in updateProfile (Alice -> Bob) hydrates Bob's wallet & clears walletLoading
+    accountMocks.session.mockResolvedValueOnce(bobSession);
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-bob",
+      accounts_enabled: true,
+      wallet: bobWallet,
+    });
+
+    let mismatchErr: unknown;
+    await act(async () => {
+      try {
+        await result.current.updateProfile({ profileIcon: "crown" });
+      } catch (err) {
+        mismatchErr = err;
+      }
+    });
+    expect((mismatchErr as Error)?.message).toContain("Your account changed");
+    expect(result.current.user?.id).toBe("bob-2");
+    expect(result.current.walletLoading).toBe(false);
+    expect(result.current.wallet?.balance).toBe(3200);
+
+    // 3. Cross-tab identity mismatch in deleteAccount (Bob -> Guest) hydrates Guest's wallet & clears walletLoading
+    accountMocks.session.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest",
+    });
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-guest",
+      accounts_enabled: true,
+      wallet: guestWallet,
+    });
+
+    let deleteMismatchErr: unknown;
+    await act(async () => {
+      try {
+        await result.current.deleteAccount("pw");
+      } catch (err) {
+        deleteMismatchErr = err;
+      }
+    });
+    expect((deleteMismatchErr as Error)?.message).toContain(
+      "Your account changed",
+    );
+    expect(result.current.user).toBeNull();
+    expect(result.current.walletLoading).toBe(false);
+    expect(result.current.wallet?.balance).toBe(1000);
+
+    // 4. Wrong-password deleteAccount while wallet is loading still settles walletLoading
+    let resolveAliceReSync!: (v: {
+      csrf_token: string;
+      accounts_enabled: boolean;
+      wallet: typeof aliceWallet;
+    }) => void;
+    accountMocks.session.mockResolvedValueOnce(aliceSession);
+    apiMocks.syncGameSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveAliceReSync = resolve;
+        }),
+    );
+
+    act(() => {
+      void result.current.refreshAccount();
+    });
+    await waitFor(() => {
+      expect(result.current.user?.id).toBe("alice-1");
+      expect(result.current.walletLoading).toBe(true);
+    });
+
+    accountMocks.session.mockResolvedValueOnce(aliceSession);
+    accountMocks.deleteAccount.mockRejectedValueOnce(
+      new Error("Incorrect password"),
+    );
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-alice-recovered",
+      accounts_enabled: true,
+      wallet: aliceWallet,
+    });
+
+    let wrongPwErr: unknown;
+    await act(async () => {
+      try {
+        await result.current.deleteAccount("wrong-password");
+      } catch (err) {
+        wrongPwErr = err;
+      }
+    });
+    await act(async () => {
+      resolveAliceReSync({
+        csrf_token: "game-csrf-alice-stale",
+        accounts_enabled: true,
+        wallet: { ...aliceWallet, balance: 222, balanceCents: 22200 },
+      });
+    });
+
+    expect((wrongPwErr as Error)?.message).toBe("Incorrect password");
+    expect(result.current.walletLoading).toBe(false);
+    expect(result.current.wallet?.balance).toBe(6400);
+  });
+
+  it("keeps authWorking guard active across overlapping signIn and signOut until both finish", async () => {
+    const guestWallet = {
+      balance: 1000,
+      balanceCents: 100000,
+      isGuest: true,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    const aliceWallet = {
+      balance: 7777,
+      balanceCents: 777700,
+      isGuest: false,
+      dailyAvailable: true,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+
+    accountMocks.session.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest-0",
+    });
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-0",
+      accounts_enabled: true,
+      wallet: guestWallet,
+    });
+
+    const { result } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.authLoading).toBe(false);
+      expect(result.current.walletLoading).toBe(false);
+    });
+
+    // Start signIn and stall its syncGameSession
+    accountMocks.session.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest-1",
+    });
+    accountMocks.login.mockResolvedValueOnce(aliceSession);
+    let resolveSignInSync!: (v: {
+      csrf_token: string;
+      accounts_enabled: boolean;
+      wallet: typeof aliceWallet;
+    }) => void;
+    apiMocks.syncGameSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSignInSync = resolve;
+        }),
+    );
+
+    let signInPromise!: Promise<void>;
+    act(() => {
+      signInPromise = result.current.signIn("Alice", "pw");
+    });
+    await waitFor(() => expect(apiMocks.syncGameSession).toHaveBeenCalledTimes(2));
+
+    // Start overlapping signOut and stall its syncGameSession
+    accountMocks.session.mockResolvedValueOnce(aliceSession);
+    accountMocks.logout.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest-2",
+    });
+    let resolveSignOutSync!: (v: {
+      csrf_token: string;
+      accounts_enabled: boolean;
+      wallet: typeof guestWallet;
+    }) => void;
+    apiMocks.syncGameSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSignOutSync = resolve;
+        }),
+    );
+
+    let signOutPromise!: Promise<void>;
+    act(() => {
+      signOutPromise = result.current.signOut();
+    });
+    await waitFor(() => expect(apiMocks.syncGameSession).toHaveBeenCalledTimes(3));
+
+    // signIn finishes FIRST while signOut is still in flight
+    await act(async () => {
+      resolveSignInSync({
+        csrf_token: "game-csrf-alice",
+        accounts_enabled: true,
+        wallet: aliceWallet,
+      });
+      await signInPromise;
+    });
+
+    // Counter must STILL be > 0 because signOut hasn't finished yet!
+    const sessionCallsBeforeGuardCheck = accountMocks.session.mock.calls.length;
+    await act(async () => {
+      await result.current.refreshWallet();
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(apiMocks.fetchWallet).not.toHaveBeenCalled();
+    expect(accountMocks.session).toHaveBeenCalledTimes(
+      sessionCallsBeforeGuardCheck,
+    );
+
+    let busyProfileErr: unknown;
+    await act(async () => {
+      try {
+        await result.current.updateProfile({ profileIcon: "owl" });
+      } catch (err) {
+        busyProfileErr = err;
+      }
+    });
+    expect((busyProfileErr as Error)?.message).toContain(
+      "finish updating",
+    );
+
+    // Finish signOut -> counter drops to 0 and guest wallet settles
+    await act(async () => {
+      resolveSignOutSync({
+        csrf_token: "game-csrf-guest-final",
+        accounts_enabled: true,
+        wallet: guestWallet,
+      });
+      await signOutPromise;
+    });
+
+    expect(result.current.user).toBeNull();
+    expect(result.current.authLoading).toBe(false);
+    expect(result.current.walletLoading).toBe(false);
+    expect(result.current.wallet?.balance).toBe(1000);
+
+    // Once both complete, refreshWallet works normally again
+    apiMocks.fetchWallet.mockResolvedValueOnce({
+      ...guestWallet,
+      balance: 1050,
+      balanceCents: 105000,
+    });
+    await act(async () => {
+      await result.current.refreshWallet();
+    });
+    expect(apiMocks.fetchWallet).toHaveBeenCalledTimes(1);
+    expect(result.current.wallet?.balance).toBe(1050);
+  });
 });

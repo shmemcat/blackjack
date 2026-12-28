@@ -247,10 +247,14 @@ try {
   await stack.command([
     "exec",
     "-T",
+    "-e",
+    "BLACKJACK_START_WORKER=0",
+    "-e",
+    "BLACKJACK_RECOVER_ON_STARTUP=0",
     "blackjack",
     "python",
     "-c",
-    `from blackjack_server.wsgi import app; from blackjack_server.models import Wallet, db; from sqlalchemy import text; from sqlalchemy.exc import ProgrammingError\nwith app.app_context():\n assert Wallet.query.filter_by(user_id=${deletedUserId}).count() == 0\n try: db.session.execute(text('SELECT * FROM users LIMIT 0'))\n except ProgrammingError as error: assert error.orig.pgcode=='42501'\n else: raise AssertionError('Blackjack can read account tables')`,
+    `from blackjack_server.application import create_app; from blackjack_server.models import Wallet, db; from sqlalchemy import text; from sqlalchemy.exc import ProgrammingError\napp, _ = create_app({"BLACKJACK_START_WORKER": False, "BLACKJACK_RECOVER_ON_STARTUP": False})\nwith app.app_context():\n assert Wallet.query.filter_by(user_id=${deletedUserId}).count() == 0\n try: db.session.execute(text('SELECT * FROM users LIMIT 0'))\n except ProgrammingError as error: assert error.orig.pgcode=='42501'\n else: raise AssertionError('Blackjack can read account tables')`,
   ]);
 
   const report = {
