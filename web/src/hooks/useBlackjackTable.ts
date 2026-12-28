@@ -1037,6 +1037,7 @@ export function useBlackjackTable({
   const canSplit =
     isMyTurn && Boolean(mySeat && activeHand && canSplitHand(mySeat, activeHand));
   const canQueueTurnAction =
+    !loadError &&
     !isSpectating &&
     state.phase === "player_turn" &&
     Boolean(activeSeat && activeSeat.id !== mySeatId) &&
@@ -1093,6 +1094,7 @@ export function useBlackjackTable({
     if (!queuedAction) return;
 
     const stillLegal =
+      !loadError &&
       !isSpectating &&
       state.phase === "player_turn" &&
       !mySeat?.waitingForNextRound &&
@@ -1133,6 +1135,7 @@ export function useBlackjackTable({
   }, [
     queuedAction,
     queuedActionSweeping,
+    loadError,
     isSpectating,
     state.phase,
     mySeat,
@@ -1220,6 +1223,7 @@ export function useBlackjackTable({
   );
 
   const leaveTable = useCallback(async (): Promise<void> => {
+    clearQueuedAction();
     hasExplicitlyLeftRef.current = true;
     const code = activeCodeRef.current?.toUpperCase();
     if (!code) return;
@@ -1242,7 +1246,7 @@ export function useBlackjackTable({
     } catch {
       await refreshWallet();
     }
-  }, [refreshWallet, setWalletFromServer]);
+  }, [clearQueuedAction, refreshWallet, setWalletFromServer]);
 
   const watchTable = useCallback((): Promise<boolean> => {
     return sendCommand("watch_table");

@@ -125,7 +125,7 @@ class BlackjackRuntime:
         self.connections: dict[str, tuple[str, str]] = {}  # sid -> (code, actor_key)
         self.spectators: dict[str, tuple[str, str]] = {}  # sid -> (code, actor_key)
         self.user_sockets: dict[str, set[str]] = {}  # actor_key -> {sid}
-        self.actor_profiles: dict[str, dict[str, str]] = {}  # actor_key -> {"name", "icon"}
+        self.actor_profiles: OrderedDict[str, dict[str, str]] = OrderedDict()  # actor_key -> {"name", "icon"}
         self.seat_departures: dict[tuple[str, str], float] = {}
         self.room_last_poll: dict[str, float] = {}  # code -> last HTTP poll / subscribe unix ts
         self.actor_utc_offsets: OrderedDict[str, int] = OrderedDict()
@@ -205,6 +205,7 @@ class BlackjackRuntime:
     def cleanup_storage(self, now: float | None = None) -> dict:
         with self.lock:
             result = cleanup_closed_rooms(self, now=now)
+            self._prune_inactive_actor_profiles()
             self.next_storage_cleanup = time.monotonic() + CLEANUP_INTERVAL_SECONDS
             return result
 
@@ -240,21 +241,49 @@ class BlackjackRuntime:
         self.actor_time_zones.pop(actor_key, None)
         self.actor_profiles.pop(actor_key, None)
 
+    def _active_socket_actors(self) -> set[str]:
+        active = {actor_key for _, actor_key in self.connections.values()}
+        active.update(actor_key for _, actor_key in self.spectators.values())
+        return active
+
+    def _prune_inactive_actor_profiles(self) -> int:
+        active = self._active_socket_actors()
+        stale = [key for key in self.actor_profiles if key not in active]
+        for key in stale:
+            self.actor_profiles.pop(key, None)
+        return len(stale)
+
+    def _set_actor_profile(self, actor_key: str, name: str, icon: str) -> None:
+        self.actor_profiles[actor_key] = {
+            "name": name,
+            "icon": icon,
+        }
+        self.actor_profiles.move_to_end(actor_key)
+        if len(self.actor_profiles) > MAX_ACTOR_PREF_ENTRIES:
+            active = self._active_socket_actors()
+            for candidate in list(self.actor_profiles.keys()):
+                if len(self.actor_profiles) <= MAX_ACTOR_PREF_ENTRIES:
+                    break
+                if candidate not in active:
+                    self.actor_profiles.pop(candidate, None)
+
     def _remember_actor_profile(self, actor: dict) -> None:
         user = actor.get("user")
         if user is not None:
-            self.actor_profiles[actor["key"]] = {
-                "name": user.username,
-                "icon": user.profile_icon or "user",
-            }
+            self._set_actor_profile(
+                actor["key"],
+                user.username,
+                user.profile_icon or "user",
+            )
 
     def _remember_seat_profile(self, seat: dict) -> None:
         actor_key = seat.get("actorKey")
         if isinstance(actor_key, str) and actor_key.startswith("account:"):
-            self.actor_profiles[actor_key] = {
-                "name": seat.get("displayName") or "Player",
-                "icon": seat.get("iconKey") or "user",
-            }
+            self._set_actor_profile(
+                actor_key,
+                seat.get("displayName") or "Player",
+                seat.get("iconKey") or "user",
+            )
 
     def spectators_view(self, data: dict, viewer_actor_key: str) -> dict:
         if (
@@ -281,6 +310,8 @@ class BlackjackRuntime:
             seen_actors.add(actor_key)
             if actor_key.startswith("account:"):
                 prof = self.actor_profiles.get(actor_key)
+                if prof is not None:
+                    self.actor_profiles.move_to_end(actor_key)
                 users.append(
                     {
                         "name": (prof or {}).get("name") or "Player",
@@ -1994,6 +2025,7 @@ class BlackjackRuntime:
             # 3. Periodic hourly storage compaction
             if time.monotonic() >= self.next_storage_cleanup:
                 cleanup_closed_rooms(self, now=ts)
+                self._prune_inactive_actor_profiles()
                 self.next_storage_cleanup = time.monotonic() + CLEANUP_INTERVAL_SECONDS
 
         for data in to_publish:
@@ -2014,7 +2046,7 @@ class BlackjackRuntime:
 
     # --- Socket.IO presence & broadcasting ---
 
-    def _unsubscribe_locked(self, sid: str) -> dict | None:
+    def _unsubscribe_locked(self, sid: str, *, prune_profile: bool = True) -> dict | None:
         conn = self.connections.pop(sid, None)
         spec = self.spectators.pop(sid, None)
         entry = conn or spec
@@ -2026,6 +2058,8 @@ class BlackjackRuntime:
             sids.discard(sid)
             if not sids:
                 self.user_sockets.pop(actor_key, None)
+        if prune_profile and actor_key not in self._active_socket_actors():
+            self.actor_profiles.pop(actor_key, None)
         if conn and actor_key not in self._connected_actors(code):
             row = db.session.get(Room, code)
             if (
@@ -2073,7 +2107,7 @@ class BlackjackRuntime:
                     row.payload = data
                     row.updated_at = utcnow()
                     db.session.commit()
-            prev_publish_data = self._unsubscribe_locked(sid)
+            prev_publish_data = self._unsubscribe_locked(sid, prune_profile=False)
             if mine is not None:
                 self.connections[sid] = (clean, actor["key"])
                 self.seat_departures.pop((clean, actor["key"]), None)
@@ -2109,6 +2143,8 @@ class BlackjackRuntime:
                     user_sids.discard(sid)
                 if not user_sids:
                     self.user_sockets.pop(actor_key, None)
+            if actor_key not in self._active_socket_actors():
+                self.actor_profiles.pop(actor_key, None)
         for sid in sids_to_drop:
             try:
                 self.socketio.emit(
@@ -2165,16 +2201,23 @@ class BlackjackRuntime:
 
     def disconnect_spectators(self, code: str, reason: str = "room_closed") -> None:
         sids_to_drop: list[str] = []
+        disconnected_actors: set[str] = set()
         with self.lock:
             for sid, (c, actor_key) in list(self.spectators.items()):
                 if c == code:
                     self.spectators.pop(sid, None)
                     sids_to_drop.append(sid)
+                    disconnected_actors.add(actor_key)
                     user_sids = self.user_sockets.get(actor_key)
                     if user_sids:
                         user_sids.discard(sid)
                         if not user_sids:
                             self.user_sockets.pop(actor_key, None)
+            if disconnected_actors:
+                active = self._active_socket_actors()
+                for actor_key in disconnected_actors:
+                    if actor_key not in active:
+                        self.actor_profiles.pop(actor_key, None)
         for sid in sids_to_drop:
             try:
                 self.socketio.emit(

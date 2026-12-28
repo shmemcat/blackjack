@@ -4263,4 +4263,517 @@ describe("TablePage", () => {
       vi.useRealTimers();
     }
   });
+
+  it("clears queued action when opening the Leave Active Hand modal and never races leaveTable", async () => {
+    vi.useFakeTimers();
+    try {
+      const baseSeat = makeRoom().seats[0];
+      const waitingTurnRoom = makeRoom({
+        mode: "online",
+        spectating: false,
+        mySeatId: "seat-1",
+        mySeatIndex: 1,
+        phase: "player_turn",
+        activeSeatIndex: 0,
+        revision: 40,
+        roundNumber: 3,
+        dealer: {
+          holeRevealed: false,
+          cards: [
+            { id: "d1", faceDown: true },
+            { id: "d2", rank: "6", suit: "spades", faceDown: false },
+          ],
+        },
+        seats: [
+          {
+            ...baseSeat,
+            id: "seat-0",
+            name: "alice",
+            displayName: "Alice",
+            isMine: false,
+            bankroll: 950,
+            bet: 50,
+            betLocked: true,
+            hands: [
+              {
+                id: "r3-s0-h1",
+                cards: [
+                  { id: "a1", rank: "10", suit: "diamonds" },
+                  { id: "a2", rank: "4", suit: "clubs" },
+                ],
+                wager: 50,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+          {
+            ...baseSeat,
+            id: "seat-1",
+            name: "bob",
+            displayName: "Bob",
+            isMine: true,
+            bankroll: 950,
+            bet: 50,
+            betLocked: true,
+            hands: [
+              {
+                id: "r3-s1-h1",
+                cards: [
+                  { id: "b1", rank: "5", suit: "hearts" },
+                  { id: "b2", rank: "6", suit: "clubs" },
+                ],
+                wager: 50,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+        ],
+        actionTokens: { double: "tok-dbl-40" },
+      });
+
+      const myTurnRoom = makeRoom({
+        ...waitingTurnRoom,
+        revision: 41,
+        activeSeatIndex: 1,
+        seats: [
+          {
+            ...waitingTurnRoom.seats[0],
+            hands: [{ ...waitingTurnRoom.seats[0].hands[0], status: "stood" }],
+          },
+          waitingTurnRoom.seats[1],
+        ],
+        actionTokens: { double: "tok-dbl-41" },
+      });
+
+      apiMocks.sendRoomCommand.mockResolvedValue({ ...myTurnRoom, revision: 42 });
+
+      const { rerender } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Navbar />
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={waitingTurnRoom} />}
+              />
+              <Route path="/play" element={<div>Play Screen</div>} />
+              <Route path="/" element={<div>Home Screen</div>} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      // 1. Queue Double, then open "Leave Active Hand?" via Game Menu -> Leave Table
+      fireEvent.click(screen.getByRole("button", { name: "Double" }));
+      expect(screen.getByRole("button", { name: "Undo Double" })).toBeTruthy();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Game menu and table info" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Leave Table" }));
+      expect(
+        screen.getByRole("dialog", { name: "Leave Active Hand?" }),
+      ).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Undo Double" })).toBeNull();
+
+      // Dismiss modal with Stay, re-queue Double, then open modal via guarded Navbar link
+      fireEvent.click(screen.getByRole("button", { name: "Stay at Table" }));
+      fireEvent.click(screen.getByRole("button", { name: "Double" }));
+      expect(screen.getByRole("button", { name: "Undo Double" })).toBeTruthy();
+
+      act(() => {
+        expect(appState.requestGuardedNavigation("/")).toBe(false);
+      });
+      expect(
+        screen.getByRole("dialog", { name: "Leave Active Hand?" }),
+      ).toBeTruthy();
+
+      // Alice finishes while modal is open -> Bob's turn arrives behind modal, NO double fires!
+      rerender(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Navbar />
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={myTurnRoom} />}
+              />
+              <Route path="/play" element={<div>Play Screen</div>} />
+              <Route path="/" element={<div>Home Screen</div>} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+
+      // Confirm Leave & Go Home -> sends ONLY "leave"
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Leave & Go Home" }));
+        await Promise.resolve();
+      });
+
+      expect(apiMocks.sendRoomCommand).toHaveBeenCalledTimes(1);
+      expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith("VE21AB", {
+        action: "leave",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels an active 650ms queued sweep when Leave Table is opened mid-sweep and sends only leave", async () => {
+    vi.useFakeTimers();
+    try {
+      const baseSeat = makeRoom().seats[0];
+      const waitingTurnRoom = makeRoom({
+        mode: "online",
+        spectating: false,
+        mySeatId: "seat-1",
+        mySeatIndex: 1,
+        phase: "player_turn",
+        activeSeatIndex: 0,
+        revision: 45,
+        roundNumber: 3,
+        dealer: {
+          holeRevealed: false,
+          cards: [
+            { id: "d1", faceDown: true },
+            { id: "d2", rank: "6", suit: "spades", faceDown: false },
+          ],
+        },
+        seats: [
+          {
+            ...baseSeat,
+            id: "seat-0",
+            name: "alice",
+            displayName: "Alice",
+            isMine: false,
+            bankroll: 950,
+            bet: 50,
+            betLocked: true,
+            hands: [
+              {
+                id: "r3b-s0-h1",
+                cards: [
+                  { id: "a1", rank: "10", suit: "diamonds" },
+                  { id: "a2", rank: "4", suit: "clubs" },
+                ],
+                wager: 50,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+          {
+            ...baseSeat,
+            id: "seat-1",
+            name: "bob",
+            displayName: "Bob",
+            isMine: true,
+            bankroll: 950,
+            bet: 50,
+            betLocked: true,
+            hands: [
+              {
+                id: "r3b-s1-h1",
+                cards: [
+                  { id: "b1", rank: "5", suit: "hearts" },
+                  { id: "b2", rank: "6", suit: "clubs" },
+                ],
+                wager: 50,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+        ],
+        actionTokens: { double: "tok-dbl-45" },
+      });
+
+      const myTurnRoom = makeRoom({
+        ...waitingTurnRoom,
+        revision: 46,
+        activeSeatIndex: 1,
+        seats: [
+          {
+            ...waitingTurnRoom.seats[0],
+            hands: [{ ...waitingTurnRoom.seats[0].hands[0], status: "stood" }],
+          },
+          waitingTurnRoom.seats[1],
+        ],
+        actionTokens: { double: "tok-dbl-46" },
+      });
+
+      apiMocks.sendRoomCommand.mockResolvedValue({ ...myTurnRoom, revision: 47 });
+
+      const { rerender } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={waitingTurnRoom} />}
+              />
+              <Route path="/play" element={<div>Play Screen</div>} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      // Queue Double, then Alice stands so Bob's 650ms sweep starts
+      fireEvent.click(screen.getByRole("button", { name: "Double" }));
+      rerender(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={myTurnRoom} />}
+              />
+              <Route path="/play" element={<div>Play Screen</div>} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+      expect(
+        screen.getByRole("button", { name: "Undo Double" }).getAttribute("data-sweeping"),
+      ).toBe("true");
+
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+
+      // Open Game Menu -> Leave Table mid-sweep and confirm Leave Table
+      fireEvent.click(
+        screen.getByRole("button", { name: "Game menu and table info" }),
+      );
+      fireEvent.click(screen.getByRole("button", { name: "Leave Table" }));
+      expect(
+        screen.getByRole("dialog", { name: "Leave Active Hand?" }),
+      ).toBeTruthy();
+
+      // Advance past original 650ms sweep window before confirming -> Double must NOT fire
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+      expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Leave Table" }));
+        await Promise.resolve();
+      });
+
+      expect(apiMocks.sendRoomCommand).toHaveBeenCalledTimes(1);
+      expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith("VE21AB", {
+        action: "leave",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("cancels an in-flight 650ms queued sweep when loadError fires from blackjack:removed", () => {
+    vi.useFakeTimers();
+    try {
+      const sock = makeFakeSocket();
+      apiMocks.connectBlackjackSocket.mockReset().mockReturnValue(sock);
+
+      const baseSeat = makeRoom().seats[0];
+      const waitingTurnRoom = makeRoom({
+        mode: "online",
+        spectating: false,
+        mySeatId: "seat-1",
+        mySeatIndex: 1,
+        phase: "player_turn",
+        activeSeatIndex: 0,
+        revision: 50,
+        roundNumber: 4,
+        dealer: {
+          holeRevealed: false,
+          cards: [
+            { id: "d1", faceDown: true },
+            { id: "d2", rank: "7", suit: "spades", faceDown: false },
+          ],
+        },
+        seats: [
+          {
+            ...baseSeat,
+            id: "seat-0",
+            name: "alice",
+            displayName: "Alice",
+            isMine: false,
+            bankroll: 950,
+            bet: 50,
+            betLocked: true,
+            hands: [
+              {
+                id: "r4-s0-h1",
+                cards: [
+                  { id: "a1", rank: "10", suit: "diamonds" },
+                  { id: "a2", rank: "5", suit: "clubs" },
+                ],
+                wager: 50,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+          {
+            ...baseSeat,
+            id: "seat-1",
+            name: "bob",
+            displayName: "Bob",
+            isMine: true,
+            bankroll: 950,
+            bet: 50,
+            betLocked: true,
+            hands: [
+              {
+                id: "r4-s1-h1",
+                cards: [
+                  { id: "b1", rank: "9", suit: "hearts" },
+                  { id: "b2", rank: "2", suit: "clubs" },
+                ],
+                wager: 50,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+        ],
+        actionTokens: { hit: "tok-hit-50" },
+      });
+
+      const myTurnRoom = makeRoom({
+        ...waitingTurnRoom,
+        revision: 51,
+        activeSeatIndex: 1,
+        seats: [
+          {
+            ...waitingTurnRoom.seats[0],
+            hands: [{ ...waitingTurnRoom.seats[0].hands[0], status: "stood" }],
+          },
+          waitingTurnRoom.seats[1],
+        ],
+        actionTokens: { hit: "tok-hit-51" },
+      });
+
+      const { rerender } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={waitingTurnRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      // Queue Hit and start 650ms sweep
+      fireEvent.click(screen.getByRole("button", { name: "Hit" }));
+      rerender(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={myTurnRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+      expect(
+        screen.getByRole("button", { name: "Undo Hit" }).getAttribute("data-sweeping"),
+      ).toBe("true");
+
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+
+      // Host kicks Bob mid-sweep -> renders TABLE UNAVAILABLE and MUST cancel the 650ms timer
+      act(() => {
+        sock.handlers.get("blackjack:removed")?.({
+          code: "VE21AB",
+          reason: "removed_by_host",
+        });
+      });
+
+      expect(screen.getByRole("alert").textContent).toContain(
+        "The host removed you from this table.",
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+
+      expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+      expect(appState.pushToast).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides ArtistSignatureLink on multi-seat tables at 769px-960px so Seat 4 is unobstructed", () => {
+    const css = readFileSync(
+      resolve(__dirname, "../styles/table.css"),
+      "utf8",
+    );
+    expect(css).toMatch(
+      /@media \(min-width: 769px\) and \(max-width: 960px\)\s*\{[\s\S]*?\.table-arena\[data-online="true"\]\s*>\s*\.artist-signature-link\s*\{\s*display:\s*none;\s*\}/,
+    );
+
+    const baseSeat = makeRoom().seats[0];
+    const sixSeats = ["You", "Claire", "Marcus", "Luna", "Theo", "Nora"].map(
+      (name, idx) => ({
+        ...baseSeat,
+        id: `seat-${idx}`,
+        name: name.toLowerCase(),
+        displayName: name,
+        isMine: idx === 0,
+      }),
+    );
+    const sixSeatRoom = makeRoom({
+      mode: "online",
+      capacity: 6,
+      spectating: false,
+      mySeatId: "seat-0",
+      mySeatIndex: 0,
+      seats: sixSeats,
+    });
+
+    const { container } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={sixSeatRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(
+      container.querySelector('.table-arena[data-online="true"] > .artist-signature-link'),
+    ).toBeTruthy();
+    expect(
+      container.querySelector('.online-seats-stage[data-peer-count="5"] .peer-seat-slot[data-peer-slot="4"]'),
+    ).toBeTruthy();
+  });
 });

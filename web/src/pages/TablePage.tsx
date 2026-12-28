@@ -876,11 +876,12 @@ function LiveTableBoard({
               : destination === "/rules"
                 ? "rules"
                 : "play";
+      clearQueuedAction();
       setPendingLeaveTarget(target);
       setActiveOverlay("leave-confirm");
       return false;
     });
-  }, [hasActiveHand, registerNavigationGuard]);
+  }, [hasActiveHand, registerNavigationGuard, clearQueuedAction]);
 
   useEffect(() => {
     if (!hasActiveHand) return;
@@ -902,6 +903,7 @@ function LiveTableBoard({
 
   const requestLeaveTo = (target: PendingLeaveTarget) => {
     if (hasActiveHand) {
+      clearQueuedAction();
       setPendingLeaveTarget(target);
       setActiveOverlay("leave-confirm");
       return;
@@ -970,6 +972,12 @@ function LiveTableBoard({
       : options.cardBack;
 
   const [activeOverlay, setActiveOverlay] = useState<TableOverlay>(null);
+
+  useEffect(() => {
+    if (activeOverlay === "leave-confirm") {
+      clearQueuedAction();
+    }
+  }, [activeOverlay, clearQueuedAction]);
   const boardRef = useRef<HTMLDivElement>(null);
   const quadrantRef = useRef<HTMLDivElement>(null);
   const popoverPanelRef = useRef<HTMLDivElement>(null);

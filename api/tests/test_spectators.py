@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+from types import SimpleNamespace
+
 from blackjack_server.models import Wallet, db
+from blackjack_server.runtime import MAX_ACTOR_PREF_ENTRIES
 from conftest import DELETE_TOKEN, make_client
 
 
@@ -288,3 +292,60 @@ def test_solo_room_always_returns_empty_spectators(app_ctx):
         "/api/blackjack/solo", json={"botCount": 2}, headers=alice_headers
     ).get_json()["room"]
     assert solo_room["spectators"] == {"users": [], "guestCount": 0}
+
+
+def test_actor_profiles_lru_bounded_preserves_active_and_prunes_on_disconnect_and_cleanup(
+    app_ctx,
+):
+    app, socketio, runtime = app_ctx
+    alice_client, alice_headers = make_client(app, user_id=1)
+    bob_client, bob_headers = make_client(app, user_id=2)
+
+    assert isinstance(runtime.actor_profiles, OrderedDict)
+
+    code = alice_client.post(
+        "/api/blackjack/lobbies", json={}, headers=alice_headers
+    ).get_json()["room"]["code"]
+
+    # Connect Alice (seated) and Bob (spectating across two tabs)
+    sio_alice = _connect_socket(app, socketio, alice_client, alice_headers, user_id=1)
+    sio_alice.emit("blackjack:join", {"code": code}, namespace="/blackjack", callback=True)
+    sio_bob_1 = _connect_socket(app, socketio, bob_client, bob_headers, user_id=2)
+    sio_bob_1.emit("blackjack:join", {"code": code}, namespace="/blackjack", callback=True)
+    sio_bob_2 = _connect_socket(app, socketio, bob_client, bob_headers, user_id=2)
+    sio_bob_2.emit("blackjack:join", {"code": code}, namespace="/blackjack", callback=True)
+
+    assert "account:1" in runtime.actor_profiles
+    assert "account:2" in runtime.actor_profiles
+
+    # Flood past MAX_ACTOR_PREF_ENTRIES with inactive users
+    flood_total = MAX_ACTOR_PREF_ENTRIES + 80
+    for i in range(flood_total):
+        uid = 10_000 + i
+        runtime._remember_actor_profile(
+            {
+                "key": f"account:{uid}",
+                "user": SimpleNamespace(username=f"Visitor{i}", profile_icon="star"),
+            }
+        )
+
+    assert len(runtime.actor_profiles) == MAX_ACTOR_PREF_ENTRIES
+    # Active connected player (Alice) and active spectator (Bob) must never be evicted
+    assert "account:1" in runtime.actor_profiles
+    assert "account:2" in runtime.actor_profiles
+    # Oldest inactive visitors were evicted; newest inactive visitors retained
+    assert "account:10000" not in runtime.actor_profiles
+    assert f"account:{10_000 + flood_total - 1}" in runtime.actor_profiles
+
+    # Closing one of Bob's two tabs keeps Bob's profile; closing the second prunes it
+    sio_bob_1.disconnect("/blackjack")
+    assert "account:2" in runtime.actor_profiles
+    sio_bob_2.disconnect("/blackjack")
+    assert "account:2" not in runtime.actor_profiles
+
+    # cleanup_storage prunes all remaining inactive profiles while keeping connected Alice
+    runtime.cleanup_storage()
+    assert list(runtime.actor_profiles.keys()) == ["account:1"]
+
+    sio_alice.disconnect("/blackjack")
+    assert "account:1" not in runtime.actor_profiles

@@ -2488,6 +2488,10 @@
     padding: 20px 18px 18px;
   }
 
+  .table-arena[data-online="true"] > .artist-signature-link {
+    display: none;
+  }
+
   /* 2 rows × 3 cols in clockwise turn order around Your Seat (bottom-center):
      Row 1: marcus (1) · luna (2) · theo (3)
      Row 2: claire (0) · YOU      · nora (4) */
