@@ -322,7 +322,7 @@ export function useBlackjackTable({
   const applyServerView = useCallback(
     (view: ServerRoomView) => {
       if (
-        stateRef.current.roomCode === view.code &&
+        stateRef.current.roomCode?.toUpperCase() === view.code.toUpperCase() &&
         stateRef.current.revision > view.revision
       ) {
         return;
@@ -342,7 +342,10 @@ export function useBlackjackTable({
       const nextState = serverViewToTableState(view);
       stateRef.current = nextState;
       setState((prev) => {
-        if (prev.roomCode === view.code && prev.revision > view.revision) {
+        if (
+          prev.roomCode?.toUpperCase() === view.code.toUpperCase() &&
+          prev.revision > view.revision
+        ) {
           return prev;
         }
         return nextState;
@@ -413,8 +416,14 @@ export function useBlackjackTable({
   useEffect(() => {
     let active = true;
     const requestedCode = serverRoom?.code ?? roomCode;
+    const serverRoomIsStale = Boolean(
+      serverRoom &&
+        stateRef.current.roomCode?.toUpperCase() ===
+          serverRoom.code.toUpperCase() &&
+        stateRef.current.revision > serverRoom.revision,
+    );
 
-    if (serverRoom && retryCount === 0) {
+    if (serverRoom && retryCount === 0 && !serverRoomIsStale) {
       applyServerView(serverRoom);
       return;
     }

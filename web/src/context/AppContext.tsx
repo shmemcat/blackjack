@@ -495,8 +495,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (
       roomCode?: string,
     ): Promise<{ wallet: WalletState; room?: ServerRoomView } | null> => {
+      const version = authGenerationRef.current;
+      const expectedIdentity = identityRef.current;
       try {
         const res = await claimDailyBonus(roomCode);
+        if (
+          authGenerationRef.current !== version ||
+          identityRef.current !== expectedIdentity
+        ) {
+          return null;
+        }
         setWalletFromServer(res.wallet);
         pushToast({
           title: "Daily $1,000 claimed",
@@ -505,6 +513,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
         });
         return res;
       } catch (err) {
+        if (
+          authGenerationRef.current !== version ||
+          identityRef.current !== expectedIdentity
+        ) {
+          return null;
+        }
         pushToast({
           title: "Daily bonus unavailable",
           message:
@@ -798,8 +812,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const syncAccountOptionPayload = useCallback(
     async (expectedUserId: string, payload: ProfileUpdate) => {
+      const startVersion = authGenerationRef.current;
+      if (identityRef.current !== expectedUserId) {
+        return;
+      }
       try {
         const fresh = await accountClient.session();
+        if (
+          authGenerationRef.current !== startVersion ||
+          identityRef.current !== expectedUserId
+        ) {
+          return;
+        }
         if (!fresh.user || fresh.user.id !== expectedUserId) {
           if (authWorkingCountRef.current === 0) {
             const version = ++authGenerationRef.current;
@@ -813,7 +837,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
           payload,
           fresh.csrf_token,
         );
-        if (identityRef.current === expectedUserId) {
+        if (
+          authGenerationRef.current === startVersion &&
+          identityRef.current === expectedUserId
+        ) {
           accountCsrfRef.current = next.csrf_token;
           if (next.user) {
             setUser(toAppUser(next.user));

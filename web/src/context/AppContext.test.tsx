@@ -1007,4 +1007,302 @@ describe("AppContext", () => {
     expect(apiMocks.fetchWallet).toHaveBeenCalledTimes(1);
     expect(result.current.wallet?.balance).toBe(1050);
   });
+
+  it("ignores stale syncAccountOptionPayload session() responses after sign-out and sign-in", async () => {
+    const aliceWallet = {
+      balance: 5000,
+      balanceCents: 500000,
+      isGuest: false,
+      dailyAvailable: true,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    const guestWallet = {
+      balance: 1000,
+      balanceCents: 100000,
+      isGuest: true,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    const bobWallet = {
+      balance: 8200,
+      balanceCents: 820000,
+      isGuest: false,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: "2026-12-27",
+    };
+
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-alice-init",
+      accounts_enabled: true,
+      wallet: aliceWallet,
+    });
+
+    const { result } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.user?.id).toBe("alice-1");
+      expect(result.current.wallet?.balance).toBe(5000);
+    });
+
+    // Alice changes card back -> syncAccountOptionPayload("alice-1") stalls on accountClient.session()
+    let resolveStaleOptionSession!: (sess: AccountSession) => void;
+    accountMocks.session.mockImplementationOnce(
+      () =>
+        new Promise<AccountSession>((resolve) => {
+          resolveStaleOptionSession = resolve;
+        }),
+    );
+
+    act(() => {
+      result.current.updateOptions({ cardBack: "crown-crest" });
+    });
+    await waitFor(() => expect(accountMocks.session).toHaveBeenCalledTimes(2));
+
+    // Before that option-sync session() resolves, Alice signs out and Bob signs in
+    accountMocks.session.mockResolvedValueOnce(aliceSession);
+    accountMocks.logout.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest",
+    });
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-guest",
+      accounts_enabled: true,
+      wallet: guestWallet,
+    });
+    await act(async () => {
+      await result.current.signOut();
+    });
+
+    accountMocks.session.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest-2",
+    });
+    accountMocks.login.mockResolvedValueOnce(bobSession);
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-bob",
+      accounts_enabled: true,
+      wallet: bobWallet,
+    });
+    await act(async () => {
+      await result.current.signIn("Bob", "secret");
+    });
+
+    expect(result.current.user?.id).toBe("bob-2");
+    expect(result.current.wallet?.balance).toBe(8200);
+    const syncCallsBeforeStaleResolve =
+      apiMocks.syncGameSession.mock.calls.length;
+
+    // Now Alice's stale option-sync session() resolves as { user: null }
+    await act(async () => {
+      resolveStaleOptionSession({ user: null, csrf_token: "csrf-stale-null" });
+      await Promise.resolve();
+    });
+
+    // Must NOT wipe Bob to Guest or re-sync wallet
+    expect(result.current.user?.id).toBe("bob-2");
+    expect(result.current.wallet?.balance).toBe(8200);
+    expect(result.current.wallet?.isGuest).toBe(false);
+    expect(accountMocks.updateProfile).not.toHaveBeenCalled();
+    expect(apiMocks.syncGameSession).toHaveBeenCalledTimes(
+      syncCallsBeforeStaleResolve,
+    );
+
+    // Same-user re-sign-in case: Bob changes option (stalls), signs out & signs back in as Bob
+    let resolveStaleBobOptionSession!: (sess: AccountSession) => void;
+    accountMocks.session.mockImplementationOnce(
+      () =>
+        new Promise<AccountSession>((resolve) => {
+          resolveStaleBobOptionSession = resolve;
+        }),
+    );
+
+    act(() => {
+      result.current.updateOptions({ cardBack: "velvet-martini" });
+    });
+
+    accountMocks.session.mockResolvedValueOnce(bobSession);
+    accountMocks.logout.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest-3",
+    });
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-guest-3",
+      accounts_enabled: true,
+      wallet: guestWallet,
+    });
+    await act(async () => {
+      await result.current.signOut();
+    });
+
+    accountMocks.session.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest-4",
+    });
+    accountMocks.login.mockResolvedValueOnce(bobSession);
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-bob-2",
+      accounts_enabled: true,
+      wallet: bobWallet,
+    });
+    await act(async () => {
+      await result.current.signIn("Bob", "secret");
+    });
+
+    const syncCallsBeforeSameUserStaleResolve =
+      apiMocks.syncGameSession.mock.calls.length;
+
+    await act(async () => {
+      resolveStaleBobOptionSession({
+        user: null,
+        csrf_token: "csrf-stale-bob-null",
+      });
+      await Promise.resolve();
+    });
+
+    expect(result.current.user?.id).toBe("bob-2");
+    expect(result.current.wallet?.balance).toBe(8200);
+    expect(apiMocks.syncGameSession).toHaveBeenCalledTimes(
+      syncCallsBeforeSameUserStaleResolve,
+    );
+  });
+
+  it("discards stale claimDaily responses and errors when auth changes mid-flight", async () => {
+    const aliceWallet = {
+      balance: 5000,
+      balanceCents: 500000,
+      isGuest: false,
+      dailyAvailable: true,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    const aliceAfterDaily = {
+      balance: 6000,
+      balanceCents: 600000,
+      isGuest: false,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: "2026-12-27",
+    };
+    const guestWallet = {
+      balance: 1000,
+      balanceCents: 100000,
+      isGuest: true,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-alice",
+      accounts_enabled: true,
+      wallet: aliceWallet,
+    });
+
+    const { result } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.user?.id).toBe("alice-1");
+      expect(result.current.wallet?.balance).toBe(5000);
+    });
+
+    // 1. In-flight claimDaily resolves AFTER Alice signs out -> must NOT overwrite Guest's wallet or toast
+    let resolveDaily!: (res: { wallet: typeof aliceAfterDaily }) => void;
+    apiMocks.claimDailyBonus.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveDaily = resolve;
+        }),
+    );
+
+    let claimPromise!: ReturnType<typeof result.current.claimDaily>;
+    act(() => {
+      claimPromise = result.current.claimDaily();
+    });
+    expect(apiMocks.claimDailyBonus).toHaveBeenCalledTimes(1);
+
+    accountMocks.session.mockResolvedValueOnce(aliceSession);
+    accountMocks.logout.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest",
+    });
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-guest",
+      accounts_enabled: true,
+      wallet: guestWallet,
+    });
+    await act(async () => {
+      await result.current.signOut();
+    });
+
+    expect(result.current.user).toBeNull();
+    expect(result.current.wallet?.balance).toBe(1000);
+    expect(result.current.wallet?.isGuest).toBe(true);
+
+    let claimResult: unknown;
+    await act(async () => {
+      resolveDaily({ wallet: aliceAfterDaily });
+      claimResult = await claimPromise;
+    });
+
+    expect(claimResult).toBeNull();
+    expect(result.current.wallet?.balance).toBe(1000);
+    expect(result.current.wallet?.isGuest).toBe(true);
+    expect(
+      result.current.toasts.some((t) => t.title === "Daily $1,000 claimed"),
+    ).toBe(false);
+
+    // 2. In-flight claimDaily rejects AFTER auth changes -> must return null without pushing error toast
+    accountMocks.session.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest-2",
+    });
+    accountMocks.login.mockResolvedValueOnce(aliceSession);
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-alice-2",
+      accounts_enabled: true,
+      wallet: aliceWallet,
+    });
+    await act(async () => {
+      await result.current.signIn("Alice", "secret");
+    });
+
+    let rejectDaily!: (err: Error) => void;
+    apiMocks.claimDailyBonus.mockImplementationOnce(
+      () =>
+        new Promise((_, reject) => {
+          rejectDaily = reject;
+        }),
+    );
+
+    let failingClaimPromise!: ReturnType<typeof result.current.claimDaily>;
+    act(() => {
+      failingClaimPromise = result.current.claimDaily();
+    });
+
+    accountMocks.session.mockResolvedValueOnce(aliceSession);
+    accountMocks.logout.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest-3",
+    });
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-guest-3",
+      accounts_enabled: true,
+      wallet: guestWallet,
+    });
+    await act(async () => {
+      await result.current.signOut();
+    });
+
+    let failedClaimResult: unknown;
+    await act(async () => {
+      rejectDaily(new Error("Unauthorized"));
+      failedClaimResult = await failingClaimPromise;
+    });
+
+    expect(failedClaimResult).toBeNull();
+    expect(
+      result.current.toasts.some((t) => t.title === "Daily bonus unavailable"),
+    ).toBe(false);
+  });
 });

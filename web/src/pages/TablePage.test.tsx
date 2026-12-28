@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { MemoryRouter, Route, Routes, useNavigate } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Navbar } from "../components/Navbar";
 import type { NavigationGuard } from "../context/AppContext";
@@ -3404,5 +3404,149 @@ describe("TablePage", () => {
       </ThemeProvider>,
     );
     expect(screen.getByText("Ready for the next hand")).toBeTruthy();
+  });
+
+  it("recovers via fetchRoomState when returning via Browser Back to a room with stale location.state.room", async () => {
+    vi.useFakeTimers();
+    try {
+      const sock1 = makeFakeSocket();
+      const sock2 = makeFakeSocket();
+      apiMocks.connectBlackjackSocket
+        .mockReset()
+        .mockReturnValueOnce(sock1)
+        .mockReturnValueOnce(sock2);
+      apiMocks.sendRoomCommand.mockReset().mockResolvedValue({ ok: true });
+
+      const baseSeat = makeRoom().seats[0];
+      const roomARev1 = makeRoom({
+        code: "ROOMA1",
+        roomCode: "ROOMA1",
+        mode: "online",
+        spectating: false,
+        mySeatId: "seat-0",
+        mySeatIndex: 0,
+        revision: 1,
+        phase: "betting",
+        seats: [
+          {
+            ...baseSeat,
+            isMine: true,
+            bankroll: 1000,
+            bet: 50,
+            betLocked: false,
+          },
+        ],
+      });
+      const roomARev10: ServerRoomView = {
+        ...roomARev1,
+        revision: 10,
+        shoeRemaining: 270,
+        seats: [{ ...roomARev1.seats[0], bankroll: 1250, bet: 100 }],
+      };
+      const roomARev11: ServerRoomView = {
+        ...roomARev1,
+        revision: 11,
+        shoeRemaining: 265,
+        seats: [{ ...roomARev1.seats[0], bankroll: 1300, bet: 150 }],
+      };
+
+      apiMocks.fetchRoomState
+        .mockReset()
+        .mockRejectedValueOnce(new Error("This table was not found."))
+        .mockResolvedValueOnce(roomARev11);
+
+      let nav!: ReturnType<typeof useNavigate>;
+      function NavHarness() {
+        nav = useNavigate();
+        return null;
+      }
+
+      const { container, unmount } = render(
+        <ThemeProvider>
+          <MemoryRouter
+            initialEntries={[
+              { pathname: "/room/ROOMA1", state: { room: roomARev1 } },
+            ]}
+          >
+            <NavHarness />
+            <Routes>
+              <Route path="/room/:code" element={<TablePage />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      // Initial mount uses location.state.room (rev 1) and connects socket 1
+      expect(apiMocks.connectBlackjackSocket).toHaveBeenCalledTimes(1);
+      expect(sock1.handlers.has("blackjack:state")).toBe(true);
+      expect(
+        container.querySelector(".wager-circle-amount")?.textContent,
+      ).toBe("$50");
+
+      // Live play advances ROOMA1 to revision 10
+      act(() => {
+        sock1.handlers.get("blackjack:state")?.(roomARev10);
+      });
+      expect(
+        container.querySelector(".wager-circle-amount")?.textContent,
+      ).toBe("$100");
+
+      // Navigate to ROOM_B (no location.state), which fails with TABLE UNAVAILABLE
+      await act(async () => {
+        nav("/room/ROOMB2");
+        await Promise.resolve();
+      });
+
+      expect(apiMocks.fetchRoomState).toHaveBeenNthCalledWith(1, "ROOMB2");
+      expect(
+        screen.getByRole("heading", { name: "TABLE UNAVAILABLE" }),
+      ).toBeTruthy();
+      expect(sock1.disconnect).toHaveBeenCalled();
+
+      // Browser Back to ROOMA1 restores the stale location.state.room (rev 1 < rev 10)
+      await act(async () => {
+        nav(-1);
+        await Promise.resolve();
+      });
+
+      // Must fall through to fetchRoomState("ROOMA1") instead of returning early wedged
+      expect(apiMocks.fetchRoomState).toHaveBeenNthCalledWith(2, "ROOMA1");
+      expect(
+        screen.queryByRole("heading", { name: "TABLE UNAVAILABLE" }),
+      ).toBeNull();
+      expect(
+        container.querySelector(".wager-circle-amount")?.textContent,
+      ).toBe("$150");
+      expect(screen.getByRole("button", { name: "Deal" })).toBeTruthy();
+
+      // Socket.IO reconnected (roomReady recovered to true) and 3s polling is active
+      expect(apiMocks.connectBlackjackSocket).toHaveBeenCalledTimes(2);
+      expect(sock2.handlers.has("blackjack:state")).toBe(true);
+
+      apiMocks.fetchRoomState.mockResolvedValueOnce({
+        ...roomARev11,
+        revision: 12,
+        shoeRemaining: 260,
+        seats: [{ ...roomARev11.seats[0], bankroll: 1350, bet: 175 }],
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(apiMocks.fetchRoomState).toHaveBeenNthCalledWith(3, "ROOMA1");
+      expect(
+        container.querySelector(".wager-circle-amount")?.textContent,
+      ).toBe("$175");
+
+      // Unmount triggers auto-leave (proving loadedRoomRef was restored to true)
+      unmount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(200);
+      });
+      expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith("ROOMA1", {
+        action: "leave",
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
