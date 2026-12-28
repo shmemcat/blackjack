@@ -14,26 +14,42 @@ beforeEach(() => {
 });
 
 describe("Leaderboard page", () => {
-  it("loads and renders Monthly and All-Time leaders for Solo Classic", async () => {
-    fetchLeaderboard.mockResolvedValue({
-      category: "solo_classic",
-      monthly: [
-        {
-          rank: 1,
-          username: "VelvetAce",
-          profile_icon: "crown",
-          score_label: "$12,400",
-        },
-      ],
-      all_time: [
-        {
-          rank: 1,
-          username: "shmemcat",
-          profile_icon: "cat",
-          score_label: "$41,250",
-        },
-      ],
-    });
+  it("loads live Bankroll standings by default and Monthly/All-Time for Net Profit", async () => {
+    fetchLeaderboard
+      .mockResolvedValueOnce({
+        category: "bankroll",
+        monthly: [],
+        all_time: [
+          {
+            rank: 1,
+            username: "shmemcat",
+            profile_icon: "cat",
+            bankroll: 41250,
+            score_label: "$41,250",
+          },
+        ],
+      })
+      .mockResolvedValueOnce({
+        category: "net_profit",
+        monthly: [
+          {
+            rank: 1,
+            username: "VelvetAce",
+            profile_icon: "crown",
+            net_profit: 8200,
+            score_label: "+$8,200",
+          },
+        ],
+        all_time: [
+          {
+            rank: 1,
+            username: "CardShark",
+            profile_icon: "dragon",
+            net_profit: 22500,
+            score_label: "+$22,500",
+          },
+        ],
+      });
 
     render(
       <MemoryRouter>
@@ -42,21 +58,31 @@ describe("Leaderboard page", () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByText("VelvetAce")).toBeTruthy();
-      expect(screen.getByText("$12,400")).toBeTruthy();
       expect(screen.getByText("shmemcat")).toBeTruthy();
       expect(screen.getByText("$41,250")).toBeTruthy();
     });
+    expect(screen.getByRole("heading", { name: "Standings" })).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Monthly" })).toBeNull();
     expect(fetchLeaderboard).toHaveBeenCalledWith(
-      "solo_classic",
+      "bankroll",
       expect.any(AbortSignal),
     );
+
+    fireEvent.click(screen.getByRole("button", { name: "Net Profit" }));
+    await waitFor(() => {
+      expect(screen.getByText("VelvetAce")).toBeTruthy();
+      expect(screen.getByText("+$8,200")).toBeTruthy();
+      expect(screen.getByText("CardShark")).toBeTruthy();
+      expect(screen.getByText("+$22,500")).toBeTruthy();
+    });
+    expect(screen.getByRole("heading", { name: "Monthly" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "All-Time" })).toBeTruthy();
   });
 
-  it("switches to Achievements single-column view and reports API errors", async () => {
+  it("renders sister-site Achievements column with tier footnote and reports API errors", async () => {
     fetchLeaderboard
       .mockResolvedValueOnce({
-        category: "solo_classic",
+        category: "bankroll",
         monthly: [],
         all_time: [],
       })
@@ -68,7 +94,9 @@ describe("Leaderboard page", () => {
             rank: 1,
             username: "CardShark",
             profile_icon: "dragon",
-            score_label: "44 / 54",
+            achievement_count: 14,
+            total_achievements: 60,
+            score_label: "14 achievements",
           },
         ],
       })
@@ -85,11 +113,12 @@ describe("Leaderboard page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Achievements" }));
     await waitFor(() => {
       expect(screen.getByText("CardShark")).toBeTruthy();
-      expect(screen.getByText("44 / 54")).toBeTruthy();
+      expect(screen.getByText("14 achievements")).toBeTruthy();
+      expect(screen.getByText("Each earned tier counts separately.")).toBeTruthy();
     });
     expect(screen.queryByRole("heading", { name: "Monthly" })).toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "Multiplayer" }));
+    fireEvent.click(screen.getByRole("button", { name: "Biggest Hand" }));
     await waitFor(() => {
       expect(screen.getByRole("alert").textContent).toContain(
         "Leaderboard service unavailable",

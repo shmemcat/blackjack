@@ -617,7 +617,7 @@ def test_unverified_accounts_excluded_from_all_leaderboards(app_ctx, accounts):
     db.session.commit()
 
     client = app.test_client()
-    for category in ("solo_classic", "high_roller", "strategy_streak", "multiplayer", "achievements"):
+    for category in ("bankroll", "net_profit", "biggest_hand", "strategy_streak", "achievements"):
         lb = client.get(f"/api/blackjack/leaderboard?category={category}").get_json()
         all_names = [e["username"] for e in lb["all_time"]] + [e["username"] for e in lb["monthly"]]
         assert "UnverifiedAce" not in all_names, f"Unverified user leaked into {category}"
@@ -690,27 +690,27 @@ def test_tiered_achievement_scoring_in_profile_and_leaderboard(app_ctx):
     alice_stats = alice_client.get("/api/blackjack/stats", headers=alice_headers).get_json()["statistics"]
     bob_stats = bob_client.get("/api/blackjack/stats", headers=bob_headers).get_json()["statistics"]
 
-    assert TOTAL_ACHIEVEMENT_COUNT == 44
-    assert MAX_ACHIEVEMENT_SCORE == 54
+    assert TOTAL_ACHIEVEMENT_COUNT == 48
+    assert MAX_ACHIEVEMENT_SCORE == 60
     assert alice_stats["unlockedCount"] == 4
-    assert alice_stats["totalAchievements"] == 44
+    assert alice_stats["totalAchievements"] == 48
     assert alice_stats["achievementScore"] == 8
-    assert alice_stats["maxAchievementScore"] == 54
+    assert alice_stats["maxAchievementScore"] == 60
 
     assert bob_stats["unlockedCount"] == 5
     assert bob_stats["achievementScore"] == 5
-    assert bob_stats["maxAchievementScore"] == 54
+    assert bob_stats["maxAchievementScore"] == 60
 
-    # Achievements leaderboard ranks by tiered achievementScore and formats "X / 54"
+    # Achievements leaderboard ranks by tiered achievementScore and uses sister-site "X achievements" format
     lb = alice_client.get("/api/blackjack/leaderboard?category=achievements").get_json()
     assert lb["monthly"] == []
     assert lb["all_time"][0]["username"] == "Alice"
     assert lb["all_time"][0]["achievement_count"] == 8
-    assert lb["all_time"][0]["total_achievements"] == 54
-    assert lb["all_time"][0]["score_label"] == "8 / 54"
+    assert lb["all_time"][0]["total_achievements"] == 60
+    assert lb["all_time"][0]["score_label"] == "8 achievements"
     assert lb["all_time"][1]["username"] == "Bob"
     assert lb["all_time"][1]["achievement_count"] == 5
-    assert lb["all_time"][1]["score_label"] == "5 / 54"
+    assert lb["all_time"][1]["score_label"] == "5 achievements"
 
 
 def test_concurrent_action_tokens_and_spectator_restrictions(app_ctx):

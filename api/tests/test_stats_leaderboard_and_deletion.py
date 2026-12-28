@@ -165,45 +165,72 @@ def test_profile_stats_results_practice_and_all_five_leaderboards(app_ctx, accou
     assert stats["allTime"]["roundsPlayed"] == 3
     assert stats["allTime"]["blackjacks"] == 1
     assert stats["allTime"]["peakBankroll"] == "$12,000"
+    assert stats["allTime"]["biggestHand"] == "+$2,000"
     assert stats["byPreset"]["Solo"]["roundsPlayed"] == 3
     assert stats["byPreset"]["Online"]["roundsPlayed"] == 0
     unlocked_ids = {a["id"] for a in stats["achievements"] if a["unlocked"]}
-    assert {"newcomer", "first_light", "natural-21", "velvet-vip", "geezer", "christmas_spirit"}.issubset(
-        unlocked_ids
-    )
+    assert {
+        "newcomer",
+        "first_light",
+        "natural-21",
+        "velvet-vip",
+        "profit_milestone",
+        "monster_hand",
+        "geezer",
+        "christmas_spirit",
+    }.issubset(unlocked_ids)
 
     results_page = alice_client.get("/api/blackjack/results?offset=0", headers=alice_headers).get_json()
     assert len(results_page["results"]) == 3
     assert results_page["next_offset"] is None
 
-    # 1. Solo Classic Leaderboard (Peak Bankroll)
-    lb_solo = guest_client.get("/api/blackjack/leaderboard?category=solo_classic").get_json()
-    assert lb_solo["monthly"][0]["username"] == "Alice"
-    assert lb_solo["monthly"][0]["peak_bankroll"] == 6650.0
-    assert lb_solo["all_time"][0]["peak_bankroll"] == 12000.0
+    # 1. Bankroll Leaderboard (Live permanent standings, single column)
+    from blackjack_server.models import Wallet
+    db.session.merge(Wallet(actor_key="account:1", user_id=1, balance_cents=2600000))  # $26,000 -> parlor_tycoon
+    db.session.merge(Wallet(actor_key="account:2", user_id=2, balance_cents=850000))
+    db.session.merge(Wallet(actor_key="account:3", user_id=3, balance_cents=700000))
+    db.session.commit()
 
-    # 2. High Roller Leaderboard (Single Shoe Net)
-    lb_hr = guest_client.get("/api/blackjack/leaderboard?category=high_roller").get_json()
-    assert lb_hr["monthly"][0]["username"] == "Charlie"  # $950 monthly > Alice's $800
-    assert lb_hr["all_time"][0]["username"] == "Alice"  # $2,000 all-time
+    lb_bankroll = guest_client.get("/api/blackjack/leaderboard?category=bankroll").get_json()
+    assert lb_bankroll["monthly"] == []
+    assert lb_bankroll["all_time"][0]["username"] == "Alice"
+    assert lb_bankroll["all_time"][0]["bankroll"] == 26000.0
+    assert lb_bankroll["all_time"][0]["score_label"] == "$26,000"
 
-    # 3. Strategy Streak Leaderboard (combines live table streak & practice streak)
+    # Hitting #1 on Bankroll persistently unlocks "Top of the Felt" (top_of_the_board),
+    # and $26,000 wallet unlocks "Parlor Tycoon" (parlor_tycoon).
+    alice_stats_after = alice_client.get("/api/blackjack/stats", headers=alice_headers).get_json()["statistics"]
+    alice_unlocked_after = {a["id"] for a in alice_stats_after["achievements"] if a["unlocked"]}
+    assert "top_of_the_board" in alice_unlocked_after
+    assert "parlor_tycoon" in alice_unlocked_after
+
+    # 2. Net Profit Leaderboard (Monthly & All-Time, pure gameplay net excluding Daily $1,000)
+    lb_profit = guest_client.get("/api/blackjack/leaderboard?category=net_profit").get_json()
+    assert lb_profit["monthly"][0]["username"] == "Charlie"  # +$950 monthly > Alice's +$800
+    assert lb_profit["monthly"][0]["net_profit"] == 950.0
+    assert lb_profit["all_time"][0]["username"] == "Alice"  # +$2,800 all-time
+    assert lb_profit["all_time"][0]["net_profit"] == 2800.0
+
+    # 3. Biggest Hand Leaderboard (Monthly & All-Time, largest single-round win)
+    lb_big = guest_client.get("/api/blackjack/leaderboard?category=biggest_hand").get_json()
+    assert lb_big["monthly"][0]["username"] == "Charlie"  # +$950 single round
+    assert lb_big["monthly"][0]["biggest_hand"] == 950.0
+    assert lb_big["all_time"][0]["username"] == "Alice"  # +$2,000 single round
+    assert lb_big["all_time"][0]["biggest_hand"] == 2000.0
+
+    # 4. Strategy Streak Leaderboard (combines live table streak & practice streak)
     lb_strat = guest_client.get("/api/blackjack/leaderboard?category=strategy_streak").get_json()
     assert lb_strat["monthly"][0]["username"] == "Alice"
     assert lb_strat["monthly"][0]["optimal_streak"] == 14
     assert lb_strat["monthly"][1]["username"] == "Bob"
     assert lb_strat["monthly"][1]["optimal_streak"] == 10
 
-    # 4. Multiplayer Leaderboard (Table Wins)
-    lb_mp = guest_client.get("/api/blackjack/leaderboard?category=multiplayer").get_json()
-    assert lb_mp["monthly"][0]["username"] == "Bob"
-    assert lb_mp["monthly"][0]["games_won"] == 4
-
-    # 5. Achievements Leaderboard (All-Time only)
+    # 5. Achievements Leaderboard (All-Time only, sister-site "X achievements" format)
     lb_ach = guest_client.get("/api/blackjack/leaderboard?category=achievements").get_json()
     assert lb_ach["monthly"] == []
     assert len(lb_ach["all_time"]) >= 2
     assert lb_ach["all_time"][0]["username"] == "Alice"
+    assert lb_ach["all_time"][0]["score_label"].endswith("achievements")
 
 
 def test_account_deletion_outage_fail_closed_and_storage_cleanup(app_ctx, accounts):
@@ -378,14 +405,21 @@ def test_unverified_accounts_are_excluded_from_all_five_leaderboards(app_ctx, ac
     db.session.commit()
 
     guest_client, _ = make_client(app, user_id=None)
-    for category in ("solo_classic", "high_roller", "strategy_streak", "multiplayer"):
+    for category in ("net_profit", "biggest_hand", "strategy_streak"):
         data = guest_client.get(f"/api/blackjack/leaderboard?category={category}").get_json()
         assert [row["username"] for row in data["monthly"]] == ["Alice"]
         assert [row["username"] for row in data["all_time"]] == ["Alice"]
 
-    ach = guest_client.get("/api/blackjack/leaderboard?category=achievements").get_json()
-    assert ach["monthly"] == []
-    assert [row["username"] for row in ach["all_time"]] == ["Alice"]
+    for category in ("bankroll", "achievements"):
+        data = guest_client.get(f"/api/blackjack/leaderboard?category={category}").get_json()
+        assert data["monthly"] == []
+        assert [row["username"] for row in data["all_time"]] == ["Alice"]
+
+    # Unverified users must never receive top_of_the_board even with higher raw numbers
+    unverified_top = db.session.get(AchievementUnlock, (5, "top_of_the_board"))
+    assert unverified_top is None
+    alice_top = db.session.get(AchievementUnlock, (1, "top_of_the_board"))
+    assert alice_top is not None
 
     # Localhost dev origin allowlist covers ports 3000..3019 in both application and account_remote.
     origins = _allowed_origins(app)
@@ -444,3 +478,82 @@ def test_remote_accounts_accepts_secure_and_host_session_cookies(monkeypatch):
     with probe.test_request_context(headers={"Cookie": "cards_session_3000=s4"}):
         assert remote.cookie_user().username == "Alice"
     assert len(calls) == 3
+
+
+def test_top_of_the_board_persists_after_overtake_and_daily_bonus_excluded_from_profit(app_ctx, accounts):
+    from blackjack_server.models import Wallet
+
+    app, _, _ = app_ctx
+    now = utcnow()
+    alice_client, alice_headers = make_client(app, user_id=1)
+    bob_client, bob_headers = make_client(app, user_id=2)
+
+    # Alice plays one winning hand (+$500 net profit, $5,500 bankroll) -> hits #1 on leaderboards
+    db.session.merge(Wallet(actor_key="account:1", user_id=1, balance_cents=550000, updated_at=now))
+    _seed_result(
+        room_code="TOP001",
+        round_number=1,
+        shoe_id="top-shoe-1",
+        user_id=1,
+        mode="solo",
+        completed_at=now,
+        round_won=True,
+        net_profit_cents=50000,
+        bankroll_after_cents=550000,
+    )
+    db.session.commit()
+
+    # Viewing leaderboard awards Alice top_of_the_board permanently
+    lb_bankroll = alice_client.get("/api/blackjack/leaderboard?category=bankroll").get_json()
+    assert lb_bankroll["all_time"][0]["username"] == "Alice"
+    assert db.session.get(AchievementUnlock, (1, "top_of_the_board")) is not None
+
+    # Alice claims Daily $1,000 -> bankroll becomes $6,500, but net profit stays +$500 (< $1,000 Bronze profit_milestone)
+    daily_resp = alice_client.post(
+        "/api/blackjack/wallet/daily",
+        json={"utcOffsetMinutes": 0},
+        headers=alice_headers,
+    )
+    assert daily_resp.status_code == 200
+    assert daily_resp.get_json()["wallet"]["balance"] == 6500
+
+    lb_bankroll_after = alice_client.get("/api/blackjack/leaderboard?category=bankroll").get_json()
+    assert lb_bankroll_after["all_time"][0]["score_label"] == "$6,500"
+    lb_profit = alice_client.get("/api/blackjack/leaderboard?category=net_profit").get_json()
+    assert lb_profit["all_time"][0]["score_label"] == "+$500"
+    alice_ach = {
+        a["id"]: a
+        for a in alice_client.get("/api/blackjack/stats", headers=alice_headers).get_json()["statistics"]["achievements"]
+    }
+    assert alice_ach["profit_milestone"]["unlocked"] is False
+
+    # Bob overtakes Alice on both bankroll and net profit
+    db.session.merge(Wallet(actor_key="account:2", user_id=2, balance_cents=1200000, updated_at=now))
+    _seed_result(
+        room_code="TOP002",
+        round_number=1,
+        shoe_id="top-shoe-2",
+        user_id=2,
+        mode="solo",
+        completed_at=now,
+        round_won=True,
+        net_profit_cents=700000,
+        bankroll_after_cents=1200000,
+    )
+    db.session.commit()
+
+    lb_after = bob_client.get("/api/blackjack/leaderboard?category=bankroll").get_json()
+    assert lb_after["all_time"][0]["username"] == "Bob"
+    assert lb_after["all_time"][1]["username"] == "Alice"
+
+    # Both Bob (new #1) and Alice (former #1) have top_of_the_board unlocked permanently
+    bob_ach = {
+        a["id"]: a
+        for a in bob_client.get("/api/blackjack/stats", headers=bob_headers).get_json()["statistics"]["achievements"]
+    }
+    alice_ach_after = {
+        a["id"]: a
+        for a in alice_client.get("/api/blackjack/stats", headers=alice_headers).get_json()["statistics"]["achievements"]
+    }
+    assert bob_ach["top_of_the_board"]["unlocked"] is True
+    assert alice_ach_after["top_of_the_board"]["unlocked"] is True

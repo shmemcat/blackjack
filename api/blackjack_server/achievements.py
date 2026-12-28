@@ -1,6 +1,6 @@
 """Blackjack & shared Cards-family achievement definitions and evaluation.
 
-Matches the 44 achievements displayed in `web/src/lib/mockData.ts` and `User.tsx`,
+Matches the 48 achievements displayed in `web/src/lib/mockData.ts` and `User.tsx`,
 including tiered progression badges, Strategy Practice streaks, holiday badges
 using the player's local date (`utc_offset_minutes`), and UI-triggered `geezer`.
 """
@@ -52,6 +52,12 @@ TEXTBOOK_STREAK_TIERS = (
     ("gold", "Textbook Play", 25),
 )
 
+PROFIT_MILESTONE_TIERS = (
+    ("bronze", "In the Black", 1000),
+    ("silver", "House Beater", 5000),
+    ("gold", "Vault Breaker", 25000),
+)
+
 TIERED_ACHIEVEMENT_IDS = frozenset(
     {
         "regular",
@@ -59,6 +65,7 @@ TIERED_ACHIEVEMENT_IDS = frozenset(
         "practice_streak",
         "salon-regular",
         "textbook-play",
+        "profit_milestone",
     }
 )
 
@@ -68,7 +75,7 @@ TIER_POINTS = {
     "gold": 3,
 }
 
-TOTAL_ACHIEVEMENT_COUNT = 44
+TOTAL_ACHIEVEMENT_COUNT = 48
 MAX_ACHIEVEMENT_SCORE = TOTAL_ACHIEVEMENT_COUNT + len(TIERED_ACHIEVEMENT_IDS) * 2
 
 
@@ -154,13 +161,15 @@ def evaluate_achievements(
     hands_played: int,
     natural_blackjacks: int,
     peak_bankroll: float,
+    total_net_profit: float = 0.0,
+    biggest_hand: float = 0.0,
     best_win_streak: int,
     best_strategy_streak: int,
     best_practice_streak: int,
     flags: set[str],
     persistent_unlocks: dict[str, datetime],
 ) -> tuple[list[dict], int]:
-    """Compute full 44-item achievement payload and unique unlocked badge count."""
+    """Compute full 48-item achievement payload and unique unlocked badge count."""
 
     def has(ach_id: str) -> bool:
         return ach_id in flags or ach_id in persistent_unlocks
@@ -180,6 +189,19 @@ def evaluate_achievements(
     textbook_unlocked, textbook_tier, _, textbook_progress = _eval_tiered(
         best_strategy_streak, TEXTBOOK_STREAK_TIERS
     )
+    profit_dollars = max(0, int(total_net_profit))
+    profit_unlocked, profit_tier, profit_name, profit_progress = _eval_tiered(
+        profit_dollars, PROFIT_MILESTONE_TIERS
+    )
+    if profit_unlocked:
+        nxt_profit = next((t for t in PROFIT_MILESTONE_TIERS if profit_dollars < t[2]), None)
+        profit_progress = (
+            f"${profit_dollars:,} / ${nxt_profit[2]:,} · Next: {nxt_profit[1]}"
+            if nxt_profit
+            else f"${profit_dollars:,} · Gold achieved"
+        )
+    else:
+        profit_progress = f"${profit_dollars:,} / ${PROFIT_MILESTONE_TIERS[0][2]:,} · Next: {PROFIT_MILESTONE_TIERS[0][1]}"
 
     holiday_earned = {hid for hid in HOLIDAY_IDS if has(hid)}
     all_year = len(holiday_earned) == len(HOLIDAY_IDS) or has("all_year_round")
@@ -312,6 +334,44 @@ def evaluate_achievements(
             "flavor": "Reserved seating at the high-limit felt.",
             "icon": "gem",
             "unlocked": peak_bankroll >= 10000.0 or has("velvet-vip"),
+            "secret": False,
+        },
+        {
+            "id": "parlor_tycoon",
+            "name": "Parlor Tycoon",
+            "description": "Build your bankroll to $25,000 or more.",
+            "flavor": "The whole house whispers when you pull up a chair.",
+            "icon": "crown",
+            "unlocked": peak_bankroll >= 25000.0 or has("parlor_tycoon"),
+            "secret": False,
+        },
+        {
+            "id": "profit_milestone",
+            "name": profit_name,
+            "description": "Earn cumulative net profit at the felt: $1,000 / $5,000 / $25,000.",
+            "flavor": "Pure table profit — not a single daily handout counted.",
+            "tier": profit_tier,
+            "icon": "chart-line",
+            "unlocked": profit_unlocked,
+            "secret": False,
+            "progress": profit_progress,
+        },
+        {
+            "id": "monster_hand",
+            "name": "Monster Hand",
+            "description": "Win +$1,000 or more in a single round.",
+            "flavor": "One unforgettable swing across the velvet.",
+            "icon": "sack-dollar",
+            "unlocked": biggest_hand >= 1000.0 or has("monster_hand"),
+            "secret": False,
+        },
+        {
+            "id": "top_of_the_board",
+            "name": "Top of the Felt",
+            "description": "Reach #1 on any Blackjack leaderboard.",
+            "flavor": "Your name carved in gold at the summit.",
+            "icon": "trophy",
+            "unlocked": has("top_of_the_board"),
             "secret": False,
         },
         {

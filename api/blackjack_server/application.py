@@ -745,9 +745,9 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
 
     @app.route("/api/blackjack/leaderboard", methods=["GET"])
     def get_leaderboard():
-        category = request.args.get("category", "solo_classic").strip().lower()
+        category = request.args.get("category", "bankroll").strip().lower()
         if category not in LEADERBOARD_CATEGORIES:
-            category = "solo_classic"
+            category = "bankroll"
         # Called strictly outside runtime.lock so remote profile lookup never holds the room lock
         provider = app.extensions.get("accounts")
         return jsonify(leaderboard_data(category, provider))

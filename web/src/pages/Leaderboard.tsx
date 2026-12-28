@@ -14,12 +14,23 @@ import {
 import "../styles/leaderboard.css";
 
 const CATEGORY_TO_API: Record<LeaderboardCategory, ApiLeaderboardCategory> = {
-  "Solo Classic": "solo_classic",
-  "High Roller": "high_roller",
+  Bankroll: "bankroll",
+  "Net Profit": "net_profit",
+  "Biggest Hand": "biggest_hand",
   "Strategy Streak": "strategy_streak",
-  Multiplayer: "multiplayer",
   Achievements: "achievements",
 };
+
+function formatScoreCell(
+  category: LeaderboardCategory,
+  entry: ApiLeaderboardEntry,
+): string {
+  if (category === "Achievements" && typeof entry.achievement_count === "number") {
+    const count = entry.achievement_count;
+    return `${count.toLocaleString()} ${count === 1 ? "achievement" : "achievements"}`;
+  }
+  return entry.score_label;
+}
 
 function LeaderboardColumn({
   title,
@@ -85,7 +96,9 @@ function LeaderboardColumn({
                     </span>
                   </div>
                 </td>
-                <td className="lb-score">{entry.score_label}</td>
+                <td className="lb-score">
+                  {formatScoreCell(category, entry)}
+                </td>
               </tr>
             ))
           ) : (
@@ -102,7 +115,7 @@ function LeaderboardColumn({
 }
 
 export function Leaderboard() {
-  const [category, setCategory] = useState<LeaderboardCategory>("Solo Classic");
+  const [category, setCategory] = useState<LeaderboardCategory>("Bankroll");
   const [monthly, setMonthly] = useState<ApiLeaderboardEntry[]>([]);
   const [allTime, setAllTime] = useState<ApiLeaderboardEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -133,7 +146,9 @@ export function Leaderboard() {
     return () => controller.abort();
   }, [category]);
 
-  const isSingleColumn = category === "Achievements";
+  const isAchievements = category === "Achievements";
+  const isBankroll = category === "Bankroll";
+  const isSingleColumn = isAchievements || isBankroll;
 
   return (
     <section className="page leaderboard-page">
@@ -178,12 +193,16 @@ export function Leaderboard() {
             />
           )}
           <LeaderboardColumn
-            title="All-Time"
+            title={isBankroll ? "Standings" : "All-Time"}
             category={category}
             entries={allTime}
             loading={loading}
           />
         </div>
+
+        {isAchievements && (
+          <p className="lb-note">Each earned tier counts separately.</p>
+        )}
 
         <div className="lb-footer">
           <ButtonLink to="/" label="Home" />

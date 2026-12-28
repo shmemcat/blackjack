@@ -32,17 +32,17 @@ export interface PlayingCardData {
 }
 
 export type LeaderboardCategory =
-  | "Solo Classic"
-  | "High Roller"
+  | "Bankroll"
+  | "Net Profit"
+  | "Biggest Hand"
   | "Strategy Streak"
-  | "Multiplayer"
   | "Achievements";
 
 export const LEADERBOARD_CATEGORIES: readonly LeaderboardCategory[] = [
-  "Solo Classic",
-  "High Roller",
+  "Bankroll",
+  "Net Profit",
+  "Biggest Hand",
   "Strategy Streak",
-  "Multiplayer",
   "Achievements",
 ];
 
@@ -62,17 +62,9 @@ export const LEADERBOARD_DATA: Record<
     allTime: readonly LeaderboardEntry[];
   }
 > = {
-  "Solo Classic": {
-    unit: "Peak Bankroll",
-    monthly: [
-      { rank: 1, name: "RoastMaster", icon: "coffee", score: "$14,850" },
-      { rank: 2, name: "VelvetAce", icon: "crown", score: "$12,400" },
-      { rank: 3, name: "shmemcat", icon: "cat", score: "$11,925" },
-      { rank: 4, name: "NightOwl", icon: "owl", score: "$9,650" },
-      { rank: 5, name: "RoseGold", icon: "gem", score: "$8,875" },
-      { rank: 6, name: "Espresso21", icon: "spade", score: "$7,320" },
-      { rank: 7, name: "MochaKing", icon: "chess-queen", score: "$6,540" },
-    ],
+  Bankroll: {
+    unit: "Current Bankroll",
+    monthly: [],
     allTime: [
       { rank: 1, name: "VelvetAce", icon: "crown", score: "$48,900" },
       { rank: 2, name: "shmemcat", icon: "cat", score: "$41,250" },
@@ -83,8 +75,8 @@ export const LEADERBOARD_DATA: Record<
       { rank: 7, name: "CloverJack", icon: "clover", score: "$21,900" },
     ],
   },
-  "High Roller": {
-    unit: "Single Shoe Net",
+  "Net Profit": {
+    unit: "Net Profit",
     monthly: [
       { rank: 1, name: "VelvetAce", icon: "crown", score: "+$8,200" },
       { rank: 2, name: "MartiniDry", icon: "martini-glass-citrus", score: "+$6,950" },
@@ -98,6 +90,23 @@ export const LEADERBOARD_DATA: Record<
       { rank: 3, name: "RoastMaster", icon: "coffee", score: "+$17,350" },
       { rank: 4, name: "shmemcat", icon: "cat", score: "+$15,900" },
       { rank: 5, name: "NightOwl", icon: "owl", score: "+$13,425" },
+    ],
+  },
+  "Biggest Hand": {
+    unit: "Biggest Hand",
+    monthly: [
+      { rank: 1, name: "CloverJack", icon: "clover", score: "+$3,000" },
+      { rank: 2, name: "shmemcat", icon: "cat", score: "+$2,250" },
+      { rank: 3, name: "VelvetAce", icon: "crown", score: "+$1,500" },
+      { rank: 4, name: "OtterBet", icon: "otter", score: "+$1,200" },
+      { rank: 5, name: "RoseGold", icon: "gem", score: "+$1,000" },
+    ],
+    allTime: [
+      { rank: 1, name: "shmemcat", icon: "cat", score: "+$7,500" },
+      { rank: 2, name: "CloverJack", icon: "clover", score: "+$6,000" },
+      { rank: 3, name: "VelvetAce", icon: "crown", score: "+$4,500" },
+      { rank: 4, name: "RoastMaster", icon: "coffee", score: "+$3,750" },
+      { rank: 5, name: "MartiniDry", icon: "martini-glass-citrus", score: "+$3,000" },
     ],
   },
   "Strategy Streak": {
@@ -117,33 +126,16 @@ export const LEADERBOARD_DATA: Record<
       { rank: 5, name: "AtomCount", icon: "atom", score: "82 hands" },
     ],
   },
-  Multiplayer: {
-    unit: "Table Wins",
-    monthly: [
-      { rank: 1, name: "CloverJack", icon: "clover", score: "29 wins" },
-      { rank: 2, name: "shmemcat", icon: "cat", score: "24 wins" },
-      { rank: 3, name: "VelvetAce", icon: "crown", score: "21 wins" },
-      { rank: 4, name: "OtterBet", icon: "otter", score: "18 wins" },
-      { rank: 5, name: "RoseGold", icon: "gem", score: "15 wins" },
-    ],
-    allTime: [
-      { rank: 1, name: "shmemcat", icon: "cat", score: "142 wins" },
-      { rank: 2, name: "CloverJack", icon: "clover", score: "131 wins" },
-      { rank: 3, name: "VelvetAce", icon: "crown", score: "118 wins" },
-      { rank: 4, name: "RoastMaster", icon: "coffee", score: "96 wins" },
-      { rank: 5, name: "MartiniDry", icon: "martini-glass-citrus", score: "84 wins" },
-    ],
-  },
   Achievements: {
-    unit: "Unlocked",
+    unit: "Achievements",
     monthly: [],
     allTime: [
-      { rank: 1, name: "shmemcat", icon: "cat", score: "44 / 44" },
-      { rank: 2, name: "VelvetAce", icon: "crown", score: "39 / 44" },
-      { rank: 3, name: "NightOwl", icon: "owl", score: "35 / 44" },
-      { rank: 4, name: "RoastMaster", icon: "coffee", score: "31 / 44" },
-      { rank: 5, name: "RoseGold", icon: "gem", score: "27 / 44" },
-      { rank: 6, name: "CloverJack", icon: "clover", score: "23 / 44" },
+      { rank: 1, name: "shmemcat", icon: "cat", score: "48 achievements" },
+      { rank: 2, name: "VelvetAce", icon: "crown", score: "41 achievements" },
+      { rank: 3, name: "NightOwl", icon: "owl", score: "35 achievements" },
+      { rank: 4, name: "RoastMaster", icon: "coffee", score: "31 achievements" },
+      { rank: 5, name: "RoseGold", icon: "gem", score: "27 achievements" },
+      { rank: 6, name: "CloverJack", icon: "clover", score: "23 achievements" },
     ],
   },
 };
@@ -392,9 +384,48 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "velvet-vip",
     name: "Velvet VIP",
-    description: "Build a table bankroll above $5,000 in a single session.",
+    description: "Build your bankroll to $10,000 or more.",
     flavor: "Reserved seating at the high-limit felt.",
     icon: "gem",
+    unlocked: true,
+    secret: false,
+  },
+  {
+    id: "parlor_tycoon",
+    name: "Parlor Tycoon",
+    description: "Build your bankroll to $25,000 or more.",
+    flavor: "The whole house whispers when you pull up a chair.",
+    icon: "crown",
+    unlocked: false,
+    secret: false,
+  },
+  {
+    id: "profit_milestone",
+    name: "In the Black",
+    description:
+      "Earn cumulative net profit at the felt: $1,000 / $5,000 / $25,000.",
+    flavor: "Pure table profit — not a single daily handout counted.",
+    tier: "bronze",
+    icon: "chart-line",
+    unlocked: true,
+    secret: false,
+    progress: "$4,850 / $5,000 · Next: House Beater",
+  },
+  {
+    id: "monster_hand",
+    name: "Monster Hand",
+    description: "Win +$1,000 or more in a single round.",
+    flavor: "One unforgettable swing across the velvet.",
+    icon: "sack-dollar",
+    unlocked: false,
+    secret: false,
+  },
+  {
+    id: "top_of_the_board",
+    name: "Top of the Felt",
+    description: "Reach #1 on any Blackjack leaderboard.",
+    flavor: "Your name carved in gold at the summit.",
+    icon: "trophy",
     unlocked: true,
     secret: false,
   },
@@ -510,7 +541,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
     id: "comeback_rebuy",
     name: "House Credit",
     description:
-      "Top up your bankroll after running out of chips and win the very next hand.",
+      "Claim your Daily $1,000 after running out of chips and win the very next hand.",
     flavor: "Back in the chair with a fresh stack.",
     icon: "piggy-bank",
     unlocked: false,

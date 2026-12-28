@@ -20,10 +20,10 @@ import type { PracticePersistedStats } from "../game/practice";
 import type { AchievementItem } from "./mockData";
 
 export type ApiLeaderboardCategory =
-  | "solo_classic"
-  | "high_roller"
+  | "bankroll"
+  | "net_profit"
+  | "biggest_hand"
   | "strategy_streak"
-  | "multiplayer"
   | "achievements";
 
 export interface ApiLeaderboardEntry {
@@ -31,10 +31,10 @@ export interface ApiLeaderboardEntry {
   username: string;
   profile_icon: string;
   score_label: string;
-  peak_bankroll?: number;
-  single_shoe_net?: number;
+  bankroll?: number;
+  net_profit?: number;
+  biggest_hand?: number;
   optimal_streak?: number;
-  games_won?: number;
   achievement_count?: number;
   total_achievements?: number;
 }

@@ -38,7 +38,7 @@ def test_leaderboard_top_10_cap_and_deterministic_tie_breaking(app_ctx, accounts
     db.session.commit()
 
     client = app.test_client()
-    lb = client.get("/api/blackjack/leaderboard?category=solo_classic").get_json()
+    lb = client.get("/api/blackjack/leaderboard?category=bankroll").get_json()
     assert len(lb["all_time"]) == 10
     assert [e["username"] for e in lb["all_time"]] == sorted(names, key=str.lower)[:10]
     assert [e["rank"] for e in lb["all_time"]] == list(range(1, 11))

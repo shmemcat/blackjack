@@ -960,7 +960,7 @@ describe("Tiered Strategy Practice Streak & Expanded Achievements", () => {
     assert.equal(gold.name, "Parlor Savant");
 
     const all = getUserAchievements(25);
-    assert.equal(all.length, 44);
+    assert.equal(all.length, 48);
     assert.equal(all.some((a) => a.id === "practice_streak" && a.tier === "silver"), true);
   });
 });

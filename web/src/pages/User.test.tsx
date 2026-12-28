@@ -105,7 +105,7 @@ describe("User page", () => {
       },
       achievements: [],
       unlockedCount: 0,
-      totalAchievements: 44,
+      totalAchievements: 48,
     });
 
     render(

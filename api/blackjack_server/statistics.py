@@ -40,15 +40,16 @@ from .models import (
     DeletedAccount,
     HandResult,
     PracticeStats,
+    Wallet,
     db,
 )
 from .time_utils import iso_utc, utc_month_key, utc_month_start, utcfromtimestamp, utcnow
 
 LEADERBOARD_CATEGORIES = (
-    "solo_classic",
-    "high_roller",
+    "bankroll",
+    "net_profit",
+    "biggest_hand",
     "strategy_streak",
-    "multiplayer",
     "achievements",
 )
 
@@ -318,27 +319,19 @@ def record_settled_round(room_data: dict) -> dict[int, list[dict]]:
             db.session.add(row)
             db.session.flush()
 
+            # Check if this round put the player at #1 on any gameplay/bankroll board
+            if "top_of_the_board" not in prior_unlocks and _is_top_of_any_gameplay_board(user_id, now):
+                _persist_achievement_unlock(user_id, "top_of_the_board", now)
+
             # Re-evaluate achievements & persist any newly earned unlocks
             _, achievements_list, _ = _compute_user_profile_bundle(user_id)
             earned_now: list[dict] = []
             for ach in achievements_list:
                 if ach["unlocked"] and ach["id"] not in prior_unlocks:
-                    if db.session.get(AchievementUnlock, (user_id, ach["id"])) is not None:
-                        prior_unlocks.add(ach["id"])
-                        continue
-                    try:
-                        with db.session.begin_nested():
-                            db.session.add(
-                                AchievementUnlock(
-                                    user_id=user_id,
-                                    achievement_id=ach["id"],
-                                    earned_at=now,
-                                )
-                            )
-                            db.session.flush()
-                    except IntegrityError:
-                        prior_unlocks.add(ach["id"])
-                        continue
+                    if ach["id"] != "top_of_the_board":
+                        if not _persist_achievement_unlock(user_id, ach["id"], now):
+                            prior_unlocks.add(ach["id"])
+                            continue
                     prior_unlocks.add(ach["id"])
                     earned_now.append(
                         {
@@ -431,6 +424,21 @@ def record_practice_answer(
                             "tier": "bronze",
                         }
                     )
+                if (
+                    correct
+                    and row.best_streak >= 1
+                    and "top_of_the_board" not in prior_unlocks
+                    and _is_top_of_any_gameplay_board(user_id, now)
+                    and _persist_achievement_unlock(user_id, "top_of_the_board", now)
+                ):
+                    newly_unlocked.append(
+                        {
+                            "id": "top_of_the_board",
+                            "name": "Top of the Felt",
+                            "description": "Reach #1 on any Blackjack leaderboard.",
+                            "icon": "trophy",
+                        }
+                    )
                 db.session.commit()
                 return serialize_practice_stats(row), newly_unlocked
             except IntegrityError:
@@ -505,6 +513,7 @@ def _aggregate_hand_rows(rows: list[HandResult]) -> dict:
     splits_won = 0
     net_cents = 0
     peak_bankroll_cents = 0
+    biggest_hand_cents = 0
     strat_decisions = 0
     strat_optimal = 0
     best_strat_streak = 0
@@ -530,6 +539,8 @@ def _aggregate_hand_rows(rows: list[HandResult]) -> dict:
         doubles_won += row.doubles_won
         splits_won += row.splits_won
         net_cents += row.net_profit_cents
+        if row.net_profit_cents > biggest_hand_cents:
+            biggest_hand_cents = row.net_profit_cents
         if row.bankroll_after_cents > peak_bankroll_cents:
             peak_bankroll_cents = row.bankroll_after_cents
         strat_decisions += row.strategy_decisions
@@ -564,6 +575,10 @@ def _aggregate_hand_rows(rows: list[HandResult]) -> dict:
         "peakBankroll": format_currency(from_cents(peak_bankroll_cents))
         if peak_bankroll_cents > 0
         else "$0",
+        "biggestHandCents": biggest_hand_cents,
+        "biggestHand": format_signed_currency(from_cents(biggest_hand_cents))
+        if biggest_hand_cents > 0
+        else "$0",
         "bestShoeNetCents": best_shoe_net_cents,
         "bestShoeNet": format_signed_currency(from_cents(best_shoe_net_cents)),
         "strategyAccuracy": strategy_acc,
@@ -580,6 +595,7 @@ def _compute_user_profile_bundle(user_id: int) -> tuple[dict, list[dict], int]:
     )
     practice_row = db.session.get(PracticeStats, user_id)
     practice_data = serialize_practice_stats(practice_row)
+    wallet_row = db.session.get(Wallet, f"account:{user_id}")
 
     unlock_rows = AchievementUnlock.query.filter_by(user_id=user_id).all()
     persistent_unlocks = {u.achievement_id: u.earned_at for u in unlock_rows}
@@ -598,12 +614,18 @@ def _compute_user_profile_bundle(user_id: int) -> tuple[dict, list[dict], int]:
     best_combined_strategy = max(
         all_agg["bestStrategyStreak"], practice_data["bestStreak"]
     )
+    peak_bankroll = max(
+        from_cents(all_agg["peakBankrollCents"]),
+        from_cents(int(wallet_row.balance_cents)) if wallet_row and rows else 0.0,
+    )
     achievements_list, unlocked_count = evaluate_achievements(
         rounds_played=all_agg["roundsPlayed"],
         rounds_won=all_agg["roundsWon"],
         hands_played=all_agg["handsPlayed"],
         natural_blackjacks=all_agg["blackjacks"],
-        peak_bankroll=from_cents(all_agg["peakBankrollCents"]),
+        peak_bankroll=peak_bankroll,
+        total_net_profit=from_cents(max(0, all_agg["netProfitCents"])),
+        biggest_hand=from_cents(max(0, all_agg["biggestHandCents"])),
         best_win_streak=all_agg["bestStreak"],
         best_strategy_streak=best_combined_strategy,
         best_practice_streak=practice_data["bestStreak"],
@@ -673,68 +695,140 @@ def recent_results(user_id: int, offset: int = 0, limit: int = 25) -> dict:
     }
 
 
+def _persist_achievement_unlock(user_id: int, achievement_id: str, now: datetime) -> bool:
+    """Idempotently persist an AchievementUnlock row without failing on duplicates."""
+    existing = db.session.get(AchievementUnlock, (user_id, achievement_id))
+    if existing is not None:
+        return False
+    try:
+        with db.session.begin_nested():
+            db.session.add(
+                AchievementUnlock(
+                    user_id=user_id,
+                    achievement_id=achievement_id,
+                    earned_at=now,
+                )
+            )
+            db.session.flush()
+        return True
+    except IntegrityError:
+        return False
+
+
+def _is_top_of_any_gameplay_board(user_id: int, now: datetime) -> bool:
+    """Return True if `user_id` currently holds the #1 score (> 0) on any gameplay/bankroll board."""
+    month_start = utc_month_start(now)
+    month_key = utc_month_key(now)
+    for cat in ("bankroll", "net_profit", "biggest_hand", "strategy_streak"):
+        monthly, all_time = _collect_leaderboard_scores(cat, month_start, month_key)
+        for board in (monthly, all_time):
+            if not board or user_id not in board:
+                continue
+            val = board[user_id]
+            if val > 0 and val == max(board.values()):
+                return True
+    return False
+
+
 def _collect_leaderboard_scores(category: str, month_start: datetime, month_key: str) -> tuple[dict[int, int], dict[int, int]]:
     """Return `(monthly_scores, all_time_scores)` keyed by `user_id` (excluding deleted)."""
     deleted = _deleted_user_ids()
     monthly: dict[int, int] = {}
     all_time: dict[int, int] = {}
 
-    if category == "solo_classic":
-        # Peak bankroll in Solo mode (stored in integer cents)
+    if category == "bankroll":
+        # Current permanent bankroll for signed-in users who have played at least 1 settled hand.
+        played_uids = {
+            uid
+            for (uid,) in db.session.query(HandResult.user_id).distinct().all()
+            if uid not in deleted
+        }
+        wallet_rows = (
+            db.session.query(Wallet.user_id, Wallet.balance_cents)
+            .filter(Wallet.user_id.isnot(None), Wallet.balance_cents > 0)
+            .all()
+        )
+        seen_wallet_uids: set[int] = set()
+        for uid, bal in wallet_rows:
+            if uid in deleted or uid not in played_uids:
+                continue
+            seen_wallet_uids.add(uid)
+            all_time[uid] = int(bal)
+
+        # Fallback for legacy/seeded HandResult users without a Wallet row yet
+        missing_uids = played_uids - seen_wallet_uids
+        if missing_uids:
+            latest_sub = (
+                db.session.query(
+                    HandResult.user_id,
+                    func.max(HandResult.id).label("max_id"),
+                )
+                .filter(HandResult.user_id.in_(missing_uids))
+                .group_by(HandResult.user_id)
+                .subquery()
+            )
+            latest_rows = (
+                db.session.query(HandResult.user_id, HandResult.bankroll_after_cents)
+                .join(latest_sub, HandResult.id == latest_sub.c.max_id)
+                .all()
+            )
+            for uid, bal in latest_rows:
+                if uid not in deleted and bal and bal > 0:
+                    all_time[uid] = int(bal)
+
+    elif category == "net_profit":
+        # Cumulative gameplay net profit (positive net only, excludes Daily $1,000 bonuses)
         all_rows = (
             db.session.query(
                 HandResult.user_id,
-                func.max(HandResult.bankroll_after_cents),
+                func.sum(HandResult.net_profit_cents),
             )
-            .filter(HandResult.mode == "solo")
             .group_by(HandResult.user_id)
             .all()
         )
-        for uid, val in all_rows:
-            if uid not in deleted and val and val > 0:
-                all_time[uid] = int(val)
+        for uid, total in all_rows:
+            if uid not in deleted and total and total > 0:
+                all_time[uid] = int(total)
 
         month_rows = (
             db.session.query(
                 HandResult.user_id,
-                func.max(HandResult.bankroll_after_cents),
-            )
-            .filter(HandResult.mode == "solo", HandResult.completed_at >= month_start)
-            .group_by(HandResult.user_id)
-            .all()
-        )
-        for uid, val in month_rows:
-            if uid not in deleted and val and val > 0:
-                monthly[uid] = int(val)
-
-    elif category == "high_roller":
-        # Best single-shoe cumulative net profit across all shoes (positive net only, in cents)
-        all_shoes = (
-            db.session.query(
-                HandResult.user_id,
-                HandResult.shoe_id,
-                func.sum(HandResult.net_profit_cents),
-            )
-            .group_by(HandResult.user_id, HandResult.shoe_id)
-            .all()
-        )
-        for uid, _, shoe_net in all_shoes:
-            if uid not in deleted and shoe_net and shoe_net > 0:
-                all_time[uid] = max(all_time.get(uid, 0), int(shoe_net))
-
-        month_shoes = (
-            db.session.query(
-                HandResult.user_id,
-                HandResult.shoe_id,
                 func.sum(HandResult.net_profit_cents),
             )
             .filter(HandResult.completed_at >= month_start)
-            .group_by(HandResult.user_id, HandResult.shoe_id)
+            .group_by(HandResult.user_id)
             .all()
         )
-        for uid, _, shoe_net in month_shoes:
-            if uid not in deleted and shoe_net and shoe_net > 0:
-                monthly[uid] = max(monthly.get(uid, 0), int(shoe_net))
+        for uid, total in month_rows:
+            if uid not in deleted and total and total > 0:
+                monthly[uid] = int(total)
+
+    elif category == "biggest_hand":
+        # Largest single-round net win across all tables (positive net only, in cents)
+        all_rows = (
+            db.session.query(
+                HandResult.user_id,
+                func.max(HandResult.net_profit_cents),
+            )
+            .group_by(HandResult.user_id)
+            .all()
+        )
+        for uid, best in all_rows:
+            if uid not in deleted and best and best > 0:
+                all_time[uid] = int(best)
+
+        month_rows = (
+            db.session.query(
+                HandResult.user_id,
+                func.max(HandResult.net_profit_cents),
+            )
+            .filter(HandResult.completed_at >= month_start)
+            .group_by(HandResult.user_id)
+            .all()
+        )
+        for uid, best in month_rows:
+            if uid not in deleted and best and best > 0:
+                monthly[uid] = int(best)
 
     elif category == "strategy_streak":
         # Best optimal basic strategy streak across table play AND Strategy Practice
@@ -771,38 +865,6 @@ def _collect_leaderboard_scores(category: str, month_start: datetime, month_key:
             if prow.best_streak_month == month_key and prow.monthly_best_streak and prow.monthly_best_streak > 0:
                 monthly[prow.user_id] = max(monthly.get(prow.user_id, 0), int(prow.monthly_best_streak))
 
-    elif category == "multiplayer":
-        # Table wins (net-positive settled rounds in online multiplayer tables)
-        all_rows = (
-            db.session.query(
-                HandResult.user_id,
-                func.count(HandResult.id),
-            )
-            .filter(HandResult.mode == "online", HandResult.round_won.is_(True))
-            .group_by(HandResult.user_id)
-            .all()
-        )
-        for uid, wins in all_rows:
-            if uid not in deleted and wins and wins > 0:
-                all_time[uid] = int(wins)
-
-        month_rows = (
-            db.session.query(
-                HandResult.user_id,
-                func.count(HandResult.id),
-            )
-            .filter(
-                HandResult.mode == "online",
-                HandResult.round_won.is_(True),
-                HandResult.completed_at >= month_start,
-            )
-            .group_by(HandResult.user_id)
-            .all()
-        )
-        for uid, wins in month_rows:
-            if uid not in deleted and wins and wins > 0:
-                monthly[uid] = int(wins)
-
     elif category == "achievements":
         candidate_ids = (
             {uid for (uid,) in db.session.query(HandResult.user_id).distinct().all()}
@@ -823,24 +885,25 @@ def _format_leaderboard_entry(category: str, rank: int, username: str, profile_i
         "username": username,
         "profile_icon": profile_icon,
     }
-    if category == "solo_classic":
+    if category == "bankroll":
         dollars = from_cents(raw_value)
-        base["peak_bankroll"] = dollars
+        base["bankroll"] = dollars
         base["score_label"] = format_currency(dollars)
-    elif category == "high_roller":
+    elif category == "net_profit":
         dollars = from_cents(raw_value)
-        base["single_shoe_net"] = dollars
+        base["net_profit"] = dollars
+        base["score_label"] = format_signed_currency(dollars)
+    elif category == "biggest_hand":
+        dollars = from_cents(raw_value)
+        base["biggest_hand"] = dollars
         base["score_label"] = format_signed_currency(dollars)
     elif category == "strategy_streak":
         base["optimal_streak"] = raw_value
         base["score_label"] = f"{raw_value} {'hand' if raw_value == 1 else 'hands'}"
-    elif category == "multiplayer":
-        base["games_won"] = raw_value
-        base["score_label"] = f"{raw_value} {'win' if raw_value == 1 else 'wins'}"
     elif category == "achievements":
         base["achievement_count"] = raw_value
         base["total_achievements"] = MAX_ACHIEVEMENT_SCORE
-        base["score_label"] = f"{raw_value} / {MAX_ACHIEVEMENT_SCORE}"
+        base["score_label"] = f"{raw_value:,} {'achievement' if raw_value == 1 else 'achievements'}"
     return base
 
 
@@ -851,7 +914,7 @@ def leaderboard_data(category: str, accounts) -> dict:
     `accounts.public_profiles()` to resolve live usernames and profile icons.
     """
     if category not in LEADERBOARD_CATEGORIES:
-        category = "solo_classic"
+        category = "bankroll"
 
     if accounts is None:
         return {"category": category, "monthly": [], "all_time": []}
@@ -868,7 +931,7 @@ def leaderboard_data(category: str, accounts) -> dict:
     # Re-check tombstones after remote lookup (matches Hand & Foot race protection)
     deleted_after = _deleted_user_ids()
 
-    def build_ranked(score_map: dict[int, int]) -> list[dict]:
+    def build_ranked(score_map: dict[int, int]) -> tuple[list[dict], int | None]:
         visible = []
         for uid, val in score_map.items():
             if uid in deleted_after:
@@ -878,15 +941,29 @@ def leaderboard_data(category: str, accounts) -> dict:
                 continue
             visible.append((uid, val, prof))
         visible.sort(key=lambda item: (-item[1], item[2].username.lower(), item[0]))
-        return [
+        top_uid = visible[0][0] if visible else None
+        entries = [
             _format_leaderboard_entry(
                 category, idx + 1, prof.username, prof.profile_icon, val
             )
             for idx, (_, val, prof) in enumerate(visible[:LEADERBOARD_LIMIT])
         ]
+        return entries, top_uid
+
+    is_single_column = category in ("bankroll", "achievements")
+    monthly_entries, top_monthly_uid = ([], None) if is_single_column else build_ranked(monthly_scores)
+    all_time_entries, top_all_time_uid = build_ranked(all_time_scores)
+
+    # Award "Top of the Felt" persistently to verified #1 leaders on any board
+    awarded = False
+    for leader_uid in {u for u in (top_monthly_uid, top_all_time_uid) if u is not None}:
+        if _persist_achievement_unlock(leader_uid, "top_of_the_board", now):
+            awarded = True
+    if awarded:
+        db.session.commit()
 
     return {
         "category": category,
-        "monthly": [] if category == "achievements" else build_ranked(monthly_scores),
-        "all_time": build_ranked(all_time_scores),
+        "monthly": monthly_entries,
+        "all_time": all_time_entries,
     }
