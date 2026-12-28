@@ -54,6 +54,10 @@
   --bronze: #a07152;
   --silver: #8fa0b2;
   --gold: #b08a42;
+  --gold-hover: #987534;
+  --gold-shadow: #7859214f;
+  --gold-shine: #e6ce9e;
+  --gold-shine-hover: #d6b87f;
   --danger: hsl(0, 55%, 56%);
   --danger-hover: hsl(0, 58%, 48%);
   --danger-shadow: hsla(0, 50%, 34%, 0.45);
@@ -101,6 +105,10 @@
   /* Dark Semantic Overrides */
   --silver: #b8c6d4;
   --gold: #d6b168;
+  --gold-hover: #be9953;
+  --gold-shadow: #80612a70;
+  --gold-shine: #f3dfb4;
+  --gold-shine-hover: #e2c891;
   --success: #86b892;
   --warning: #df9f4f;
   --sparkle: #f2e9e1;

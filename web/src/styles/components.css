@@ -133,27 +133,26 @@
 }
 
 .btn-gold {
-  background: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--gold) 86%, #fff 14%) 0%,
-    var(--gold) 100%
-  );
+  background: var(--gold);
   color: #251a0a;
-  box-shadow:
-    inset -3px -3px 0 color-mix(in srgb, var(--gold) 55%, #2b1a04),
-    0 2px 12px color-mix(in srgb, var(--gold) 28%, transparent);
+  box-shadow: inset -3px -3px 0 var(--gold-shadow);
 }
 
 .btn-gold .btn-shine {
-  background: color-mix(in srgb, var(--gold) 32%, #fff 68%);
+  background: var(--gold-shine);
 }
 
 .btn-gold:is(:hover, :focus-visible):not(:disabled) {
-  background: color-mix(in srgb, var(--gold) 86%, #000 14%);
+  background: var(--gold-hover);
 }
 
-.btn-gold:active:not(:disabled) {
-  box-shadow: inset 3px 3px 0 color-mix(in srgb, var(--gold) 55%, #2b1a04);
+.btn-gold:is(:hover, :focus-visible):not(:disabled) .btn-shine {
+  background: var(--gold-shine-hover);
+}
+
+.btn-gold:active:not(:disabled),
+.btn-gold[aria-pressed="true"]:not(:disabled) {
+  box-shadow: inset 3px 3px 0 var(--gold-shadow);
 }
 
 .btn-gold:disabled {
