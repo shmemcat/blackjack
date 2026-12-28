@@ -334,9 +334,9 @@ def test_practice_answer_and_achievements_return_401_account_deleted_on_race(
     orig_practice = record_practice_answer
     orig_unlock = unlock_client_achievement
 
-    def delete_before_practice(user_id, category, correct):
+    def delete_before_practice(user_id, category, correct, **kwargs):
         delete_user_data(user_id, "del-r3-practice-race", runtime)
-        return orig_practice(user_id, category, correct)
+        return orig_practice(user_id, category, correct, **kwargs)
 
     monkeypatch.setattr(
         "blackjack_server.application.record_practice_answer", delete_before_practice

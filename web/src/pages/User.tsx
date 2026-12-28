@@ -43,6 +43,8 @@ const EMPTY_STAT_SUMMARY: ApiStatSummary = {
   bestStrategyStreak: 0,
   peakBankrollCents: 0,
   peakBankroll: "$0",
+  biggestHandCents: 0,
+  biggestHand: "$0",
   bestShoeNetCents: 0,
   bestShoeNet: "$0",
   strategyAccuracy: "—",
@@ -84,9 +86,6 @@ function AchievementBadge({
     !hidden && achievement.tier
       ? achievement.tier.charAt(0).toUpperCase() + achievement.tier.slice(1)
       : null;
-  const flavorCopy = !hidden
-    ? (achievement.flavorText ?? achievement.flavor)
-    : undefined;
   const progressText =
     !hidden && achievement.progress
       ? typeof achievement.progress === "string"
@@ -145,24 +144,12 @@ function AchievementBadge({
       {open && (
         <div className="achievement-tooltip" id={tooltipId} role="tooltip">
           {tierLabel && (
-            <span
-              className={`achievement-tooltip-tier tier-${achievement.tier}`}
-            >
-              {tierLabel}
-            </span>
+            <span className="achievement-tooltip-tier">{tierLabel}</span>
           )}
-          <strong className="achievement-tooltip-name">{displayName}</strong>
+          <span className="achievement-tooltip-name">{displayName}</span>
           <span className="achievement-tooltip-desc">{displayDesc}</span>
-          {flavorCopy && (
-            <span className="achievement-tooltip-flavor">{flavorCopy}</span>
-          )}
-          {!hidden && achievement.unlocked && achievement.unlockedDate && (
-            <small className="achievement-tooltip-meta">
-              {achievement.unlockedDate}
-            </small>
-          )}
           {progressText && (
-            <small className="achievement-tooltip-meta">{progressText}</small>
+            <span className="achievement-tooltip-progress">{progressText}</span>
           )}
         </div>
       )}

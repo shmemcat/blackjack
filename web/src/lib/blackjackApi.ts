@@ -61,6 +61,8 @@ export interface ApiStatSummary {
   bestStrategyStreak: number;
   peakBankrollCents: number;
   peakBankroll: string;
+  biggestHandCents?: number;
+  biggestHand?: string;
   bestShoeNetCents: number;
   bestShoeNet: string;
   strategyAccuracy: string;

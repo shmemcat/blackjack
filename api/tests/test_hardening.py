@@ -701,13 +701,14 @@ def test_tiered_achievement_scoring_in_profile_and_leaderboard(app_ctx):
     assert bob_stats["achievementScore"] == 5
     assert bob_stats["maxAchievementScore"] == 60
 
-    # Achievements leaderboard ranks by tiered achievementScore and uses sister-site "X achievements" format
+    # Achievements leaderboard ranks by tiered achievementScore and uses sister-site "X achievements" format.
+    # Reaching #1 on the board also awards Top of the Felt (+1 -> 9 achievements) immediately.
     lb = alice_client.get("/api/blackjack/leaderboard?category=achievements").get_json()
     assert lb["monthly"] == []
     assert lb["all_time"][0]["username"] == "Alice"
-    assert lb["all_time"][0]["achievement_count"] == 8
+    assert lb["all_time"][0]["achievement_count"] == 9
     assert lb["all_time"][0]["total_achievements"] == 60
-    assert lb["all_time"][0]["score_label"] == "8 achievements"
+    assert lb["all_time"][0]["score_label"] == "9 achievements"
     assert lb["all_time"][1]["username"] == "Bob"
     assert lb["all_time"][1]["achievement_count"] == 5
     assert lb["all_time"][1]["score_label"] == "5 achievements"

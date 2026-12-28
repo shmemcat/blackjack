@@ -193,6 +193,10 @@ def evaluate_achievements(
     profit_unlocked, profit_tier, profit_name, profit_progress = _eval_tiered(
         profit_dollars, PROFIT_MILESTONE_TIERS
     )
+    if not profit_unlocked and has("profit_milestone"):
+        profit_unlocked = True
+        profit_tier = PROFIT_MILESTONE_TIERS[0][0]
+        profit_name = PROFIT_MILESTONE_TIERS[0][1]
     if profit_unlocked:
         nxt_profit = next((t for t in PROFIT_MILESTONE_TIERS if profit_dollars < t[2]), None)
         profit_progress = (

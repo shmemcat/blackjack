@@ -319,8 +319,12 @@ def record_settled_round(room_data: dict) -> dict[int, list[dict]]:
             db.session.add(row)
             db.session.flush()
 
-            # Check if this round put the player at #1 on any gameplay/bankroll board
-            if "top_of_the_board" not in prior_unlocks and _is_top_of_any_gameplay_board(user_id, now):
+            # Check if this round put a verified player at #1 on any gameplay/bankroll board
+            if (
+                seat.get("emailVerified", True) is not False
+                and "top_of_the_board" not in prior_unlocks
+                and _is_top_of_any_gameplay_board(user_id, now)
+            ):
                 _persist_achievement_unlock(user_id, "top_of_the_board", now)
 
             # Re-evaluate achievements & persist any newly earned unlocks
@@ -349,7 +353,7 @@ def record_settled_round(room_data: dict) -> dict[int, list[dict]]:
 
 
 def record_practice_answer(
-    user_id: int, category: str, correct: bool
+    user_id: int, category: str, correct: bool, *, email_verified: bool = True
 ) -> tuple[dict, list[dict]]:
     """Record a Strategy Practice drill answer for a signed-in user."""
     if category not in ("hard", "soft", "pairs"):
@@ -426,9 +430,10 @@ def record_practice_answer(
                     )
                 if (
                     correct
+                    and email_verified
                     and row.best_streak >= 1
                     and "top_of_the_board" not in prior_unlocks
-                    and _is_top_of_any_gameplay_board(user_id, now)
+                    and _is_top_of_any_gameplay_board(user_id, now, categories=("strategy_streak",))
                     and _persist_achievement_unlock(user_id, "top_of_the_board", now)
                 ):
                     newly_unlocked.append(
@@ -512,6 +517,7 @@ def _aggregate_hand_rows(rows: list[HandResult]) -> dict:
     doubles_won = 0
     splits_won = 0
     net_cents = 0
+    peak_net_cents = 0
     peak_bankroll_cents = 0
     biggest_hand_cents = 0
     strat_decisions = 0
@@ -539,6 +545,8 @@ def _aggregate_hand_rows(rows: list[HandResult]) -> dict:
         doubles_won += row.doubles_won
         splits_won += row.splits_won
         net_cents += row.net_profit_cents
+        if net_cents > peak_net_cents:
+            peak_net_cents = net_cents
         if row.net_profit_cents > biggest_hand_cents:
             biggest_hand_cents = row.net_profit_cents
         if row.bankroll_after_cents > peak_bankroll_cents:
@@ -583,6 +591,7 @@ def _aggregate_hand_rows(rows: list[HandResult]) -> dict:
         "bestShoeNet": format_signed_currency(from_cents(best_shoe_net_cents)),
         "strategyAccuracy": strategy_acc,
         "netProfitCents": net_cents,
+        "peakNetProfitCents": peak_net_cents,
         "netProfit": format_signed_currency(from_cents(net_cents)),
     }
 
@@ -624,7 +633,7 @@ def _compute_user_profile_bundle(user_id: int) -> tuple[dict, list[dict], int]:
         hands_played=all_agg["handsPlayed"],
         natural_blackjacks=all_agg["blackjacks"],
         peak_bankroll=peak_bankroll,
-        total_net_profit=from_cents(max(0, all_agg["netProfitCents"])),
+        total_net_profit=from_cents(max(0, all_agg["peakNetProfitCents"])),
         biggest_hand=from_cents(max(0, all_agg["biggestHandCents"])),
         best_win_streak=all_agg["bestStreak"],
         best_strategy_streak=best_combined_strategy,
@@ -715,11 +724,32 @@ def _persist_achievement_unlock(user_id: int, achievement_id: str, now: datetime
         return False
 
 
-def _is_top_of_any_gameplay_board(user_id: int, now: datetime) -> bool:
+def persist_bankroll_milestones(user_id: int, balance_dollars: float, now: datetime | None = None) -> None:
+    """Persist velvet-vip / parlor_tycoon when a played user crosses the threshold via Daily bonus."""
+    if balance_dollars < 10000.0:
+        return
+    ts = now or utcnow()
+    with _stats_write_lock:
+        if user_id in _deleted_user_ids():
+            return
+        has_played = db.session.query(HandResult.id).filter_by(user_id=user_id).first() is not None
+        if not has_played:
+            return
+        _persist_achievement_unlock(user_id, "velvet-vip", ts)
+        if balance_dollars >= 25000.0:
+            _persist_achievement_unlock(user_id, "parlor_tycoon", ts)
+
+
+def _is_top_of_any_gameplay_board(
+    user_id: int,
+    now: datetime,
+    *,
+    categories: tuple[str, ...] = ("bankroll", "net_profit", "biggest_hand", "strategy_streak"),
+) -> bool:
     """Return True if `user_id` currently holds the #1 score (> 0) on any gameplay/bankroll board."""
     month_start = utc_month_start(now)
     month_key = utc_month_key(now)
-    for cat in ("bankroll", "net_profit", "biggest_hand", "strategy_streak"):
+    for cat in categories:
         monthly, all_time = _collect_leaderboard_scores(cat, month_start, month_key)
         for board in (monthly, all_time):
             if not board or user_id not in board:
@@ -745,7 +775,7 @@ def _collect_leaderboard_scores(category: str, month_start: datetime, month_key:
         }
         wallet_rows = (
             db.session.query(Wallet.user_id, Wallet.balance_cents)
-            .filter(Wallet.user_id.isnot(None), Wallet.balance_cents > 0)
+            .filter(Wallet.user_id.isnot(None))
             .all()
         )
         seen_wallet_uids: set[int] = set()
@@ -753,7 +783,8 @@ def _collect_leaderboard_scores(category: str, month_start: datetime, month_key:
             if uid in deleted or uid not in played_uids:
                 continue
             seen_wallet_uids.add(uid)
-            all_time[uid] = int(bal)
+            if bal and bal > 0:
+                all_time[uid] = int(bal)
 
         # Fallback for legacy/seeded HandResult users without a Wallet row yet
         missing_uids = played_uids - seen_wallet_uids
@@ -931,7 +962,7 @@ def leaderboard_data(category: str, accounts) -> dict:
     # Re-check tombstones after remote lookup (matches Hand & Foot race protection)
     deleted_after = _deleted_user_ids()
 
-    def build_ranked(score_map: dict[int, int]) -> tuple[list[dict], int | None]:
+    def build_ranked(score_map: dict[int, int]) -> tuple[list[dict], list[int]]:
         visible = []
         for uid, val in score_map.items():
             if uid in deleted_after:
@@ -941,26 +972,44 @@ def leaderboard_data(category: str, accounts) -> dict:
                 continue
             visible.append((uid, val, prof))
         visible.sort(key=lambda item: (-item[1], item[2].username.lower(), item[0]))
-        top_uid = visible[0][0] if visible else None
+        top_uids = [uid for uid, val, _ in visible if val == visible[0][1]] if visible else []
         entries = [
             _format_leaderboard_entry(
                 category, idx + 1, prof.username, prof.profile_icon, val
             )
             for idx, (_, val, prof) in enumerate(visible[:LEADERBOARD_LIMIT])
         ]
-        return entries, top_uid
+        return entries, top_uids
 
     is_single_column = category in ("bankroll", "achievements")
-    monthly_entries, top_monthly_uid = ([], None) if is_single_column else build_ranked(monthly_scores)
-    all_time_entries, top_all_time_uid = build_ranked(all_time_scores)
+    monthly_entries, top_monthly_uids = ([], []) if is_single_column else build_ranked(monthly_scores)
+    all_time_entries, top_all_time_uids = build_ranked(all_time_scores)
 
-    # Award "Top of the Felt" persistently to verified #1 leaders on any board
-    awarded = False
-    for leader_uid in {u for u in (top_monthly_uid, top_all_time_uid) if u is not None}:
-        if _persist_achievement_unlock(leader_uid, "top_of_the_board", now):
-            awarded = True
-    if awarded:
-        db.session.commit()
+    # Award "Top of the Felt" persistently to verified #1 leaders (serialized against account deletion)
+    candidate_leaders = set(top_monthly_uids) | set(top_all_time_uids)
+    awarded_uids: set[int] = set()
+    if candidate_leaders:
+        with _stats_write_lock:
+            deleted_locked = _deleted_user_ids()
+            for leader_uid in candidate_leaders:
+                if leader_uid in deleted_locked:
+                    continue
+                if _persist_achievement_unlock(leader_uid, "top_of_the_board", now):
+                    awarded_uids.add(leader_uid)
+            if awarded_uids:
+                db.session.commit()
+
+    if category == "achievements" and awarded_uids and all_time_entries:
+        awarded_usernames = {
+            profiles[uid].username for uid in awarded_uids if uid in profiles
+        }
+        for entry in all_time_entries:
+            if entry["username"] in awarded_usernames and isinstance(entry.get("achievement_count"), int):
+                new_count = entry["achievement_count"] + 1
+                entry["achievement_count"] = new_count
+                entry["score_label"] = (
+                    f"{new_count:,} {'achievement' if new_count == 1 else 'achievements'}"
+                )
 
     return {
         "category": category,

@@ -780,7 +780,10 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             raise Rejected("Invalid practice answer payload.", code="INVALID_PAYLOAD", status=400)
         try:
             stats_data, newly_unlocked = record_practice_answer(
-                actor["user"].id, category, correct
+                actor["user"].id,
+                category,
+                correct,
+                email_verified=bool(actor["user"].email_verified),
             )
         except AccountDeletedError as err:
             raise Rejected(

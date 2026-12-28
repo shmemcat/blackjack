@@ -557,3 +557,227 @@ def test_top_of_the_board_persists_after_overtake_and_daily_bonus_excluded_from_
     }
     assert bob_ach["top_of_the_board"]["unlocked"] is True
     assert alice_ach_after["top_of_the_board"]["unlocked"] is True
+
+
+def test_bankroll_leaderboard_excludes_zero_balance_wallet_without_stale_fallback(app_ctx, accounts):
+    from blackjack_server.models import Wallet
+
+    app, _, _ = app_ctx
+    now = utcnow()
+    # Alice previously settled at $10,000, but her live wallet is now $0 (broke or all-in mid-hand).
+    db.session.merge(Wallet(actor_key="account:1", user_id=1, balance_cents=0, updated_at=now))
+    _seed_result(
+        room_code="ZERO01",
+        round_number=1,
+        shoe_id="zero-shoe-1",
+        user_id=1,
+        mode="solo",
+        completed_at=now,
+        round_won=True,
+        net_profit_cents=500000,
+        bankroll_after_cents=1000000,
+    )
+    # Bob has a live $5,500 wallet.
+    db.session.merge(Wallet(actor_key="account:2", user_id=2, balance_cents=550000, updated_at=now))
+    _seed_result(
+        room_code="ZERO02",
+        round_number=1,
+        shoe_id="zero-shoe-2",
+        user_id=2,
+        mode="solo",
+        completed_at=now,
+        round_won=True,
+        net_profit_cents=50000,
+        bankroll_after_cents=550000,
+    )
+    db.session.commit()
+
+    guest_client, _ = make_client(app, user_id=None)
+    lb = guest_client.get("/api/blackjack/leaderboard?category=bankroll").get_json()
+    assert [row["username"] for row in lb["all_time"]] == ["Bob"]
+
+
+def test_profit_milestone_does_not_regress_after_subsequent_losses(app_ctx):
+    app, _, _ = app_ctx
+    now = utcnow()
+    _seed_result(
+        room_code="PROF01",
+        round_number=1,
+        shoe_id="prof-shoe-1",
+        user_id=1,
+        mode="solo",
+        completed_at=now - timedelta(minutes=2),
+        round_won=True,
+        net_profit_cents=120000,
+        bankroll_after_cents=620000,
+    )
+    _seed_result(
+        room_code="PROF01",
+        round_number=2,
+        shoe_id="prof-shoe-1",
+        user_id=1,
+        mode="solo",
+        completed_at=now - timedelta(minutes=1),
+        round_won=False,
+        net_profit_cents=-40000,
+        bankroll_after_cents=580000,
+    )
+    db.session.commit()
+
+    alice_client, alice_headers = make_client(app, user_id=1)
+    stats = alice_client.get("/api/blackjack/stats", headers=alice_headers).get_json()["statistics"]
+    assert stats["allTime"]["netProfit"] == "+$800"
+    ach = {a["id"]: a for a in stats["achievements"]}
+    assert ach["profit_milestone"]["unlocked"] is True
+    assert ach["profit_milestone"]["tier"] == "bronze"
+    assert ach["profit_milestone"]["name"] == "In the Black"
+
+
+def test_unverified_practice_answer_and_settled_round_do_not_award_top_of_the_board(app_ctx, accounts):
+    from blackjack_server.statistics import record_settled_round
+
+    app, _, _ = app_ctx
+    accounts.add_user(6, "UnverifiedSolo", "cat", email_verified=False)
+    unv_client, unv_headers = make_client(app, user_id=6)
+
+    resp = unv_client.post(
+        "/api/blackjack/practice/answer",
+        json={"category": "hard", "correct": True},
+        headers=unv_headers,
+    )
+    assert resp.status_code == 200
+    assert resp.get_json()["newly_unlocked"] == []
+    assert db.session.get(AchievementUnlock, (6, "top_of_the_board")) is None
+
+    # Synthetic settled round for an unverified seat must also skip top_of_the_board
+    room_data = {
+        "code": "UNV100",
+        "mode": "solo",
+        "capacity": 1,
+        "phase": "settled",
+        "roundNumber": 1,
+        "shoeId": "unv-shoe-1",
+        "dealer": {"cards": [{"rank": "10", "suit": "spades"}, {"rank": "8", "suit": "hearts"}]},
+        "seats": [
+            {
+                "id": "seat-0",
+                "actorKey": "account:6",
+                "userId": 6,
+                "emailVerified": False,
+                "isBot": False,
+                "bankroll": 6000,
+                "utcOffsetMinutes": 0,
+                "hands": [
+                    {
+                        "wager": 500,
+                        "status": "won",
+                        "outcome": "win",
+                        "payout": 1000,
+                        "isSplit": False,
+                        "isDoubled": False,
+                        "cards": [{"rank": "K", "suit": "hearts"}, {"rank": "9", "suit": "clubs"}],
+                    }
+                ],
+                "strategyStats": {"roundDecisions": 1, "roundOptimal": 1, "roundBestStreak": 1},
+            }
+        ],
+    }
+    newly = record_settled_round(room_data)
+    db.session.commit()
+    assert not any(a["id"] == "top_of_the_board" for a in newly.get(6, []))
+    assert db.session.get(AchievementUnlock, (6, "top_of_the_board")) is None
+
+
+def test_leaderboard_top_unlock_respects_concurrent_deletion_and_updates_achievements_first_fetch(app_ctx, accounts):
+    from blackjack_server.models import Wallet
+    from blackjack_server.statistics import leaderboard_data
+
+    app, _, _ = app_ctx
+    now = utcnow()
+    # Both Alice (1) and Bob (2) tied for #1 on achievements (1 achievement each: geezer).
+    db.session.add(AchievementUnlock(user_id=1, achievement_id="geezer", earned_at=now))
+    db.session.add(AchievementUnlock(user_id=2, achievement_id="geezer", earned_at=now))
+    db.session.commit()
+
+    # First fetch of achievements board awards top_of_the_board to BOTH tied #1 leaders and reflects count=2 immediately
+    lb = leaderboard_data("achievements", accounts)
+    assert [(r["username"], r["achievement_count"], r["score_label"]) for r in lb["all_time"]] == [
+        ("Alice", 2, "2 achievements"),
+        ("Bob", 2, "2 achievements"),
+    ]
+    assert db.session.get(AchievementUnlock, (1, "top_of_the_board")) is not None
+    assert db.session.get(AchievementUnlock, (2, "top_of_the_board")) is not None
+
+    # Concurrent deletion between public_profiles() and locked unlock write must not resurrect AchievementUnlock
+    accounts.add_user(7, "RaceUser", "gem", email_verified=True)
+    db.session.merge(Wallet(actor_key="account:7", user_id=7, balance_cents=9990000, updated_at=now))
+    _seed_result(
+        room_code="RACE01",
+        round_number=1,
+        shoe_id="race-shoe-1",
+        user_id=7,
+        mode="solo",
+        completed_at=now,
+        round_won=True,
+        net_profit_cents=900000,
+        bankroll_after_cents=9990000,
+    )
+    db.session.commit()
+
+    orig_public_profiles = accounts.public_profiles
+
+    def deleting_profiles(uids):
+        profs = orig_public_profiles(uids)
+        # Simulate delete_user_data committing right after public_profiles() returned
+        if db.session.get(DeletedAccount, 7) is None:
+            db.session.add(DeletedAccount(user_id=7, request_id="r" * 32, deleted_at=now))
+            db.session.commit()
+        return profs
+
+    accounts.public_profiles = deleting_profiles
+    try:
+        leaderboard_data("bankroll", accounts)
+    finally:
+        accounts.public_profiles = orig_public_profiles
+
+    assert db.session.get(AchievementUnlock, (7, "top_of_the_board")) is None
+
+
+def test_daily_claim_persists_velvet_vip_milestone_permanently(app_ctx):
+    from blackjack_server.models import Wallet
+
+    app, _, _ = app_ctx
+    now = utcnow()
+    db.session.merge(Wallet(actor_key="account:1", user_id=1, balance_cents=950000, updated_at=now))
+    _seed_result(
+        room_code="VIP001",
+        round_number=1,
+        shoe_id="vip-shoe-1",
+        user_id=1,
+        mode="solo",
+        completed_at=now,
+        round_won=True,
+        net_profit_cents=450000,
+        bankroll_after_cents=950000,
+    )
+    db.session.commit()
+
+    alice_client, alice_headers = make_client(app, user_id=1)
+    resp = alice_client.post(
+        "/api/blackjack/wallet/daily",
+        json={"utcOffsetMinutes": 0},
+        headers=alice_headers,
+    )
+    assert resp.status_code == 200
+    assert resp.get_json()["wallet"]["balance"] == 10500
+    assert db.session.get(AchievementUnlock, (1, "velvet-vip")) is not None
+
+    # Even if bankroll later drops below $10,000, velvet-vip stays unlocked
+    w = db.session.get(Wallet, "account:1")
+    w.balance_cents = 500000
+    db.session.commit()
+    ach = {
+        a["id"]: a
+        for a in alice_client.get("/api/blackjack/stats", headers=alice_headers).get_json()["statistics"]["achievements"]
+    }
+    assert ach["velvet-vip"]["unlocked"] is True

@@ -28,7 +28,7 @@ from collections import OrderedDict
 from . import bots, engine, wallets
 from .game_limits import CreationLimiter, ensure_capacity
 from .models import DeletedAccount, Receipt, Room, db
-from .statistics import record_settled_round
+from .statistics import persist_bankroll_milestones, record_settled_round
 from .storage_cleanup import CLEANUP_INTERVAL_SECONDS, cleanup_closed_rooms, mark_closed
 from .time_utils import utcnow
 
@@ -589,6 +589,7 @@ class BlackjackRuntime:
                 row.updated_at = utcnow()
                 touched_rooms.append(updated)
 
+            persist_bankroll_milestones(actor["user"].id, new_balance)
             db.session.commit()
 
             wallet_view = wallets.serialize_wallet(
@@ -802,7 +803,7 @@ class BlackjackRuntime:
             card_back = "midnight-espresso"
             user_id = None
 
-        return engine.make_seat(
+        seat = engine.make_seat(
             seat_id=seat_id,
             actor_key=actor["key"],
             user_id=user_id,
@@ -814,6 +815,9 @@ class BlackjackRuntime:
             utc_offset_minutes=utc_offset,
             card_back=card_back,
         )
+        if user is not None:
+            seat["emailVerified"] = bool(user.email_verified)
+        return seat
 
     def _require_min_wallet_balance(self, actor: dict, *, utc_offset: int = 0) -> float:
         uid = actor["user"].id if actor.get("user") is not None else None
