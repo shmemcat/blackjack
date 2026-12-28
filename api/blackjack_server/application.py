@@ -190,6 +190,20 @@ def _parse_utc_offset() -> int:
     return val
 
 
+def _parse_time_zone(body: dict | None = None) -> str | None:
+    raw = request.headers.get("X-Blackjack-Timezone")
+    if not raw and isinstance(body, dict) and isinstance(body.get("timeZone"), str):
+        raw = body.get("timeZone")
+    if raw is None:
+        return None
+    cleaned = raw.strip()
+    if not cleaned:
+        return None
+    if len(cleaned) > 64:
+        raise Rejected("Use a valid timezone identifier.", code="INVALID_TIMEZONE", status=400)
+    return cleaned
+
+
 def create_app(config_override: dict | None = None, accounts_provider=None):
     app = Flask(__name__)
     override = dict(config_override or {})
@@ -472,7 +486,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             bucket.append(now)
             return True
 
-    def resolve_actor(*, transfer_lobbies: bool = False) -> dict:
+    def resolve_actor() -> dict:
         guest_key, _ = _ensure_game_session()
         provider = current_app.extensions.get("accounts")
         user = provider.cookie_user() if provider is not None else None
@@ -482,20 +496,11 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
                 code="ACCOUNT_DELETED",
                 status=401,
             )
-        actor = {
+        return {
             "key": f"account:{user.id}" if user is not None else guest_key,
             "guest_key": guest_key,
             "user": user,
         }
-        if user is None:
-            if "guest_lobbies_claimed" in session:
-                session.pop("guest_lobbies_claimed", None)
-        elif transfer_lobbies:
-            claimed = session.get("guest_lobbies_claimed")
-            if claimed != f"{user.id}:{guest_key}":
-                runtime.transfer_guest_lobbies(actor, guest_key)
-                session["guest_lobbies_claimed"] = f"{user.id}:{guest_key}"
-        return actor
 
     def require_csrf_and_origin() -> None:
         _check_http_rate()
@@ -523,7 +528,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             response.headers["Access-Control-Allow-Origin"] = origin
             response.headers["Access-Control-Allow-Credentials"] = "true"
             response.headers["Access-Control-Allow-Headers"] = (
-                "Content-Type, X-Blackjack-CSRF, X-Blackjack-UTC-Offset"
+                "Content-Type, X-Blackjack-CSRF, X-Blackjack-UTC-Offset, X-Blackjack-Timezone"
             )
             response.headers["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
             response.headers["Vary"] = "Origin"
@@ -600,9 +605,10 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     @app.route("/api/blackjack/session", methods=["GET"])
     def get_session():
         _, csrf = _ensure_game_session()
-        actor = resolve_actor(transfer_lobbies=True)
+        actor = resolve_actor()
         utc_offset = _parse_utc_offset()
-        wallet = runtime.get_wallet_view(actor, utc_offset=utc_offset)
+        time_zone = _parse_time_zone()
+        wallet = runtime.get_wallet_view(actor, utc_offset=utc_offset, time_zone=time_zone)
         user = actor["user"]
         return jsonify(
             {
@@ -627,7 +633,10 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def get_wallet():
         actor = resolve_actor()
         utc_offset = _parse_utc_offset()
-        return jsonify({"wallet": runtime.get_wallet_view(actor, utc_offset=utc_offset)})
+        time_zone = _parse_time_zone()
+        return jsonify(
+            {"wallet": runtime.get_wallet_view(actor, utc_offset=utc_offset, time_zone=time_zone)}
+        )
 
     @app.route("/api/blackjack/wallet/daily", methods=["POST"])
     def post_claim_daily():
@@ -635,9 +644,10 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         actor = resolve_actor()
         body = _json_object()
         utc_offset = _parse_utc_offset()
+        time_zone = _parse_time_zone(body)
         room_code = body.get("roomCode") if isinstance(body.get("roomCode"), str) else None
         wallet, room_view = runtime.claim_daily(
-            actor, utc_offset=utc_offset, room_code=room_code
+            actor, utc_offset=utc_offset, time_zone=time_zone, room_code=room_code
         )
         resp: dict = {"wallet": wallet}
         if room_view is not None:
@@ -646,13 +656,13 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
 
     @app.route("/api/blackjack/active", methods=["GET"])
     def get_active():
-        actor = resolve_actor(transfer_lobbies=True)
+        actor = resolve_actor()
         return jsonify({"rooms": runtime.active_rooms(actor)})
 
     @app.route("/api/blackjack/solo", methods=["POST"])
     def create_solo():
         require_csrf_and_origin()
-        actor = resolve_actor(transfer_lobbies=True)
+        actor = resolve_actor()
         body = _json_object()
         utc_offset = _parse_utc_offset()
         view = runtime.create_solo(
@@ -666,9 +676,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     @app.route("/api/blackjack/lobbies", methods=["POST"])
     def create_lobby():
         require_csrf_and_origin()
-        actor = resolve_actor(transfer_lobbies=True)
-        if actor["user"] is None and "guest_lobbies_claimed" in session:
-            session.pop("guest_lobbies_claimed", None)
+        actor = resolve_actor()
         body = _json_object()
         utc_offset = _parse_utc_offset()
         view = runtime.create_lobby(
@@ -682,9 +690,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     @app.route("/api/blackjack/lobbies/join", methods=["POST"])
     def join_lobby():
         require_csrf_and_origin()
-        actor = resolve_actor(transfer_lobbies=True)
-        if actor["user"] is None and "guest_lobbies_claimed" in session:
-            session.pop("guest_lobbies_claimed", None)
+        actor = resolve_actor()
         body = _json_object()
         code = body.get("code", "")
         if not isinstance(code, str):
@@ -700,7 +706,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
 
     @app.route("/api/blackjack/rooms/<code>", methods=["GET"])
     def get_room(code: str):
-        actor = resolve_actor(transfer_lobbies=True)
+        actor = resolve_actor()
         utc_offset = _parse_utc_offset() if "X-Blackjack-UTC-Offset" in request.headers else None
         return jsonify({"room": runtime.state(actor, code, utc_offset=utc_offset)})
 
@@ -830,11 +836,11 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def on_default_connect(_auth=None):
         return False
 
-    def _resolve_socket_actor(*, transfer_lobbies: bool = False) -> dict:
+    def _resolve_socket_actor() -> dict:
         provider = current_app.extensions.get("accounts")
         if provider is not None:
             provider.refresh()
-        actor = resolve_actor(transfer_lobbies=transfer_lobbies)
+        actor = resolve_actor()
         with rate_lock:
             expected_key = socket_actors.get(request.sid)
         if expected_key is not None and actor["key"] != expected_key:
@@ -900,7 +906,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         if not _check_socket_rate(request.sid):
             return {"error": "Rate limited", "code": "RATE_LIMITED"}
         try:
-            actor = _resolve_socket_actor(transfer_lobbies=True)
+            actor = _resolve_socket_actor()
         except AccountsUnavailable:
             _drop_current_socket()
             return {"error": "Account service unavailable", "code": "ACCOUNTS_UNAVAILABLE"}

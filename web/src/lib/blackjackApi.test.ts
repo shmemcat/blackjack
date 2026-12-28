@@ -7,9 +7,12 @@ vi.mock("socket.io-client", () => ({
 
 import {
   BlackjackApiError,
+  bjGet,
   bjPost,
+  claimDailyBonus,
   connectBlackjackSocket,
   fetchRoomState,
+  fetchWallet,
   invalidateBlackjackSession,
   socketCredentials,
 } from "./blackjackApi";
@@ -129,5 +132,63 @@ describe("blackjackApi", () => {
       csrf: "sock-2",
     });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("throws BlackjackApiError on non-JSON or malformed 200 OK payloads", async () => {
+    const fetchMock = vi
+      .fn()
+      // 1. bjGet receives non-JSON HTML body -> response.json() rejects -> null
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => {
+          throw new SyntaxError("Unexpected token <");
+        },
+      })
+      // 2. fetchWallet receives 200 OK JSON without valid wallet object
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ wallet: null }),
+      })
+      // 3. fetchRoomState receives 200 OK JSON without valid room object
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ room: { code: "NOSEATS" } }),
+      })
+      // 4. claimDailyBonus: session CSRF + non-JSON 200 OK body
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ csrf_token: "tok-html", accounts_enabled: true }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => null,
+      });
+
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(bjGet("/wallet")).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+      status: 200,
+    } satisfies Partial<BlackjackApiError>);
+
+    await expect(fetchWallet()).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+      status: 200,
+    } satisfies Partial<BlackjackApiError>);
+
+    await expect(fetchRoomState("NOSEAT")).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+      status: 200,
+    } satisfies Partial<BlackjackApiError>);
+
+    await expect(claimDailyBonus()).rejects.toMatchObject({
+      code: "INVALID_RESPONSE",
+      status: 200,
+    } satisfies Partial<BlackjackApiError>);
   });
 });

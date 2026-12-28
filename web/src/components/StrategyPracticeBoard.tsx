@@ -279,6 +279,13 @@ export function StrategyPracticeBoard() {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const key = e.key.toLowerCase();
+      if (
+        (key === "enter" || key === " ") &&
+        typeof target?.closest === "function" &&
+        target.closest("button, a, [role='button'], [role='menuitem'], summary")
+      ) {
+        return;
+      }
       if (!feedback) {
         if (key === "h") {
           e.preventDefault();

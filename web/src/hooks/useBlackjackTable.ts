@@ -56,6 +56,34 @@ export function cancelPendingUnmountLeavesForTests(): void {
   pendingUnmountLeaves.clear();
 }
 
+function terminalRoomErrorMessage(
+  code?: string,
+  reason?: string,
+  fallback?: string,
+): string | null {
+  if (
+    code !== "NOT_SEATED" &&
+    code !== "ACCOUNT_DELETED" &&
+    code !== "ROOM_CLOSED" &&
+    code !== "NOT_FOUND"
+  ) {
+    return null;
+  }
+  if (code === "ACCOUNT_DELETED" || reason === "account_deleted") {
+    return "This account has been deleted.";
+  }
+  if (code === "ROOM_CLOSED" || reason === "room_closed") {
+    return "This table has closed.";
+  }
+  if (code === "NOT_FOUND") {
+    return fallback || "This table has closed.";
+  }
+  if (reason === "removed_by_host") {
+    return "The host removed you from this table.";
+  }
+  return fallback || "You are no longer seated at this table.";
+}
+
 function getFlightsFromEvent(
   evt: TableEvent | null,
   mySeatId: string,
@@ -261,6 +289,8 @@ export function useBlackjackTable({
   const holeFlipTimerRef = useRef<number | null>(null);
   const peerActionTimerRef = useRef<number | null>(null);
   const selfActionTimerRef = useRef<number | null>(null);
+  const shuffleSoundTimerRef = useRef<number | null>(null);
+  const shuffleEndTimerRef = useRef<number | null>(null);
   const completedFlightIdsRef = useRef<Set<string>>(new Set());
 
   const [state, setState] = useState<TableState>(() =>
@@ -289,6 +319,12 @@ export function useBlackjackTable({
 
   const applyServerView = useCallback(
     (view: ServerRoomView) => {
+      if (
+        stateRef.current.roomCode === view.code &&
+        stateRef.current.revision > view.revision
+      ) {
+        return;
+      }
       activeCodeRef.current = view.code;
       loadedRoomRef.current = true;
       setActiveCode(view.code);
@@ -301,12 +337,7 @@ export function useBlackjackTable({
         setWalletFromServer(view.wallet);
       }
       const nextState = serverViewToTableState(view);
-      if (
-        stateRef.current.roomCode !== view.code ||
-        stateRef.current.revision <= view.revision
-      ) {
-        stateRef.current = nextState;
-      }
+      stateRef.current = nextState;
       setState((prev) => {
         if (prev.roomCode === view.code && prev.revision > view.revision) {
           return prev;
@@ -332,6 +363,12 @@ export function useBlackjackTable({
       }
       if (selfActionTimerRef.current !== null) {
         window.clearTimeout(selfActionTimerRef.current);
+      }
+      if (shuffleSoundTimerRef.current !== null) {
+        window.clearTimeout(shuffleSoundTimerRef.current);
+      }
+      if (shuffleEndTimerRef.current !== null) {
+        window.clearTimeout(shuffleEndTimerRef.current);
       }
     };
   }, []);
@@ -374,7 +411,7 @@ export function useBlackjackTable({
     let active = true;
     const requestedCode = serverRoom?.code ?? roomCode;
 
-    if (serverRoom) {
+    if (serverRoom && retryCount === 0) {
       applyServerView(serverRoom);
       return;
     }
@@ -435,21 +472,19 @@ export function useBlackjackTable({
         if (alive && !removed) applyServerView(fresh);
       } catch (err) {
         if (!alive || removed) return;
-        if (
-          err instanceof BlackjackApiError &&
-          (err.code === "NOT_SEATED" || err.code === "ACCOUNT_DELETED")
-        ) {
-          removed = true;
-          socketLive = false;
-          socket.disconnect();
-          setLoadError(
-            err.code === "ACCOUNT_DELETED" || err.reason === "account_deleted"
-              ? "This account has been deleted."
-              : err.reason === "removed_by_host"
-                ? "The host removed you from this table."
-                : err.message || "You are no longer seated at this table.",
+        if (err instanceof BlackjackApiError) {
+          const terminalMsg = terminalRoomErrorMessage(
+            err.code,
+            err.reason,
+            err.message,
           );
-          void refreshWallet();
+          if (terminalMsg) {
+            removed = true;
+            socketLive = false;
+            socket.disconnect();
+            setLoadError(terminalMsg);
+            void refreshWallet();
+          }
         }
       } finally {
         pollingInFlight = false;
@@ -483,23 +518,21 @@ export function useBlackjackTable({
           if (ack?.room) {
             socketLive = true;
             applyServerView(ack.room);
-          } else if (
-            ack?.code === "NOT_SEATED" ||
-            ack?.code === "ACCOUNT_DELETED"
-          ) {
-            removed = true;
-            socketLive = false;
-            socket.disconnect();
-            setLoadError(
-              ack.code === "ACCOUNT_DELETED" || ack.reason === "account_deleted"
-                ? "This account has been deleted."
-                : ack.reason === "removed_by_host"
-                  ? "The host removed you from this table."
-                  : ack.error || "You are no longer seated at this table.",
-            );
-            void refreshWallet();
           } else {
-            socketLive = false;
+            const terminalMsg = terminalRoomErrorMessage(
+              ack?.code,
+              ack?.reason,
+              ack?.error,
+            );
+            if (terminalMsg) {
+              removed = true;
+              socketLive = false;
+              socket.disconnect();
+              setLoadError(terminalMsg);
+              void refreshWallet();
+            } else {
+              socketLive = false;
+            }
           }
         },
       );
@@ -604,7 +637,7 @@ export function useBlackjackTable({
       socket.removeAllListeners();
       socket.disconnect();
     };
-  }, [activeCode, applyServerView, pushToast, refreshWallet]);
+  }, [activeCode, retryCount, applyServerView, pushToast, refreshWallet]);
 
   // Authoritative server command sender with automatic 409 STALE_STATE reconciliation
   const sendCommand = useCallback(
@@ -697,15 +730,26 @@ export function useBlackjackTable({
     if (evt.kind === "stand") return;
 
     if (evt.kind === "shuffle") {
+      if (shuffleSoundTimerRef.current !== null) {
+        window.clearTimeout(shuffleSoundTimerRef.current);
+        shuffleSoundTimerRef.current = null;
+      }
+      if (shuffleEndTimerRef.current !== null) {
+        window.clearTimeout(shuffleEndTimerRef.current);
+        shuffleEndTimerRef.current = null;
+      }
       if (reducedMotion) {
         playTableSound("shuffle", sfxVolume, sfxMuted);
       } else {
         setShuffling(true);
-        window.setTimeout(
-          () => playTableSound("shuffle", sfxVolume, sfxMuted),
-          150,
-        );
-        window.setTimeout(() => setShuffling(false), 1520);
+        shuffleSoundTimerRef.current = window.setTimeout(() => {
+          shuffleSoundTimerRef.current = null;
+          playTableSound("shuffle", sfxVolume, sfxMuted);
+        }, 150);
+        shuffleEndTimerRef.current = window.setTimeout(() => {
+          shuffleEndTimerRef.current = null;
+          setShuffling(false);
+        }, 1520);
       }
       return;
     }
@@ -833,7 +877,7 @@ export function useBlackjackTable({
   const pendingPeerActionCue = getPeerActionCueFromEvent(
     unseenLastEvent,
     mySeatId,
-    state.mode,
+    state.seats.length > 1 ? "online" : state.mode,
   );
   const activePeerActionCue =
     state.phase === "player_turn" ||

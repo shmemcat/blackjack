@@ -46,7 +46,7 @@ def cleanup_closed_rooms(runtime, now: float | None = None, *, limit: int = BATC
 
     rows = (
         Room.query.filter(
-            (Room.status == "closed") | (Room.status == "lobby"),
+            Room.status.in_(("closed", "lobby", "playing")),
             Room.payload["_storage_pruned"].as_boolean().is_not(True),
         )
         .order_by(Room.updated_at.asc())
@@ -60,15 +60,33 @@ def cleanup_closed_rooms(runtime, now: float | None = None, *, limit: int = BATC
         if data.get("_storage_pruned"):
             continue
 
-        if row.status == "lobby" and not data.get("closed"):
+        if row.status in ("lobby", "playing") and not data.get("closed"):
             if row.code in connected_codes:
                 continue
             seats = [s for s in data.get("seats", []) if not s.get("isBot") and not s.get("left")]
-            last_seen = max((s.get("lastSeen", data.get("createdAt", 0)) for s in seats), default=0)
-            if ts - last_seen < LOBBY_ABANDON_SECONDS:
+            last_seen = max(
+                (float(s.get("lastSeen") or 0.0) for s in seats),
+                default=0.0,
+            )
+            last_activity = max(
+                last_seen,
+                float(data.get("createdAt") or 0.0),
+                float(data.get("roundStartedAt") or 0.0),
+            )
+            if ts - last_activity < LOBBY_ABANDON_SECONDS:
                 continue
             updated = copy.deepcopy(data)
+            if row.status == "playing" and updated.get("phase") in (
+                "dealing",
+                "insurance",
+                "player_turn",
+                "dealer_turn",
+            ):
+                updated = runtime._force_settle_round(updated)
             mark_closed(updated, "empty", now=ts)
+            updated["revision"] = int(updated.get("revision", 0)) + 1
+            for dep_key in [k for k in runtime.seat_departures if k[0] == row.code]:
+                runtime.seat_departures.pop(dep_key, None)
             row.status = "closed"
             row.payload = updated
             row.updated_at = utcnow()

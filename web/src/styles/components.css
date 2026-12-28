@@ -501,97 +501,6 @@
 }
 
 /* ==========================================================================
-   In-Progress Games Grid
-   ========================================================================== */
-.in-progress-section {
-  width: 100%;
-  max-width: 760px;
-  margin: 34px auto 4px;
-}
-
-.in-progress-section > h2 {
-  text-align: center;
-  margin-bottom: 18px;
-  font-size: 19px;
-  letter-spacing: 0.18em;
-  text-indent: 0.18em;
-}
-
-.in-progress-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px;
-}
-
-.in-progress-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 20px 22px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface);
-  color: var(--text);
-}
-
-.in-progress-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-
-.in-progress-top svg {
-  width: 16px;
-  height: 16px;
-  color: var(--primary);
-  flex-shrink: 0;
-}
-
-.in-progress-card h3 {
-  font-size: 19px;
-  letter-spacing: 0.08em;
-}
-
-.in-progress-progress {
-  font-size: 14px;
-  color: var(--muted);
-  flex: 1;
-}
-
-.in-progress-status {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-}
-
-.in-progress-confirm {
-  padding-top: 10px;
-  border-top: 1px solid var(--line);
-  font-size: 13px;
-  color: var(--muted);
-}
-
-.in-progress-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: center;
-  gap: 10px;
-  margin-top: 6px;
-}
-
-.in-progress-actions .btn {
-  width: 100%;
-  min-width: 0;
-}
-
-/* ==========================================================================
    Modal Backdrop & Dialog Card
    ========================================================================== */
 .modal-backdrop {
@@ -1036,10 +945,6 @@
 
   .play-choice {
     padding: 26px 22px 22px;
-  }
-
-  .in-progress-grid {
-    grid-template-columns: 1fr;
   }
 
   .setup-radio-choices {

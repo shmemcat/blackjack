@@ -42,11 +42,8 @@ import {
   recordPracticeAnswer,
 } from "../src/game/practice";
 import {
-  createLobbyRoom,
-  joinOrSyncLobbySeat,
-  loadLobby,
-  startLobbyRoom,
-  transferGuestLobbies,
+  readStoredGuestName,
+  writeStoredGuestName,
 } from "../src/lib/lobbyStore";
 import {
   HARD_STRATEGY,
@@ -840,8 +837,8 @@ describe("Strategy Practice Drill Engine & Streak Bar", () => {
   });
 });
 
-describe("Online Lobby & Guest-to-Account Seat Continuity", () => {
-  it("upgrades a guest lobby seat in-place on sign-in without creating a duplicate seat", () => {
+describe("Guest Nickname Persistence", () => {
+  it("stores, trims, and truncates stored guest nicknames in localStorage", () => {
     const store = new Map<string, string>();
     (globalThis as unknown as { localStorage: Storage }).localStorage = {
       getItem: (k: string) => store.get(k) ?? null,
@@ -858,44 +855,11 @@ describe("Online Lobby & Guest-to-Account Seat Continuity", () => {
       },
     };
 
-    const created = createLobbyRoom({
-      code: "TEST21",
-      capacity: 4,
-      bankroll: 1000,
-      user: null,
-      guestName: "TempGuest",
-    });
-    assert.equal(created.seats.length, 1);
-    assert.equal(created.seats[0].name, "TempGuest");
-
-    const demoUser = {
-      id: "demo-emily",
-      name: "shmemcat",
-      email: "emily@cards.shmem.dev",
-      emailVerified: true,
-      profileIcon: "cat",
-      memberSince: "2026",
-    };
-
-    // Guest signs in -> transfers their lobby seat in-place
-    transferGuestLobbies(demoUser);
-    const afterTransfer = loadLobby("TEST21")!;
-    assert.equal(afterTransfer.seats.length, 1);
-    assert.equal(afterTransfer.seats[0].name, "shmemcat");
-    assert.equal(afterTransfer.seats[0].actorKey, "account:demo-emily");
-    assert.equal(afterTransfer.hostActorKey, "account:demo-emily");
-
-    // Returning to the lobby while signed in reuses the same single seat
-    const rejoined = joinOrSyncLobbySeat(afterTransfer, demoUser);
-    assert.equal(rejoined.lobby.seats.length, 1);
-    assert.equal(rejoined.seatIndex, 0);
-
-    // Starting with fillBots fills remaining 3 seats with bots to capacity 4
-    const started = startLobbyRoom(rejoined.lobby, true);
-    assert.equal(started.stage, "started");
-    assert.equal(started.seats.length, 4);
-    assert.equal(started.seats[0].isBot, false);
-    assert.equal(started.seats.slice(1).every((s) => s.isBot), true);
+    assert.equal(readStoredGuestName(), "");
+    writeStoredGuestName("  VelvetGuest  ");
+    assert.equal(readStoredGuestName(), "VelvetGuest");
+    writeStoredGuestName("ABCDEFGHIJKLMNOPQRSTUVWXYZ123456");
+    assert.equal(readStoredGuestName(), "ABCDEFGHIJKLMNOPQRSTUVWX");
   });
 });
 

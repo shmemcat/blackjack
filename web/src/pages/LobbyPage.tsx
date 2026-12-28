@@ -21,7 +21,7 @@ export function LobbyPage() {
   const upperCode = code.toUpperCase();
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, setWalletFromServer } = useApp();
+  const { user, authLoading, setWalletFromServer } = useApp();
 
   const navState =
     (location.state as { room?: ServerRoomView; guestName?: string } | null) ??
@@ -39,6 +39,7 @@ export function LobbyPage() {
       });
       return;
     }
+    if (authLoading) return;
 
     let active = true;
     setError("");
@@ -73,7 +74,7 @@ export function LobbyPage() {
     return () => {
       active = false;
     };
-  }, [upperCode, user, navState, navigate, retryCount, setWalletFromServer]);
+  }, [upperCode, user, authLoading, navState, navigate, retryCount, setWalletFromServer]);
 
   if (error) {
     return (

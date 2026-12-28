@@ -1,7 +1,7 @@
 """Explicit schema management for the independent Blackjack service.
 
 Matches Golf & Hand & Foot:
-- Dedicated `blackjack_schema_version` table tracking revision (`blackjack_001`).
+- Dedicated `blackjack_schema_version` table tracking revision (`blackjack_002`).
 - Runtime containers set `BLACKJACK_AUTO_CREATE_SCHEMA=0` and never run DDL.
 - CLI: `python -m blackjack_server.schema upgrade` and `python -m blackjack_server.schema check`.
 """
@@ -9,7 +9,7 @@ Matches Golf & Hand & Foot:
 import argparse
 import sys
 
-from sqlalchemy import Column, MetaData, String, Table, inspect, select
+from sqlalchemy import Column, MetaData, String, Table, inspect, select, text
 
 from .models import db
 
@@ -45,6 +45,15 @@ def upgrade_schema(engine=None) -> str:
 
     db.metadata.create_all(bind=bind)
     _schema_metadata.create_all(bind=bind)
+
+    inspector = inspect(bind)
+    if inspector.has_table("blackjack_wallets"):
+        wallet_cols = {col["name"] for col in inspector.get_columns("blackjack_wallets")}
+        if "last_daily_claim_offset" not in wallet_cols:
+            with bind.begin() as conn:
+                conn.execute(
+                    text("ALTER TABLE blackjack_wallets ADD COLUMN last_daily_claim_offset INTEGER")
+                )
 
     with bind.begin() as conn:
         existing = conn.execute(select(_version_table.c.version_num)).scalars().all()

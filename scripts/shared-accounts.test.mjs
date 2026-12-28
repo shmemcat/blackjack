@@ -75,6 +75,9 @@ test(
       const bj = stack.webBase("blackjack");
       const guestSession = await call(bj, "/api/blackjack/session");
       assert.equal(guestSession.user, null);
+      assert.equal(guestSession.wallet.balance, 1000);
+      assert.equal(guestSession.wallet.isGuest, true);
+      assert.equal(guestSession.wallet.dailyAvailable, false);
       const gameCookieName = [...cookies.keys()].find(
         (name) =>
           name === "blackjack_session" || name.startsWith("blackjack_session_"),
@@ -87,8 +90,6 @@ test(
         bj,
         "/api/blackjack/lobbies",
         {
-          capacity: 4,
-          bankroll: 1000,
           guestName: "Guest host",
           requestId: randomUUID(),
         },
@@ -96,6 +97,7 @@ test(
         201,
       );
       const guestLobby = guestLobbyResp.room;
+      assert.equal(guestLobby.seats[0].bankroll, 1000);
       const username = "bj_" + randomBytes(5).toString("hex");
       const password = "isolated-blackjack-password-123";
       const email = username + "@example.test";
@@ -143,31 +145,45 @@ test(
       assert.ok((await call(gateway, "/api/stats")).stats);
       await call(gateway, "/api/account/euchre/multiplayer-results");
 
-      // Session sync transfers the waiting guest lobby to the signed-in account.
+      // Guest seats & temporary stacks remain strictly isolated from signed-in accounts.
       const session = await call(bj, "/api/blackjack/session");
       assert.equal(String(session.user.id), String(login.user.id));
+      assert.equal(session.wallet.balance, 5000);
+      assert.equal(session.wallet.isGuest, false);
+      assert.equal(session.wallet.dailyAvailable, true);
       const gameHeaders = { "X-Blackjack-CSRF": session.csrf_token };
-      const transferred = (
+      const guestTableView = (
         await call(bj, `/api/blackjack/rooms/${guestLobby.code}`)
       ).room;
-      assert.equal(transferred.seats.length, 1);
-      assert.equal(transferred.seats[0].displayName, username);
-      assert.equal(transferred.seats[0].iconKey, "cat");
-      assert.equal(transferred.seats[0].cardBack, "velvet-martini");
-      assert.equal(transferred.isHost, true);
+      assert.equal(guestTableView.seats.length, 1);
+      assert.equal(guestTableView.seats[0].displayName, "Guest host");
+      assert.equal(guestTableView.seats[0].bankroll, 1000);
+      assert.equal(guestTableView.isHost, false);
+      assert.equal(guestTableView.spectating, true);
+
+      // Daily $1,000 credits the signed-in wallet without touching the guest seat.
+      const dailyResp = await call(
+        bj,
+        "/api/blackjack/wallet/daily",
+        {},
+        gameHeaders,
+      );
+      assert.equal(dailyResp.wallet.balance, 6000);
+      assert.equal(dailyResp.wallet.dailyAvailable, false);
 
       // Solo table belongs strictly to the account and survives losing the game cookie.
       const solo = (
         await call(
           bj,
           "/api/blackjack/solo",
-          { bankroll: 1000, requestId: randomUUID() },
+          { requestId: randomUUID() },
           gameHeaders,
           201,
         )
       ).room;
       assert.equal(solo.seats[0].displayName, username);
       assert.equal(solo.seats[0].cardBack, "velvet-martini");
+      assert.equal(solo.seats[0].bankroll, 6000);
 
       const originalGameCookie = cookies.get(gameCookieName);
       cookies.delete(gameCookieName);

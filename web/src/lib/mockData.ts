@@ -31,42 +31,6 @@ export interface PlayingCardData {
   faceDown?: boolean;
 }
 
-export interface SavedGame {
-  id: string;
-  title: string;
-  mode: string;
-  progress: string;
-  status: string;
-  multiplayer: boolean;
-  route: string;
-  concedeMessage?: string;
-}
-
-export const SAMPLE_IN_PROGRESS_GAMES: readonly SavedGame[] = [
-  {
-    id: "solo-classic-01",
-    title: "Solo Shoe",
-    mode: "6-Deck · H17 · 3:2",
-    progress: "Hand 14 · Bankroll $1,425 (+$425)",
-    status: "Betting next hand · 68% shoe remaining",
-    multiplayer: false,
-    route: "/table?scenario=playing",
-    concedeMessage:
-      "Leave this solo shoe? Your completed hands are already recorded.",
-  },
-  {
-    id: "room-ve21",
-    title: "Velvet Salon · VE21",
-    mode: "Multiplayer · 6/6 Players",
-    progress: "Round 6 of 12 · Your stack $1,180",
-    status: "Your turn on Hand 1 (11 vs Dealer 6)",
-    multiplayer: true,
-    route: "/room/VE21",
-    concedeMessage:
-      "Concede your seat at table VE21? Other seated players will finish the shoe.",
-  },
-];
-
 export type LeaderboardCategory =
   | "Solo Classic"
   | "High Roller"

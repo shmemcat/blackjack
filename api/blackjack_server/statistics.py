@@ -12,8 +12,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime
+import threading
 
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 
 from .achievements import (
     CLIENT_UNLOCKABLE_ACHIEVEMENTS,
@@ -51,6 +53,7 @@ LEADERBOARD_CATEGORIES = (
 )
 
 LEADERBOARD_LIMIT = 10
+_stats_write_lock = threading.RLock()
 
 
 def _deleted_user_ids() -> set[int]:
@@ -343,72 +346,83 @@ def record_practice_answer(
     """Record a Strategy Practice drill answer for a signed-in user."""
     if category not in ("hard", "soft", "pairs"):
         raise ValueError("Invalid practice category")
-    if user_id in _deleted_user_ids():
-        raise ValueError("Account deleted")
 
-    now = utcnow()
-    month_key = utc_month_key(now)
-    row = db.session.get(PracticeStats, user_id)
-    if row is None:
-        row = PracticeStats(user_id=user_id, updated_at=now)
-        db.session.add(row)
+    with _stats_write_lock:
+        for attempt in range(3):
+            if user_id in _deleted_user_ids():
+                raise ValueError("Account deleted")
 
-    prior_unlocks = {
-        u.achievement_id
-        for u in AchievementUnlock.query.filter_by(user_id=user_id).all()
-    }
+            now = utcnow()
+            month_key = utc_month_key(now)
+            row = db.session.get(PracticeStats, user_id)
+            if row is None:
+                row = PracticeStats(user_id=user_id, updated_at=now)
+                db.session.add(row)
 
-    row.total_answered = (row.total_answered or 0) + 1
-    if correct:
-        row.total_correct = (row.total_correct or 0) + 1
-        row.current_streak = (row.current_streak or 0) + 1
-    else:
-        row.current_streak = 0
-
-    row.best_streak = max(row.best_streak or 0, row.current_streak)
-    if row.best_streak_month != month_key:
-        row.best_streak_month = month_key
-        row.monthly_best_streak = row.current_streak
-    else:
-        row.monthly_best_streak = max(row.monthly_best_streak or 0, row.current_streak)
-
-    if category == "hard":
-        row.hard_answered = (row.hard_answered or 0) + 1
-        if correct:
-            row.hard_correct = (row.hard_correct or 0) + 1
-    elif category == "soft":
-        row.soft_answered = (row.soft_answered or 0) + 1
-        if correct:
-            row.soft_correct = (row.soft_correct or 0) + 1
-    else:
-        row.pairs_answered = (row.pairs_answered or 0) + 1
-        if correct:
-            row.pairs_correct = (row.pairs_correct or 0) + 1
-
-    row.updated_at = now
-    db.session.flush()
-
-    newly_unlocked: list[dict] = []
-    if row.best_streak >= 10 and "practice_streak" not in prior_unlocks:
-        db.session.add(
-            AchievementUnlock(
-                user_id=user_id,
-                achievement_id="practice_streak",
-                earned_at=now,
-            )
-        )
-        newly_unlocked.append(
-            {
-                "id": "practice_streak",
-                "name": "Sharp Study",
-                "description": "Reach a Strategy Practice streak of 10 in a row.",
-                "icon": "graduation-cap",
-                "tier": "bronze",
+            prior_unlocks = {
+                u.achievement_id
+                for u in AchievementUnlock.query.filter_by(user_id=user_id).all()
             }
-        )
 
-    db.session.commit()
-    return serialize_practice_stats(row), newly_unlocked
+            row.total_answered = (row.total_answered or 0) + 1
+            if correct:
+                row.total_correct = (row.total_correct or 0) + 1
+                row.current_streak = (row.current_streak or 0) + 1
+            else:
+                row.current_streak = 0
+
+            row.best_streak = max(row.best_streak or 0, row.current_streak)
+            if row.best_streak_month != month_key:
+                row.best_streak_month = month_key
+                row.monthly_best_streak = row.current_streak
+            else:
+                row.monthly_best_streak = max(row.monthly_best_streak or 0, row.current_streak)
+
+            if category == "hard":
+                row.hard_answered = (row.hard_answered or 0) + 1
+                if correct:
+                    row.hard_correct = (row.hard_correct or 0) + 1
+            elif category == "soft":
+                row.soft_answered = (row.soft_answered or 0) + 1
+                if correct:
+                    row.soft_correct = (row.soft_correct or 0) + 1
+            else:
+                row.pairs_answered = (row.pairs_answered or 0) + 1
+                if correct:
+                    row.pairs_correct = (row.pairs_correct or 0) + 1
+
+            row.updated_at = now
+            newly_unlocked: list[dict] = []
+            try:
+                db.session.flush()
+                if (
+                    row.best_streak >= 10
+                    and "practice_streak" not in prior_unlocks
+                    and db.session.get(AchievementUnlock, (user_id, "practice_streak")) is None
+                ):
+                    db.session.add(
+                        AchievementUnlock(
+                            user_id=user_id,
+                            achievement_id="practice_streak",
+                            earned_at=now,
+                        )
+                    )
+                    newly_unlocked.append(
+                        {
+                            "id": "practice_streak",
+                            "name": "Sharp Study",
+                            "description": "Reach a Strategy Practice streak of 10 in a row.",
+                            "icon": "graduation-cap",
+                            "tier": "bronze",
+                        }
+                    )
+                db.session.commit()
+                return serialize_practice_stats(row), newly_unlocked
+            except IntegrityError:
+                db.session.rollback()
+                if attempt == 2:
+                    raise
+    raise RuntimeError("Failed to record practice answer")
 
 
 def unlock_client_achievement(user_id: int, achievement_id: str) -> list[str]:
@@ -417,21 +431,25 @@ def unlock_client_achievement(user_id: int, achievement_id: str) -> list[str]:
     if user_id in _deleted_user_ids():
         raise ValueError("Account deleted")
 
-    existing = db.session.get(AchievementUnlock, (user_id, achievement_id))
-    if existing is None:
-        db.session.add(
-            AchievementUnlock(
-                user_id=user_id,
-                achievement_id=achievement_id,
-                earned_at=utcnow(),
-            )
-        )
-        db.session.commit()
+    with _stats_write_lock:
+        existing = db.session.get(AchievementUnlock, (user_id, achievement_id))
+        if existing is None:
+            try:
+                db.session.add(
+                    AchievementUnlock(
+                        user_id=user_id,
+                        achievement_id=achievement_id,
+                        earned_at=utcnow(),
+                    )
+                )
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
 
-    return sorted(
-        u.achievement_id
-        for u in AchievementUnlock.query.filter_by(user_id=user_id).all()
-    )
+        return sorted(
+            u.achievement_id
+            for u in AchievementUnlock.query.filter_by(user_id=user_id).all()
+        )
 
 
 def serialize_practice_stats(row: PracticeStats | None) -> dict:

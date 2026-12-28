@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router-dom";
 import { Button, ButtonLink } from "../components/Buttons";
 import { LoginWarning } from "../components/LoginWarning";
@@ -52,7 +52,11 @@ const BOT_COUNT_OPTIONS = [1, 2, 3, 4, 5] as const;
 
 export function CreateGame() {
   const navigate = useNavigate();
-  const { user, wallet, claimDaily, setWalletFromServer } = useApp();
+  const { user, wallet, claimDaily, refreshWallet, setWalletFromServer } = useApp();
+
+  useEffect(() => {
+    void refreshWallet();
+  }, [refreshWallet]);
 
   const [gameType, setGameType] = useState<CreateGameType>("solo");
   const [botCount, setBotCount] = useState<number>(readStoredBotCount);

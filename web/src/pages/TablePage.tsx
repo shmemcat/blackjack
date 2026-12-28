@@ -55,11 +55,18 @@ import { useTwentyOneCelebration } from "../hooks/useTwentyOneCelebration";
 import { normalizeCardBack, type CardBackId } from "../lib/cardBacks";
 import { computeAdaptiveOverlapPx } from "../lib/cardFanLayout";
 import type { ServerRoomView } from "../lib/blackjackApi";
+import { readStoredGuestName } from "../lib/lobbyStore";
 import type { CreateTableRouteState, TableMode } from "./CreateGame";
 import "../styles/table.css";
 
 type QuadrantPopover = "strategy" | "menu";
-type TableOverlay = QuadrantPopover | "past-bets" | "rules" | null;
+type TableOverlay =
+  | QuadrantPopover
+  | "past-bets"
+  | "rules"
+  | "leave-confirm"
+  | null;
+type PendingLeaveTarget = "play" | "options" | "rules";
 
 export interface PlayerSeatBadgeProps {
   name: string;
@@ -795,11 +802,52 @@ function LiveTableBoard({
   const walletBalance = wallet?.balance ?? mySeat?.bankroll ?? 0;
   const canClaimDailyHere = Boolean(user && wallet?.dailyAvailable);
   const [dailyBusy, setDailyBusy] = useState(false);
+  const [pendingLeaveTarget, setPendingLeaveTarget] =
+    useState<PendingLeaveTarget | null>(null);
+
+  const hasActiveHand =
+    !isSpectating &&
+    !table.loadError &&
+    (state.phase === "dealing" ||
+      state.phase === "insurance" ||
+      state.phase === "player_turn" ||
+      state.phase === "dealer_turn") &&
+    mySeat.hands.length > 0;
 
   const handleLeaveToPlay = () => {
     void leaveTable().finally(() => {
       navigate("/play");
     });
+  };
+
+  const requestLeaveTo = (target: PendingLeaveTarget) => {
+    if (hasActiveHand) {
+      setPendingLeaveTarget(target);
+      setActiveOverlay("leave-confirm");
+      return;
+    }
+    setActiveOverlay(null);
+    if (target === "play") {
+      handleLeaveToPlay();
+    } else {
+      navigate(target === "options" ? "/options" : "/rules");
+    }
+  };
+
+  const confirmLeaveTarget = () => {
+    const target = pendingLeaveTarget ?? "play";
+    setPendingLeaveTarget(null);
+    setActiveOverlay(null);
+    const destination =
+      target === "options" ? "/options" : target === "rules" ? "/rules" : "/play";
+    void leaveTable().finally(() => {
+      navigate(destination);
+    });
+  };
+
+  const cancelLeaveConfirm = () => {
+    setPendingLeaveTarget(null);
+    setActiveOverlay(null);
   };
 
   const handleLeaveToSignIn = () => {
@@ -941,6 +989,9 @@ function LiveTableBoard({
           closePopover(true);
         } else if (activeOverlay === "past-bets") {
           closePastBetsModal(true);
+        } else if (activeOverlay === "leave-confirm") {
+          setPendingLeaveTarget(null);
+          setActiveOverlay(null);
         } else {
           setActiveOverlay(null);
         }
@@ -965,6 +1016,14 @@ function LiveTableBoard({
     };
   }, [activeOverlay]);
 
+  const isWaitingForNextRound =
+    !isSpectating && Boolean(mySeat.waitingForNextRound);
+  const needsRebuy =
+    !isSpectating &&
+    !isWaitingForNextRound &&
+    (state.phase === "betting" || state.phase === "settled") &&
+    mySeat.bankroll < MIN_BET;
+
   // Desktop keyboard shortcuts (H / S / D / P / Enter)
   useEffect(() => {
     if (activeOverlay || isSpectating || table.loadError) return;
@@ -983,6 +1042,14 @@ function LiveTableBoard({
       if (e.metaKey || e.ctrlKey || e.altKey) return;
 
       const key = e.key.toLowerCase();
+      if (
+        (key === "enter" || key === " ") &&
+        typeof target?.closest === "function" &&
+        target.closest("button, a, [role='button'], [role='menuitem'], summary")
+      ) {
+        return;
+      }
+
       if (state.phase === "player_turn" && isMyTurn) {
         if (key === "h" && canHit) {
           e.preventDefault();
@@ -997,12 +1064,22 @@ function LiveTableBoard({
           e.preventDefault();
           performAction("split");
         }
-      } else if (state.phase === "betting" && !mySeat.betLocked) {
+      } else if (
+        state.phase === "betting" &&
+        !mySeat.betLocked &&
+        !needsRebuy &&
+        !isWaitingForNextRound
+      ) {
         if (key === "enter" && mySeat.bet >= MIN_BET) {
           e.preventDefault();
           lockBet();
         }
-      } else if (state.phase === "settled" && !mySeat.betLocked) {
+      } else if (
+        state.phase === "settled" &&
+        !mySeat.betLocked &&
+        !needsRebuy &&
+        !isWaitingForNextRound
+      ) {
         if (key === "enter") {
           e.preventDefault();
           nextRound(false);
@@ -1024,18 +1101,14 @@ function LiveTableBoard({
     canSplit,
     mySeat.bet,
     mySeat.betLocked,
+    needsRebuy,
+    isWaitingForNextRound,
     performAction,
     lockBet,
     nextRound,
   ]);
 
   const anyCardInMotion = flyingCardIds.size > 0 || holeCardFlipping;
-  const isWaitingForNextRound = !isSpectating && Boolean(mySeat.waitingForNextRound);
-  const needsRebuy =
-    !isSpectating &&
-    !isWaitingForNextRound &&
-    (state.phase === "betting" || state.phase === "settled") &&
-    mySeat.bankroll < MIN_BET;
 
   const canActMultiplayer =
     isOnlineMode &&
@@ -1093,6 +1166,8 @@ function LiveTableBoard({
     state.phase === "betting"
       ? Math.max(0, mySeat.bankroll - mySeat.bet)
       : mySeat.bankroll;
+  const viewerBankroll = isSpectating ? walletBalance : displayBankroll;
+  const viewerWager = isSpectating ? 0 : activeWager;
 
   const shoeRemaining = state.shoeRemaining ?? state.shoe.length;
   const shoePercent = Math.round((shoeRemaining / state.shoeTotal) * 100);
@@ -1135,6 +1210,7 @@ function LiveTableBoard({
 
   // Build live Past Bets list (prepend active round row while cards are in play)
   const liveHandEntry: PastBetEntry | null =
+    !isSpectating &&
     state.phase !== "betting" &&
     state.phase !== "settled" &&
     mySeat.hands.length > 0 &&
@@ -1171,7 +1247,7 @@ function LiveTableBoard({
         }
       : null;
 
-  const seatHistory = mySeat.history ?? state.history;
+  const seatHistory = isSpectating ? [] : (mySeat.history ?? state.history);
 
   const pastBets: readonly PastBetEntry[] = liveHandEntry
     ? [liveHandEntry, ...seatHistory]
@@ -1299,7 +1375,11 @@ function LiveTableBoard({
     }
 
     if (isSpectating) {
-      return state.statusMessage;
+      return "Round complete";
+    }
+
+    if (mySeat.hands.length === 0) {
+      return "Ready for the next hand";
     }
 
     return isOnlineMode
@@ -1310,13 +1390,15 @@ function LiveTableBoard({
   const phaseHintContent = renderPhaseHint();
   const phaseHintToneClass =
     showSettledUI && !isWaitingForNextHand
-      ? lastRoundDelta?.tone === "gold"
-        ? "phase-hint-result"
-        : lastRoundDelta?.tone === "success"
-          ? "phase-hint-win"
-          : lastRoundDelta?.tone === "danger"
-            ? "phase-hint-loss"
-            : "phase-hint-push"
+      ? isSpectating || mySeat.hands.length === 0
+        ? "phase-hint-push"
+        : lastRoundDelta?.tone === "gold"
+          ? "phase-hint-result"
+          : lastRoundDelta?.tone === "success"
+            ? "phase-hint-win"
+            : lastRoundDelta?.tone === "danger"
+              ? "phase-hint-loss"
+              : "phase-hint-push"
       : needsInsuranceDecision
         ? "phase-hint-turn"
         : "";
@@ -1846,13 +1928,13 @@ function LiveTableBoard({
                   <div>
                     <dt>Bankroll</dt>
                     <dd className="tabular-val">
-                      {formatCurrency(displayBankroll)}
+                      {formatCurrency(viewerBankroll)}
                     </dd>
                   </div>
                   <div>
                     <dt>Active Wager</dt>
                     <dd className="tabular-val">
-                      {formatCurrency(activeWager)}
+                      {formatCurrency(viewerWager)}
                     </dd>
                   </div>
                   {roomCode && (
@@ -1915,10 +1997,7 @@ function LiveTableBoard({
                   <button
                     type="button"
                     className="game-menu-action"
-                    onClick={() => {
-                      setActiveOverlay(null);
-                      navigate("/options");
-                    }}
+                    onClick={() => requestLeaveTo("options")}
                   >
                     <Icon name="gear" size={15} />
                     <span className="game-menu-action-text">
@@ -1934,10 +2013,7 @@ function LiveTableBoard({
                   variant="secondary"
                   fullWidth
                   className="game-menu-leave"
-                  onClick={() => {
-                    setActiveOverlay(null);
-                    handleLeaveToPlay();
-                  }}
+                  onClick={() => requestLeaveTo("play")}
                 />
               </div>
             )}
@@ -2430,7 +2506,9 @@ function LiveTableBoard({
                 label="Take Seat"
                 className="action-btn"
                 onClick={() => {
-                  void takeSeat();
+                  void takeSeat(
+                    user ? undefined : readStoredGuestName() || undefined,
+                  );
                 }}
               />
             )}
@@ -2663,17 +2741,19 @@ function LiveTableBoard({
                   void nextRound(false);
                 }}
               />
-              <Button
-                label={`Rebet ${formatCurrency(mySeat.lastBet || 50)}`}
-                className="action-btn"
-                disabled={
-                  mySeat.betLocked || (mySeat.lastBet || 50) > mySeat.bankroll
-                }
-                onClick={() => {
-                  nudge.reset();
-                  void nextRound(true);
-                }}
-              />
+              {mySeat.hands.length > 0 && (
+                <Button
+                  label={`Rebet ${formatCurrency(mySeat.lastBet || 50)}`}
+                  className="action-btn"
+                  disabled={
+                    mySeat.betLocked || (mySeat.lastBet || 50) > mySeat.bankroll
+                  }
+                  onClick={() => {
+                    nudge.reset();
+                    void nextRound(true);
+                  }}
+                />
+              )}
             </div>
           ))}
       </footer>
@@ -2732,7 +2812,7 @@ function LiveTableBoard({
               <div className="past-bets-summary-stat">
                 <span className="past-bets-summary-label">Bankroll</span>
                 <strong className="past-bets-summary-val">
-                  {formatCurrency(displayBankroll)}
+                  {formatCurrency(viewerBankroll)}
                 </strong>
               </div>
             </div>
@@ -2877,15 +2957,63 @@ function LiveTableBoard({
             <div className="btn-stack quick-rules-actions">
               <Button
                 label="Full Rules"
-                onClick={() => {
-                  setActiveOverlay(null);
-                  navigate("/rules");
-                }}
+                onClick={() => requestLeaveTo("rules")}
               />
               <Button
                 label="Done"
                 variant="secondary"
                 onClick={() => setActiveOverlay(null)}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mid-Hand Leave / Navigation Confirmation Modal */}
+      {activeOverlay === "leave-confirm" && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="leave-confirm-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) cancelLeaveConfirm();
+          }}
+        >
+          <div className="modal-card">
+            <div className="modal-header">
+              <h2 id="leave-confirm-title">Leave Active Hand?</h2>
+              <button
+                type="button"
+                className="modal-close-btn"
+                aria-label="Cancel leaving table"
+                onClick={cancelLeaveConfirm}
+              >
+                <Icon name="xmark" size={16} />
+              </button>
+            </div>
+
+            <p className="leave-confirm-copy">
+              {isOnlineMode
+                ? "You have an active wager on the table. Leaving now will give up your seat and automatically stand your hand."
+                : "You have an active wager on the table. Leaving now will automatically stand your hand, settle the round, and close this table."}
+            </p>
+
+            <div className="btn-stack quick-rules-actions">
+              <Button
+                label="Stay at Table"
+                onClick={cancelLeaveConfirm}
+              />
+              <Button
+                label={
+                  pendingLeaveTarget === "options"
+                    ? "Leave & Open Options"
+                    : pendingLeaveTarget === "rules"
+                      ? "Leave & View Rules"
+                      : "Leave Table"
+                }
+                variant="secondary"
+                onClick={confirmLeaveTarget}
               />
             </div>
           </div>

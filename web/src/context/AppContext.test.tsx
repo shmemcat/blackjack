@@ -17,9 +17,9 @@ const accountMocks = vi.hoisted(() => ({
 }));
 
 const apiMocks = vi.hoisted(() => ({
-  fetchActiveRooms: vi.fn(),
+  claimDailyBonus: vi.fn(),
+  fetchWallet: vi.fn(),
   invalidateBlackjackSession: vi.fn(),
-  sendRoomCommand: vi.fn(),
   syncGameSession: vi.fn(),
   unlockServerAchievement: vi.fn(),
 }));
@@ -30,9 +30,9 @@ vi.mock("../lib/account", () => ({
 
 vi.mock("../lib/blackjackApi", () => ({
   ACHIEVEMENT_UPDATED_EVENT: "blackjack:achievements-updated",
-  fetchActiveRooms: apiMocks.fetchActiveRooms,
+  claimDailyBonus: apiMocks.claimDailyBonus,
+  fetchWallet: apiMocks.fetchWallet,
   invalidateBlackjackSession: apiMocks.invalidateBlackjackSession,
-  sendRoomCommand: apiMocks.sendRoomCommand,
   syncGameSession: apiMocks.syncGameSession,
   unlockServerAchievement: apiMocks.unlockServerAchievement,
 }));
@@ -76,9 +76,16 @@ beforeEach(() => {
   accountMocks.deleteAccount
     .mockReset()
     .mockResolvedValue({ user: null, csrf_token: "csrf-after-delete" });
-  apiMocks.fetchActiveRooms.mockReset().mockResolvedValue([]);
+  apiMocks.claimDailyBonus.mockReset();
+  apiMocks.fetchWallet.mockReset().mockResolvedValue({
+    balance: 1000,
+    balanceCents: 100000,
+    isGuest: true,
+    dailyAvailable: false,
+    dailyAmount: 1000,
+    lastDailyClaimDate: null,
+  });
   apiMocks.invalidateBlackjackSession.mockReset();
-  apiMocks.sendRoomCommand.mockReset();
   apiMocks.syncGameSession
     .mockReset()
     .mockResolvedValue({ csrf_token: "game-csrf", accounts_enabled: true });
@@ -256,5 +263,89 @@ describe("AppContext", () => {
     const { result: reloaded } = renderHook(() => useApp(), { wrapper });
     await waitFor(() => expect(reloaded.current.user?.id).toBe("alice-1"));
     expect(reloaded.current.options.showPracticeStrategyChart).toBe(true);
+  });
+
+  it("clears stale wallet immediately on sign-out, account switch, and deleteAccount", async () => {
+    const aliceWallet = {
+      balance: 12500,
+      balanceCents: 1250000,
+      isGuest: false,
+      dailyAvailable: true,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-alice",
+      accounts_enabled: true,
+      wallet: aliceWallet,
+    });
+
+    const { result } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => expect(result.current.wallet?.balance).toBe(12500));
+
+    // Sign out when syncGameSession fails -> stale wallet must be cleared to null
+    accountMocks.logout.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest",
+    });
+    apiMocks.syncGameSession.mockRejectedValueOnce(new Error("offline"));
+
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(result.current.user).toBeNull();
+    expect(result.current.wallet).toBeNull();
+
+    // Sign back in as Alice with wallet, then deleteAccount refreshes wallet directly
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-alice-2",
+      accounts_enabled: true,
+      wallet: aliceWallet,
+    });
+    accountMocks.login.mockResolvedValueOnce(aliceSession);
+    await act(async () => {
+      await result.current.signIn("Alice", "secret");
+    });
+    await waitFor(() => expect(result.current.wallet?.balance).toBe(12500));
+
+    apiMocks.fetchWallet.mockResolvedValueOnce({
+      balance: 1000,
+      balanceCents: 100000,
+      isGuest: true,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    });
+    await act(async () => {
+      await result.current.deleteAccount("secret");
+    });
+    expect(apiMocks.fetchWallet).toHaveBeenCalledTimes(1);
+    expect(result.current.wallet?.balance).toBe(1000);
+    expect(result.current.wallet?.isGuest).toBe(true);
+  });
+
+  it("formats fractional Daily $1,000 balance with trailing cent zero in toast", async () => {
+    apiMocks.claimDailyBonus.mockResolvedValueOnce({
+      wallet: {
+        balance: 1012.5,
+        balanceCents: 101250,
+        isGuest: false,
+        dailyAvailable: false,
+        dailyAmount: 1000,
+        lastDailyClaimDate: "2026-12-27",
+      },
+    });
+
+    const { result } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => expect(result.current.user?.id).toBe("alice-1"));
+
+    await act(async () => {
+      await result.current.claimDaily();
+    });
+
+    const dailyToast = result.current.toasts.find(
+      (t) => t.title === "Daily $1,000 claimed",
+    );
+    expect(dailyToast?.message).toBe("Bankroll is now $1,012.50.");
   });
 });

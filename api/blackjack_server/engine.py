@@ -81,14 +81,11 @@ def create_shoe(
     rng: random.Random | None = None,
 ) -> list[dict]:
     cards: list[dict] = []
-    idx = 0
-    for d in range(decks):
+    for _ in range(decks):
         for suit in SUITS:
             for rank in RANKS:
-                idx += 1
                 cards.append(
                     {
-                        "id": f"s{shoe_number}-d{d}-{idx}-{rank}-{suit}",
                         "rank": rank,
                         "suit": suit,
                     }
@@ -97,6 +94,8 @@ def create_shoe(
         rng.shuffle(cards)
     else:
         random.SystemRandom().shuffle(cards)
+    for pos, card in enumerate(cards, start=1):
+        card["id"] = f"s{shoe_number}-c{pos}"
     return cards
 
 

@@ -1,12 +1,16 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button, ButtonLink } from "../components/Buttons";
 import { PageTitle } from "../components/PageTitle";
 import { useApp } from "../context/AppContext";
 import "../styles/home.css";
 
 export function Home() {
-  const { user, wallet, claimDaily } = useApp();
+  const { user, wallet, claimDaily, refreshWallet } = useApp();
   const [claiming, setClaiming] = useState(false);
+
+  useEffect(() => {
+    void refreshWallet();
+  }, [refreshWallet]);
 
   const dailyClaimable = Boolean(user && wallet?.dailyAvailable);
 

@@ -20,17 +20,16 @@ import {
   claimDailyBonus,
   fetchWallet,
   invalidateBlackjackSession,
-  sendRoomCommand,
   syncGameSession,
   unlockServerAchievement,
   type ServerRoomView,
   type WalletState,
 } from "../lib/blackjackApi";
+import { formatCurrency } from "../game/engine";
 import { normalizeCardBack } from "../lib/cardBacks";
 import {
   DEFAULT_USER_OPTIONS,
   type DemoUser,
-  type SavedGame,
   type UserOptions,
 } from "../lib/mockData";
 import {
@@ -321,10 +320,6 @@ export interface AppContextValue {
   setMusicVolume: (v: number) => void;
   toggleMusicMuted: () => void;
 
-  savedGames: SavedGame[];
-  refreshSavedGames: () => Promise<void>;
-  concedeSavedGame: (id: string) => Promise<void>;
-
   toasts: ToastMessage[];
   pushToast: (toast: Omit<ToastMessage, "id">) => void;
   dismissToast: (id: string) => void;
@@ -367,7 +362,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const musicVolumeRef = useRef(musicVolume);
   musicVolumeRef.current = musicVolume;
 
-  const [savedGames] = useState<SavedGame[]>([]);
   const [wallet, setWallet] = useState<WalletState | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastCounter = useRef(0);
@@ -436,7 +430,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         setWalletFromServer(res.wallet);
         pushToast({
           title: "Daily $1,000 claimed",
-          message: `Bankroll is now $${res.wallet.balance.toLocaleString()}.`,
+          message: `Bankroll is now ${formatCurrency(res.wallet.balance)}.`,
           icon: "coins",
         });
         return res;
@@ -455,17 +449,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [pushToast, setWalletFromServer],
   );
 
-  const refreshSavedGames = useCallback(async () => {
-    // Tables in Progress has been removed; refresh live wallet balance instead.
-    await refreshWallet();
-  }, [refreshWallet]);
-
   const applyAccountSession = useCallback((sess: AccountSession) => {
     accountCsrfRef.current = sess.csrf_token;
     const nextUser = toAppUser(sess.user);
     const nextId = nextUser?.id ?? null;
     if (identityRef.current !== nextId) {
       identityRef.current = nextId;
+      setWallet(null);
       invalidateBlackjackSession();
       if (turnSoundSyncTimerRef.current !== null) {
         window.clearTimeout(turnSoundSyncTimerRef.current);
@@ -491,6 +481,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         // Standalone guest mode when Cards accounts service is not running locally
         if (identityRef.current !== null) {
           identityRef.current = null;
+          setWallet(null);
           invalidateBlackjackSession();
         }
         setUser(null);
@@ -806,6 +797,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       if (version === authGenerationRef.current) {
         identityRef.current = null;
         setUser(null);
+        setWallet(null);
         invalidateBlackjackSession();
       }
     } finally {
@@ -888,7 +880,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (version === authGenerationRef.current) {
           applyAccountSession(sess);
         }
-        await refreshSavedGames();
+        await refreshWallet();
         pushToast({
           title: "Account deleted",
           message: "Your shared Cards account has been permanently removed.",
@@ -898,7 +890,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         authWorkingRef.current = false;
       }
     },
-    [applyAccountSession, pushToast, refreshSavedGames],
+    [applyAccountSession, pushToast, refreshWallet],
   );
 
   const updateOptions = useCallback(
@@ -997,28 +989,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
   }, [musicVolume]);
 
-  const concedeSavedGame = useCallback(
-    async (id: string) => {
-      try {
-        await sendRoomCommand(id, { action: "leave" });
-        await refreshWallet();
-        pushToast({
-          title: "Table left",
-          message: "You have left the table.",
-          icon: "check-circle",
-        });
-      } catch (err) {
-        pushToast({
-          title: "Could not leave table",
-          message:
-            err instanceof Error ? err.message : "Please try again.",
-          icon: "triangle-exclamation",
-        });
-      }
-    },
-    [pushToast, refreshWallet],
-  );
-
   const value = useMemo<AppContextValue>(
     () => ({
       user,
@@ -1042,9 +1012,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       musicMuted,
       setMusicVolume,
       toggleMusicMuted,
-      savedGames,
-      refreshSavedGames,
-      concedeSavedGame,
       toasts,
       pushToast,
       dismissToast,
@@ -1071,9 +1038,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       musicMuted,
       setMusicVolume,
       toggleMusicMuted,
-      savedGames,
-      refreshSavedGames,
-      concedeSavedGame,
       toasts,
       pushToast,
       dismissToast,

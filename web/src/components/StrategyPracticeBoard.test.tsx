@@ -135,4 +135,30 @@ describe("StrategyPracticeBoard", () => {
     ).toBeNull();
     expect(document.activeElement).toBe(strategyBtn);
   });
+
+  it("does not hijack Enter or Space shortcuts when a button has focus during feedback", () => {
+    render(
+      <ThemeProvider>
+        <MemoryRouter>
+          <StrategyPracticeBoard />
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    // Answer the current scenario so feedback appears (or trigger wrong/correct)
+    fireEvent.click(screen.getByRole("button", { name: "Double" }));
+    const feedbackEl = screen.getByRole("status");
+    const feedbackBefore = feedbackEl.textContent;
+    expect(feedbackBefore).not.toBe("Choose the optimal play");
+
+    const menuBtn = screen.getByRole("button", {
+      name: "Practice menu and stats",
+    });
+    menuBtn.focus();
+
+    // Enter / Space dispatched from focused button must NOT hijack into dealNextScenario()
+    fireEvent.keyDown(menuBtn, { key: "Enter" });
+    fireEvent.keyDown(menuBtn, { key: " " });
+    expect(screen.getByRole("status").textContent).toBe(feedbackBefore);
+  });
 });

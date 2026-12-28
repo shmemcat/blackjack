@@ -59,4 +59,40 @@ describe("AnimatedCurrency", () => {
     act(() => flushFrame(500));
     expect(visibleText()).toBe("$5,140");
   });
+
+  it("clamps progress to 0 when the first rAF timestamp precedes performance.now()", () => {
+    let now = 100;
+    const callbacks = new Map<number, FrameRequestCallback>();
+    let nextId = 1;
+
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      const id = nextId++;
+      callbacks.set(id, cb);
+      return id;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => {
+      callbacks.delete(id);
+    });
+
+    const flushFrame = (timestamp: number) => {
+      const pending = Array.from(callbacks.values());
+      callbacks.clear();
+      for (const cb of pending) cb(timestamp);
+    };
+
+    const { container, rerender } = render(<AnimatedCurrency value={0} />);
+    const visibleText = () =>
+      container.querySelector("[aria-hidden='true']")?.textContent ?? "";
+    expect(visibleText()).toBe("$0");
+
+    // Trigger $0 -> $1,000 transition with start = 100, then deliver frame at now = 90 (< start)
+    rerender(<AnimatedCurrency value={1000} />);
+    act(() => flushFrame(90));
+    expect(visibleText()).toBe("$0");
+    expect(visibleText()).not.toContain("−");
+
+    act(() => flushFrame(600));
+    expect(visibleText()).toBe("$1,000");
+  });
 });

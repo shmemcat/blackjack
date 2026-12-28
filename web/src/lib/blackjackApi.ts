@@ -17,7 +17,7 @@ import type {
   TablePhase,
 } from "../game/types";
 import type { PracticePersistedStats } from "../game/practice";
-import type { AchievementItem, SavedGame } from "./mockData";
+import type { AchievementItem } from "./mockData";
 
 export type ApiLeaderboardCategory =
   | "solo_classic"
@@ -289,6 +289,13 @@ export async function bjGet<T>(path: string, signal?: AbortSignal): Promise<T> {
       typeof data?.reason === "string" ? data.reason : undefined,
     );
   }
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new BlackjackApiError(
+      "Unexpected response from the Blackjack game server.",
+      "INVALID_RESPONSE",
+      response.status,
+    );
+  }
   return data as T;
 }
 
@@ -324,7 +331,54 @@ export async function bjPost<T>(
       typeof data?.reason === "string" ? data.reason : undefined,
     );
   }
+  if (!data || typeof data !== "object" || Array.isArray(data)) {
+    throw new BlackjackApiError(
+      "Unexpected response from the Blackjack game server.",
+      "INVALID_RESPONSE",
+      response.status,
+    );
+  }
   return data as T;
+}
+
+function isWalletPayload(value: unknown): value is WalletState {
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    typeof (value as WalletState).balance === "number" &&
+    Number.isFinite((value as WalletState).balance)
+  );
+}
+
+function isRoomPayload(value: unknown): value is ServerRoomView {
+  return (
+    Boolean(value) &&
+    typeof value === "object" &&
+    typeof (value as ServerRoomView).code === "string" &&
+    Array.isArray((value as ServerRoomView).seats)
+  );
+}
+
+function assertWalletPayload(value: unknown): WalletState {
+  if (!isWalletPayload(value)) {
+    throw new BlackjackApiError(
+      "Unexpected wallet response from the Blackjack game server.",
+      "INVALID_RESPONSE",
+      200,
+    );
+  }
+  return value;
+}
+
+function assertRoomPayload(value: unknown): ServerRoomView {
+  if (!isRoomPayload(value)) {
+    throw new BlackjackApiError(
+      "Unexpected table response from the Blackjack game server.",
+      "INVALID_RESPONSE",
+      200,
+    );
+  }
+  return value;
 }
 
 export function newActionId(): string {
@@ -339,68 +393,70 @@ export async function syncGameSession() {
 }
 
 export async function fetchWallet(): Promise<WalletState> {
-  const data = await bjGet<{ wallet: WalletState }>("/wallet");
-  return data.wallet;
+  const data = await bjGet<{ wallet?: unknown }>("/wallet");
+  return assertWalletPayload(data.wallet);
 }
 
 export async function claimDailyBonus(
   roomCode?: string,
 ): Promise<{ wallet: WalletState; room?: ServerRoomView }> {
-  return bjPost<{ wallet: WalletState; room?: ServerRoomView }>(
+  const data = await bjPost<{ wallet?: unknown; room?: unknown }>(
     "/wallet/daily",
     roomCode ? { roomCode } : {},
   );
-}
-
-export async function fetchActiveRooms(): Promise<SavedGame[]> {
-  return [];
+  const wallet = assertWalletPayload(data.wallet);
+  const room =
+    data.room !== undefined && data.room !== null
+      ? assertRoomPayload(data.room)
+      : undefined;
+  return room ? { wallet, room } : { wallet };
 }
 
 export async function createSoloRoom(botCount = 0): Promise<ServerRoomView> {
-  const data = await bjPost<{ room: ServerRoomView }>("/solo", {
+  const data = await bjPost<{ room?: unknown }>("/solo", {
     botCount,
     requestId: newActionId(),
   });
-  return data.room;
+  return assertRoomPayload(data.room);
 }
 
 export async function createOnlineLobby(options: {
   guestName?: string;
 } = {}): Promise<ServerRoomView> {
-  const data = await bjPost<{ room: ServerRoomView }>("/lobbies", {
+  const data = await bjPost<{ room?: unknown }>("/lobbies", {
     guestName: options.guestName || undefined,
     requestId: newActionId(),
   });
-  return data.room;
+  return assertRoomPayload(data.room);
 }
 
 export async function joinOnlineLobby(
   code: string,
   guestName?: string,
 ): Promise<ServerRoomView> {
-  const data = await bjPost<{ room: ServerRoomView }>("/lobbies/join", {
+  const data = await bjPost<{ room?: unknown }>("/lobbies/join", {
     code: code.toUpperCase(),
     guestName: guestName || undefined,
   });
-  return data.room;
+  return assertRoomPayload(data.room);
 }
 
 export async function fetchRoomState(code: string): Promise<ServerRoomView> {
-  const data = await bjGet<{ room: ServerRoomView }>(
+  const data = await bjGet<{ room?: unknown }>(
     `/rooms/${encodeURIComponent(code.toUpperCase())}`,
   );
-  return data.room;
+  return assertRoomPayload(data.room);
 }
 
 export async function sendRoomCommand(
   code: string,
   payload: Record<string, unknown>,
 ): Promise<ServerRoomView> {
-  const data = await bjPost<{ room: ServerRoomView }>(
+  const data = await bjPost<{ room?: unknown }>(
     `/rooms/${encodeURIComponent(code.toUpperCase())}/command`,
     { actionId: newActionId(), ...payload },
   );
-  return data.room;
+  return assertRoomPayload(data.room);
 }
 
 export async function fetchLeaderboard(
@@ -416,8 +472,15 @@ export async function fetchLeaderboard(
 export async function fetchUserStats(
   signal?: AbortSignal,
 ): Promise<ApiUserStatistics> {
-  const data = await bjGet<{ statistics: ApiUserStatistics }>("/stats", signal);
-  return data.statistics;
+  const data = await bjGet<{ statistics?: unknown }>("/stats", signal);
+  if (!data.statistics || typeof data.statistics !== "object") {
+    throw new BlackjackApiError(
+      "Unexpected statistics response from the Blackjack game server.",
+      "INVALID_RESPONSE",
+      200,
+    );
+  }
+  return data.statistics as ApiUserStatistics;
 }
 
 export async function recordServerPracticeAnswer(

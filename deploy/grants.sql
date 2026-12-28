@@ -9,8 +9,12 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
     blackjack_hand_results,
     blackjack_practice_stats,
     blackjack_achievement_unlocks,
-    blackjack_wallets,
     blackjack_deleted_accounts
 TO blackjack_runtime;
+DO $$ BEGIN
+    IF to_regclass('blackjack_wallets') IS NOT NULL THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON blackjack_wallets TO blackjack_runtime;
+    END IF;
+END $$;
 GRANT USAGE, SELECT ON SEQUENCE blackjack_hand_results_id_seq TO blackjack_runtime;
 GRANT SELECT ON blackjack_schema_version TO blackjack_runtime;

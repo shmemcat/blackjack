@@ -17,6 +17,7 @@ const appState = vi.hoisted(() => ({
   } | null,
   wallet: null as WalletState | null,
   claimDaily: vi.fn(),
+  refreshWallet: vi.fn(),
   setWalletFromServer: vi.fn(),
 }));
 
@@ -38,6 +39,7 @@ beforeEach(() => {
   appState.user = null;
   appState.wallet = null;
   appState.claimDaily.mockReset().mockResolvedValue(null);
+  appState.refreshWallet.mockReset().mockResolvedValue(undefined);
   appState.setWalletFromServer.mockReset();
   apiMocks.createSoloRoom.mockReset();
   apiMocks.createOnlineLobby.mockReset();
@@ -208,5 +210,24 @@ describe("CreateGame (Solo / Versus Bots / Online without Starting Bankroll)", (
       expect(apiMocks.createOnlineLobby).toHaveBeenCalledTimes(1);
       expect(screen.getByText("ONLINE ONL999")).toBeTruthy();
     });
+  });
+
+  it("refreshes wallet on mount in Home and CreateGame", () => {
+    render(
+      <MemoryRouter>
+        <Home />
+      </MemoryRouter>,
+    );
+    expect(appState.refreshWallet).toHaveBeenCalledTimes(1);
+
+    appState.refreshWallet.mockClear();
+    render(
+      <MemoryRouter initialEntries={["/game/create"]}>
+        <Routes>
+          <Route path="/game/create" element={<CreateGame />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    expect(appState.refreshWallet).toHaveBeenCalledTimes(1);
   });
 });

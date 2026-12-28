@@ -145,17 +145,35 @@ try {
 
   const session = await call("/api/blackjack/session");
   assert.equal(String(session.user.id), String(signed.user.id));
+  assert.equal(session.wallet.balance, 5000);
+  assert.equal(session.wallet.isGuest, false);
+  assert.equal(session.wallet.dailyAvailable, true);
   assert.equal((await call("/api/golf/session")).user.id, signed.user.id);
+
+  const initialWallet = (await call("/api/blackjack/wallet")).wallet;
+  assert.equal(initialWallet.balance, 5000);
+  assert.equal(initialWallet.dailyAvailable, true);
+
+  const claimedWallet = (
+    await call(
+      "/api/blackjack/wallet/daily",
+      {},
+      { "X-Blackjack-CSRF": session.csrf_token },
+    )
+  ).wallet;
+  assert.equal(claimedWallet.balance, 6000);
+  assert.equal(claimedWallet.dailyAvailable, false);
 
   const created = await call(
     "/api/blackjack/solo",
-    { bankroll: 1000, requestId: randomUUID() },
+    { requestId: randomUUID() },
     { "X-Blackjack-CSRF": session.csrf_token },
     201,
   );
   const room = created.room;
   assert.equal(room.seats[0].displayName, username);
   assert.equal(room.seats[0].cardBack, "velvet-martini");
+  assert.equal(room.seats[0].bankroll, 6000);
 
   for (const transport of ["polling", "websocket"]) {
     const socket = io(base + "/blackjack", {
@@ -195,28 +213,44 @@ try {
   }
 
   await stack.restart("blackjack");
-  const recovered = (await call(`/api/blackjack/rooms/${room.code}`)).room;
-  assert.equal(recovered.seats[0].cardBack, "velvet-martini");
-  assert.equal(recovered.mySeatId, room.mySeatId);
+  // Pre-restart open tables close cleanly on startup while the permanent wallet survives.
+  await call(`/api/blackjack/rooms/${room.code}`, undefined, {}, 409);
+  const afterRestartWallet = (await call("/api/blackjack/wallet")).wallet;
+  assert.equal(afterRestartWallet.balance, 6000);
+  assert.equal(afterRestartWallet.dailyAvailable, false);
+
+  const sessionAfter = await call("/api/blackjack/session");
+  const roomAfter = (
+    await call(
+      "/api/blackjack/solo",
+      { requestId: randomUUID() },
+      { "X-Blackjack-CSRF": sessionAfter.csrf_token },
+      201,
+    )
+  ).room;
+  assert.equal(roomAfter.seats[0].cardBack, "velvet-martini");
+  assert.equal(roomAfter.seats[0].bankroll, 6000);
 
   await account("logout", {});
-  await call(`/api/blackjack/rooms/${room.code}`, undefined, {}, 403);
+  await call(`/api/blackjack/rooms/${roomAfter.code}`, undefined, {}, 403);
   await account("login", { username, password });
   assert.equal(
-    (await call(`/api/blackjack/rooms/${room.code}`)).room.mySeatId,
-    room.mySeatId,
+    (await call(`/api/blackjack/rooms/${roomAfter.code}`)).room.mySeatId,
+    roomAfter.mySeatId,
   );
 
   await account("delete", { password });
-  await call(`/api/blackjack/rooms/${room.code}`, undefined, {}, 403);
+  await call(`/api/blackjack/rooms/${roomAfter.code}`, undefined, {}, 403);
 
+  const deletedUserId = Number(signed.user.id);
+  assert(Number.isInteger(deletedUserId) && deletedUserId > 0);
   await stack.command([
     "exec",
     "-T",
     "blackjack",
     "python",
     "-c",
-    "from blackjack_server.wsgi import app; from blackjack_server.models import db; from sqlalchemy import text; from sqlalchemy.exc import ProgrammingError\nwith app.app_context():\n try: db.session.execute(text('SELECT * FROM users LIMIT 0'))\n except ProgrammingError as error: assert error.orig.pgcode=='42501'\n else: raise AssertionError('Blackjack can read account tables')",
+    `from blackjack_server.wsgi import app; from blackjack_server.models import Wallet, db; from sqlalchemy import text; from sqlalchemy.exc import ProgrammingError\nwith app.app_context():\n assert Wallet.query.filter_by(user_id=${deletedUserId}).count() == 0\n try: db.session.execute(text('SELECT * FROM users LIMIT 0'))\n except ProgrammingError as error: assert error.orig.pgcode=='42501'\n else: raise AssertionError('Blackjack can read account tables')`,
   ]);
 
   const report = {
@@ -227,6 +261,7 @@ try {
     cardBackProfile: true,
     transports: ["polling", "websocket"],
     restartRecovery: true,
+    walletPersistence: true,
     deletion: true,
     privateDatabaseRole: true,
   };

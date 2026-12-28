@@ -47,7 +47,7 @@ export function AnimatedCurrency({
     setForceCents(preserveCents);
 
     const step = (now: number) => {
-      const progress = Math.min(1, (now - start) / DURATION_MS);
+      const progress = Math.max(0, Math.min(1, (now - start) / DURATION_MS));
       // Hand & Foot cubic ease-out: 1 - (1 - p)^3
       const eased = 1 - Math.pow(1 - progress, 3);
       const raw = from + delta * eased;

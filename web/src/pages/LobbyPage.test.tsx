@@ -12,7 +12,15 @@ const appState = vi.hoisted(() => ({
     emailVerified: true,
     profileIcon: "crown",
     memberSince: "",
-  },
+  } as {
+    id: string;
+    name: string;
+    email: string;
+    emailVerified: boolean;
+    profileIcon: string;
+    memberSince: string;
+  } | null,
+  authLoading: false,
   setWalletFromServer: vi.fn(),
 }));
 
@@ -84,6 +92,15 @@ function makeRoom(overrides: Partial<ServerRoomView> = {}): ServerRoomView {
 }
 
 beforeEach(() => {
+  appState.user = {
+    id: "host-1",
+    name: "HostAlice",
+    email: "alice@example.com",
+    emailVerified: true,
+    profileIcon: "crown",
+    memberSince: "",
+  };
+  appState.authLoading = false;
   apiMocks.joinOnlineLobby.mockReset();
   appState.setWalletFromServer.mockReset();
 });
@@ -124,5 +141,47 @@ describe("LobbyPage (legacy redirect to drop-in table)", () => {
       expect(screen.getByRole("alert").textContent).toContain("This table is closed.");
     });
     expect(screen.getByRole("button", { name: "Try Again" })).toBeTruthy();
+  });
+
+  it("waits until authLoading finishes before calling joinOnlineLobby to avoid duplicate POSTs", async () => {
+    appState.user = null;
+    appState.authLoading = true;
+    apiMocks.joinOnlineLobby.mockResolvedValueOnce(makeRoom());
+
+    const { rerender } = render(
+      <MemoryRouter initialEntries={["/game/lobby/AB12CD"]}>
+        <Routes>
+          <Route path="/game/lobby/:code" element={<LobbyPage />} />
+          <Route path="/room/:code" element={<div>LIVE ROOM AB12CD</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    expect(apiMocks.joinOnlineLobby).not.toHaveBeenCalled();
+
+    appState.user = {
+      id: "host-1",
+      name: "HostAlice",
+      email: "alice@example.com",
+      emailVerified: true,
+      profileIcon: "crown",
+      memberSince: "",
+    };
+    appState.authLoading = false;
+
+    rerender(
+      <MemoryRouter initialEntries={["/game/lobby/AB12CD"]}>
+        <Routes>
+          <Route path="/game/lobby/:code" element={<LobbyPage />} />
+          <Route path="/room/:code" element={<div>LIVE ROOM AB12CD</div>} />
+        </Routes>
+      </MemoryRouter>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("LIVE ROOM AB12CD")).toBeTruthy();
+    });
+    expect(apiMocks.joinOnlineLobby).toHaveBeenCalledTimes(1);
+    expect(apiMocks.joinOnlineLobby).toHaveBeenCalledWith("AB12CD", undefined);
   });
 });

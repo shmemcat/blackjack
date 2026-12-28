@@ -2,7 +2,11 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "../context/ThemeContext";
-import type { ServerRoomView } from "../lib/blackjackApi";
+import {
+  BlackjackApiError,
+  type ServerRoomView,
+} from "../lib/blackjackApi";
+import { writeStoredGuestName } from "../lib/lobbyStore";
 import { DEFAULT_USER_OPTIONS, type UserOptions } from "../lib/mockData";
 import { TablePage } from "./TablePage";
 
@@ -36,7 +40,6 @@ const appState = vi.hoisted(() => ({
   sfxVolume: 0.7,
   sfxMuted: false,
   pushToast: vi.fn(),
-  refreshSavedGames: vi.fn(),
   refreshWallet: vi.fn(),
   setWalletFromServer: vi.fn(),
   claimDaily: vi.fn(),
@@ -56,8 +59,23 @@ vi.mock("../context/AppContext", () => ({
 vi.mock("../lib/blackjackApi", () => ({
   ACHIEVEMENT_UPDATED_EVENT: "blackjack:achievements-updated",
   BlackjackApiError: class extends Error {
-    code = "API_ERROR";
-    status = 500;
+    code: string;
+    status: number;
+    state?: ServerRoomView;
+    reason?: string;
+    constructor(
+      message: string,
+      code = "API_ERROR",
+      status = 500,
+      state?: ServerRoomView,
+      reason?: string,
+    ) {
+      super(message);
+      this.code = code;
+      this.status = status;
+      this.state = state;
+      this.reason = reason;
+    }
   },
   fetchRoomState: apiMocks.fetchRoomState,
   createSoloRoom: apiMocks.createSoloRoom,
@@ -150,7 +168,6 @@ beforeEach(() => {
   appState.wallet = null;
   appState.options = { ...DEFAULT_USER_OPTIONS };
   appState.pushToast.mockReset();
-  appState.refreshSavedGames.mockReset().mockResolvedValue(undefined);
   appState.refreshWallet.mockReset().mockResolvedValue(undefined);
   appState.setWalletFromServer.mockReset();
   appState.claimDaily.mockReset().mockResolvedValue(null);
@@ -192,7 +209,7 @@ describe("TablePage", () => {
     const settledSpectator = makeRoom({
       spectating: true,
       phase: "settled",
-      statusMessage: "Round settled",
+      statusMessage: "You win +$50",
       dealer: {
         holeRevealed: true,
         cards: [
@@ -237,7 +254,7 @@ describe("TablePage", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByText("Round settled")).toBeTruthy();
+    expect(screen.getByText("Round complete")).toBeTruthy();
     expect(screen.queryByText(/You win/i)).toBeNull();
 
     const zeroBetSpectator = makeRoom({
@@ -2169,5 +2186,619 @@ describe("TablePage", () => {
     // Pressing Enter while waiting does not send another next_round command
     fireEvent.keyDown(window, { key: "Enter" });
     expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+  });
+
+  it("does not hijack Enter on focused buttons during betting or settled, and guards settled Enter on needsRebuy/waitingForNextRound", () => {
+    const baseSeat = makeRoom().seats[0];
+    const bettingRoom = makeRoom({
+      mode: "solo",
+      spectating: false,
+      mySeatId: "seat-0",
+      mySeatIndex: 0,
+      phase: "betting",
+      seats: [{ ...baseSeat, isMine: true, bet: 50, bankroll: 1000, betLocked: false }],
+    });
+
+    const { rerender } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={bettingRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    // Focused Clear button must NOT be hijacked into lock_bet
+    const clearBtn = screen.getByRole("button", { name: "Clear" });
+    clearBtn.focus();
+    fireEvent.keyDown(clearBtn, { key: "Enter" });
+    expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+
+    // Pressing Enter on non-interactive body still triggers lock_bet
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith(
+      "VE21AB",
+      expect.objectContaining({ action: "lock_bet" }),
+    );
+    apiMocks.sendRoomCommand.mockClear();
+
+    // During settled with needsRebuy=true (bankroll < MIN_BET), Enter must NOT trigger next_round
+    const brokeSettled = makeRoom({
+      ...bettingRoom,
+      revision: 6,
+      phase: "settled",
+      seats: [{ ...baseSeat, isMine: true, bankroll: 0, bet: 0, betLocked: false, hands: [] }],
+    });
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={brokeSettled} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+
+    // During settled with waitingForNextRound=true, Enter must NOT trigger next_round
+    const waitingSettled = makeRoom({
+      ...bettingRoom,
+      revision: 7,
+      phase: "settled",
+      seats: [
+        {
+          ...baseSeat,
+          isMine: true,
+          bankroll: 1000,
+          bet: 0,
+          betLocked: false,
+          waitingForNextRound: true,
+          hands: [],
+        },
+      ],
+    });
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={waitingSettled} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+  });
+
+  it("refetches serverRoom and reconnects Socket.IO when Try Again is clicked after room closure", async () => {
+    const socket1 = makeFakeSocket();
+    const socket2 = makeFakeSocket();
+    apiMocks.connectBlackjackSocket
+      .mockReset()
+      .mockReturnValueOnce(socket1)
+      .mockReturnValueOnce(socket2);
+
+    const initialRoom = makeRoom({ spectating: false, mySeatId: "seat-0", mySeatIndex: 0 });
+    const refreshedRoom = makeRoom({
+      ...initialRoom,
+      revision: 9,
+    });
+    apiMocks.fetchRoomState.mockResolvedValueOnce(refreshedRoom);
+
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={initialRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(apiMocks.connectBlackjackSocket).toHaveBeenCalledTimes(1);
+
+    // Simulate ROOM_CLOSED via blackjack:join ack
+    const connectHandler = socket1.handlers.get("connect");
+    socket1.emit.mockImplementationOnce(
+      (
+        event: string,
+        _payload: unknown,
+        ack?: (res: { code: string; error: string }) => void,
+      ) => {
+        if (event === "blackjack:join") {
+          ack?.({ code: "ROOM_CLOSED", error: "Room closed." });
+        }
+      },
+    );
+    act(() => {
+      connectHandler?.();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert").textContent).toContain(
+        "This table has closed.",
+      );
+    });
+    expect(socket1.disconnect).toHaveBeenCalled();
+    expect(appState.refreshWallet).toHaveBeenCalled();
+
+    // Clicking Try Again must call fetchRoomState (not reuse stale serverRoom) and open a fresh socket
+    fireEvent.click(screen.getByRole("button", { name: "Try Again" }));
+    await waitFor(() => {
+      expect(apiMocks.fetchRoomState).toHaveBeenCalledWith("VE21AB");
+      expect(apiMocks.connectBlackjackSocket).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("handles NOT_FOUND during HTTP polling by disconnecting socket, showing error, and refreshing wallet", async () => {
+    vi.useFakeTimers();
+    try {
+      const socket = makeFakeSocket();
+      apiMocks.connectBlackjackSocket.mockReset().mockReturnValue(socket);
+      apiMocks.fetchRoomState.mockRejectedValueOnce(
+        new BlackjackApiError("Table pruned.", "NOT_FOUND", 404),
+      );
+
+      render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={makeRoom()} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+
+      expect(screen.getByRole("alert").textContent).toContain("Table pruned.");
+      expect(socket.disconnect).toHaveBeenCalled();
+      expect(appState.refreshWallet).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("ignores out-of-order stale ServerRoomView without overwriting mySeatId or wallet", async () => {
+    const socket = makeFakeSocket();
+    apiMocks.connectBlackjackSocket.mockReset().mockReturnValue(socket);
+
+    const seat0 = makeRoom().seats[0];
+    const spectatorRev11 = makeRoom({
+      revision: 11,
+      spectating: true,
+      mySeatId: null,
+      mySeatIndex: null,
+      openSeats: 2,
+      wallet: {
+        balance: 900,
+        balanceCents: 90000,
+        isGuest: true,
+        dailyAvailable: false,
+        dailyAmount: 1000,
+        lastDailyClaimDate: null,
+      },
+      seats: [seat0],
+    });
+    const seatedRev12 = makeRoom({
+      ...spectatorRev11,
+      revision: 12,
+      spectating: false,
+      mySeatId: "seat-1",
+      mySeatIndex: 1,
+      wallet: {
+        balance: 1000,
+        balanceCents: 100000,
+        isGuest: true,
+        dailyAvailable: false,
+        dailyAmount: 1000,
+        lastDailyClaimDate: null,
+      },
+      seats: [
+        seat0,
+        {
+          ...seat0,
+          id: "seat-1",
+          name: "newplayer",
+          displayName: "NewPlayer",
+          isMine: true,
+          bankroll: 1000,
+        },
+      ],
+    });
+
+    apiMocks.sendRoomCommand.mockResolvedValueOnce(seatedRev12);
+    appState.wallet = spectatorRev11.wallet ?? null;
+
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={spectatorRev11} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Take Seat" }));
+    await waitFor(() => {
+      expect(screen.getByLabelText("Your seat").textContent).toContain(
+        "NewPlayer",
+      );
+    });
+    appState.setWalletFromServer.mockClear();
+
+    // Deliver stale revision 11 via socket -> must be completely ignored
+    const stateHandler = socket.handlers.get("blackjack:state");
+    act(() => {
+      stateHandler?.(spectatorRev11);
+    });
+
+    expect(screen.getByLabelText("Your seat").textContent).toContain(
+      "NewPlayer",
+    );
+    expect(appState.setWalletFromServer).not.toHaveBeenCalled();
+  });
+
+  it("confirms before leaving or navigating to Options/Full Rules mid-hand, and allows staying at table", async () => {
+    const baseSeat = makeRoom().seats[0];
+    const activeHandRoom = makeRoom({
+      mode: "solo",
+      spectating: false,
+      mySeatId: "seat-0",
+      mySeatIndex: 0,
+      phase: "player_turn",
+      dealer: {
+        holeRevealed: false,
+        cards: [
+          { id: "d1", faceDown: true },
+          { id: "d2", rank: "10", suit: "clubs" },
+        ],
+      },
+      seats: [
+        {
+          ...baseSeat,
+          isMine: true,
+          hands: [
+            {
+              id: "h1",
+              cards: [
+                { id: "p1", rank: "9", suit: "spades" },
+                { id: "p2", rank: "7", suit: "hearts" },
+              ],
+              wager: 50,
+              status: "active",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+        },
+      ],
+    });
+    apiMocks.sendRoomCommand.mockResolvedValue({ ...activeHandRoom, closed: true });
+
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={activeHandRoom} />}
+            />
+            <Route path="/options" element={<div>OPTIONS PAGE</div>} />
+            <Route path="/play" element={<div>PLAY PAGE</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    // Open Game Menu and click Options mid-hand -> confirmation dialog appears
+    fireEvent.click(screen.getByRole("button", { name: "Game menu and table info" }));
+    fireEvent.click(screen.getByRole("button", { name: "Options" }));
+    expect(
+      screen.getByRole("dialog", { name: "Leave Active Hand?" }),
+    ).toBeTruthy();
+
+    // Clicking Stay at Table dismisses modal without leaving
+    fireEvent.click(screen.getByRole("button", { name: "Stay at Table" }));
+    expect(
+      screen.queryByRole("dialog", { name: "Leave Active Hand?" }),
+    ).toBeNull();
+    expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+
+    // Open Game Menu again, click Options, then confirm -> sends leave and navigates
+    fireEvent.click(screen.getByRole("button", { name: "Game menu and table info" }));
+    fireEvent.click(screen.getByRole("button", { name: "Options" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "Leave & Open Options" }),
+    );
+
+    await waitFor(() => {
+      expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith("VE21AB", {
+        action: "leave",
+      });
+      expect(screen.getByText("OPTIONS PAGE")).toBeTruthy();
+    });
+  });
+
+  it("shows spectator own wallet/$0 wager with no live hand under Your Cards, and handles mid-hand drop-in settled state cleanly", () => {
+    const baseSeat = makeRoom().seats[0];
+    appState.wallet = {
+      balance: 2750,
+      balanceCents: 275000,
+      isGuest: false,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+
+    const activeSpectator = makeRoom({
+      spectating: true,
+      phase: "player_turn",
+      seats: [
+        {
+          ...baseSeat,
+          bankroll: 900,
+          hands: [
+            {
+              id: "h1",
+              cards: [
+                { id: "p1", rank: "10", suit: "spades" },
+                { id: "p2", rank: "8", suit: "hearts" },
+              ],
+              wager: 100,
+              status: "active",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+          history: [
+            {
+              id: "hist-1",
+              handNumber: 1,
+              status: "win",
+              yourCards: "A♠ K♦ · Blackjack",
+              dealerCards: "10♣ 7♥",
+              bet: 50,
+              net: 75,
+              outcomeLabel: "Blackjack",
+            },
+          ],
+        },
+      ],
+    });
+
+    const { rerender } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={activeSpectator} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    // Game Menu shows spectator's own walletBalance ($2,750) and $0 Active Wager
+    fireEvent.click(screen.getByRole("button", { name: "Game menu and table info" }));
+    const menu = screen.getByRole("dialog", { name: "Game Menu" });
+    expect(menu.textContent).toContain("$2,750");
+    expect(menu.textContent).toContain("$0");
+    expect(menu.textContent).not.toContain("$900");
+
+    // Past Bets shows spectator's own bankroll and suppresses Seat 0's live hand/history
+    fireEvent.click(screen.getByRole("button", { name: "View past bets" }));
+    const pastBets = screen.getByRole("dialog", { name: "Past Bets" });
+    expect(pastBets.textContent).toContain("$2,750");
+    expect(pastBets.textContent).not.toContain("In Progress");
+    expect(pastBets.textContent).not.toContain("A♠ K♦");
+
+    // Mid-hand drop-in seated player (hands: [] in settled) sees neutral prompt and no Rebet
+    const dropInSettled = makeRoom({
+      revision: 15,
+      spectating: false,
+      mySeatId: "seat-1",
+      mySeatIndex: 1,
+      phase: "settled",
+      statusMessage: "You win +$50",
+      seats: [
+        baseSeat,
+        {
+          ...baseSeat,
+          id: "seat-1",
+          displayName: "LateJoiner",
+          isMine: true,
+          waitingForNextRound: false,
+          betLocked: false,
+          bankroll: 1000,
+          lastBet: 50,
+          hands: [],
+        },
+      ],
+    });
+
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={dropInSettled} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByText("Ready for the next hand")).toBeTruthy();
+    expect(screen.queryByText(/You win/i)).toBeNull();
+    expect(screen.getByRole("button", { name: "Next Hand" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Rebet/i })).toBeNull();
+  });
+
+  it("passes stored guest nickname when a guest spectator clicks Take Seat", async () => {
+    writeStoredGuestName("VelvetGuest");
+    appState.wallet = {
+      balance: 1000,
+      balanceCents: 100000,
+      isGuest: true,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    const spectatorRoom = makeRoom({
+      spectating: true,
+      openSeats: 2,
+    });
+    apiMocks.sendRoomCommand.mockResolvedValueOnce({
+      ...spectatorRoom,
+      revision: 6,
+      spectating: false,
+      mySeatId: "seat-1",
+      mySeatIndex: 1,
+    });
+
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={spectatorRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Take Seat" }));
+    await waitFor(() => {
+      expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith(
+        "VE21AB",
+        expect.objectContaining({
+          action: "take_seat",
+          guestName: "VelvetGuest",
+        }),
+      );
+    });
+  });
+
+  it("holds isMyTurn during Versus Bots peer action cue on the first render (no 1-frame flicker)", () => {
+    const baseSeat = makeRoom().seats[0];
+    const botRoomInitial = makeRoom({
+      mode: "solo",
+      botCount: 1,
+      spectating: false,
+      mySeatId: "seat-0",
+      mySeatIndex: 0,
+      activeSeatIndex: 1,
+      phase: "player_turn",
+      revision: 5,
+      seats: [
+        {
+          ...baseSeat,
+          id: "seat-0",
+          isMine: true,
+          hands: [
+            {
+              id: "h-me",
+              cards: [
+                { id: "m1", rank: "10", suit: "spades" },
+                { id: "m2", rank: "6", suit: "hearts" },
+              ],
+              wager: 50,
+              status: "active",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+        },
+        {
+          ...baseSeat,
+          id: "bot-1",
+          displayName: "Bot One",
+          isBot: true,
+          isMine: false,
+          hands: [
+            {
+              id: "h-bot",
+              cards: [
+                { id: "b1", rank: "10", suit: "clubs" },
+                { id: "b2", rank: "9", suit: "diamonds" },
+              ],
+              wager: 50,
+              status: "active",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+        },
+      ],
+    });
+
+    const socket = makeFakeSocket();
+    apiMocks.connectBlackjackSocket.mockReset().mockReturnValue(socket);
+
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={botRoomInitial} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    // Bot stands and passes activeSeatIndex to seat-0 (human)
+    const botStoodState = makeRoom({
+      ...botRoomInitial,
+      revision: 6,
+      activeSeatIndex: 0,
+      lastEvent: {
+        id: "evt-bot-stand-1",
+        kind: "stand",
+        action: "stand",
+        seatId: "bot-1",
+        handId: "h-bot",
+        timestamp: 1,
+      },
+    });
+    const stateHandler = socket.handlers.get("blackjack:state");
+    act(() => {
+      stateHandler?.(botStoodState);
+    });
+
+    // While bot's Stand speech tag is visible, Hit button stays disabled (no flicker / double chime)
+    expect(screen.getByText("Stand", { selector: ".peer-action-speech-label" })).toBeTruthy();
+    expect(
+      (screen.getByRole("button", { name: "Hit" }) as HTMLButtonElement).disabled,
+    ).toBe(true);
   });
 });

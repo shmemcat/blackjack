@@ -122,6 +122,7 @@ class BlackjackRuntime:
         self.user_sockets: dict[str, set[str]] = {}  # actor_key -> {sid}
         self.seat_departures: dict[tuple[str, str], float] = {}
         self.actor_utc_offsets: dict[str, int] = {}
+        self.actor_time_zones: dict[str, str | None] = {}
         self.worker: threading.Thread | None = None
         self.stop_event = threading.Event()
         self.next_storage_cleanup = time.monotonic() + CLEANUP_INTERVAL_SECONDS
@@ -361,7 +362,11 @@ class BlackjackRuntime:
                 self.connections[sid] = (code, actor_key)
 
     def _wallet_view_for_actor(
-        self, actor_key: str, *, utc_offset: int | None = None
+        self,
+        actor_key: str,
+        *,
+        utc_offset: int | None = None,
+        time_zone: str | None = None,
     ) -> dict | None:
         if not (actor_key.startswith("account:") or actor_key.startswith("guest:")):
             return None
@@ -372,18 +377,56 @@ class BlackjackRuntime:
             if utc_offset is not None
             else self.actor_utc_offsets.get(actor_key, 0)
         )
-        return wallets.serialize_wallet(w, utc_offset=offset)
+        tz = (
+            time_zone
+            if time_zone is not None
+            else self.actor_time_zones.get(actor_key)
+        )
+        return wallets.serialize_wallet(w, utc_offset=offset, time_zone=tz)
 
-    def get_wallet_view(self, actor: dict, *, utc_offset: int = 0) -> dict:
+    def get_wallet_view(
+        self,
+        actor: dict,
+        *,
+        utc_offset: int = 0,
+        time_zone: str | None = None,
+    ) -> dict:
         with self.lock:
             self.actor_utc_offsets[actor["key"]] = utc_offset
+            if time_zone is not None:
+                self.actor_time_zones[actor["key"]] = time_zone
             uid = actor["user"].id if actor.get("user") is not None else None
             w = wallets.get_or_create_wallet(actor["key"], user_id=uid)
             db.session.commit()
-            return wallets.serialize_wallet(w, utc_offset=utc_offset)
+            return wallets.serialize_wallet(
+                w, utc_offset=utc_offset, time_zone=time_zone
+            )
+
+    def _has_active_in_flight_hand(
+        self, actor_key: str, open_rows: list[Room]
+    ) -> bool:
+        for row in open_rows:
+            data = row.payload or {}
+            if data.get("closed") or data.get("_storage_pruned"):
+                continue
+            if data.get("phase") not in ("dealing", "insurance", "player_turn", "dealer_turn"):
+                continue
+            for seat in data.get("seats", []):
+                if (
+                    seat.get("actorKey") == actor_key
+                    and not seat.get("isBot")
+                    and bool(seat.get("hands"))
+                ):
+                    return True
+        return False
 
     def claim_daily(
-        self, actor: dict, *, utc_offset: int = 0, room_code: str | None = None
+        self,
+        actor: dict,
+        *,
+        utc_offset: int = 0,
+        time_zone: str | None = None,
+        room_code: str | None = None,
     ) -> tuple[dict, dict | None]:
         if actor.get("user") is None:
             raise Rejected(
@@ -398,14 +441,22 @@ class BlackjackRuntime:
 
         with self.lock:
             self.actor_utc_offsets[actor["key"]] = utc_offset
+            if time_zone is not None:
+                self.actor_time_zones[actor["key"]] = time_zone
             w = wallets.get_or_create_wallet(actor["key"], user_id=actor["user"].id)
+            rows = Room.query.filter_by(status="playing").all()
+            has_active_hands = self._has_active_in_flight_hand(actor["key"], rows)
             try:
-                was_broke = wallets.apply_daily_claim(w, utc_offset=utc_offset)
+                was_broke = wallets.apply_daily_claim(
+                    w,
+                    utc_offset=utc_offset,
+                    time_zone=time_zone,
+                    has_active_hands=has_active_hands,
+                )
             except ValueError as err:
                 raise Rejected(str(err), code="DAILY_ALREADY_CLAIMED", status=409) from err
 
             new_balance = wallets.wallet_balance_dollars(w)
-            rows = Room.query.filter_by(status="playing").all()
             for row in rows:
                 data = row.payload or {}
                 if data.get("closed") or data.get("_storage_pruned"):
@@ -426,7 +477,6 @@ class BlackjackRuntime:
                 seat = updated["seats"][seat_idx]
                 seat["bankroll"] = new_balance
                 if was_broke:
-                    seat["reboughtThisRound"] = True
                     # Reset lastBet to $50 so claiming Daily $1,000 while broke never auto-fills an old all-in bet
                     seat["lastBet"] = 50
                     if updated["phase"] == "betting" and not seat.get("betLocked"):
@@ -438,7 +488,9 @@ class BlackjackRuntime:
 
             db.session.commit()
 
-            wallet_view = wallets.serialize_wallet(w, utc_offset=utc_offset)
+            wallet_view = wallets.serialize_wallet(
+                w, utc_offset=utc_offset, time_zone=time_zone
+            )
             if target_code:
                 row = db.session.get(Room, target_code)
                 if row and not (row.payload or {}).get("_storage_pruned"):
@@ -935,11 +987,6 @@ class BlackjackRuntime:
             self.publish(publish_data)
         return view
 
-    def transfer_guest_lobbies(self, actor: dict, guest_key: str) -> None:
-        """No-op: waiting lobbies no longer exist and guest stacks stay separate from accounts."""
-        del actor, guest_key
-        return None
-
     def _refresh_appearance(
         self,
         data: dict,
@@ -975,9 +1022,9 @@ class BlackjackRuntime:
                 self.actor_utc_offsets[actor["key"]] = utc_offset
             row = self._get_row(code)
             data = copy.deepcopy(row.payload)
+            mine = self._viewer_seat_index(data, actor["key"])
             if data.get("_storage_pruned") or data.get("closed"):
                 raise Rejected("This table has closed.", code="ROOM_CLOSED", status=409)
-            mine = self._viewer_seat_index(data, actor["key"])
             if mine is not None:
                 changed = self._refresh_appearance(data, mine, actor, utc_offset=utc_offset)
                 data["seats"][mine]["lastSeen"] = time.time()
@@ -996,6 +1043,41 @@ class BlackjackRuntime:
         """In-progress tables have been removed for Blackjack."""
         del actor
         return []
+
+    def _remove_seat_at(self, data: dict, removed_idx: int) -> dict:
+        """Remove seat at `removed_idx` while keeping `activeSeatIndex` and turn state consistent."""
+        removed = data["seats"].pop(removed_idx)
+        seat_id = removed["id"]
+        if isinstance(data.get("bettingViewSeatIds"), list):
+            data["bettingViewSeatIds"] = [
+                sid for sid in data["bettingViewSeatIds"] if sid != seat_id
+            ]
+        active_idx = int(data.get("activeSeatIndex", 0))
+        if removed_idx < active_idx:
+            data["activeSeatIndex"] = active_idx - 1
+        elif removed_idx == active_idx:
+            if data.get("phase") == "player_turn":
+                next_pos = engine._find_next_active(data["seats"], 0, 0)
+                if next_pos is None:
+                    data = engine.start_dealer_turn(data)
+                else:
+                    next_seat_idx, next_hand_idx = next_pos
+                    data["activeSeatIndex"] = next_seat_idx
+                    data["seats"][next_seat_idx]["activeHandIndex"] = next_hand_idx
+                    actor_seat = data["seats"][next_seat_idx]
+                    multi_hand = len(actor_seat["hands"]) > 1
+                    data["statusMessage"] = (
+                        f"{actor_seat['displayName']}'s turn"
+                        if actor_seat["isBot"]
+                        else (
+                            f"Your turn — Hand {next_hand_idx + 1} of {len(actor_seat['hands'])}"
+                            if multi_hand
+                            else "Your turn"
+                        )
+                    )
+            else:
+                data["activeSeatIndex"] = min(active_idx, max(0, len(data["seats"]) - 1))
+        return data
 
     def _depart_seat(
         self,
@@ -1041,21 +1123,21 @@ class BlackjackRuntime:
                     )
                 data = self._auto_stand_departed_turns(data)
         else:
-            data["seats"] = [s for s in data["seats"] if s["id"] != seat_id]
-            if isinstance(data.get("bettingViewSeatIds"), list):
-                data["bettingViewSeatIds"] = [
-                    sid for sid in data["bettingViewSeatIds"] if sid != seat_id
-                ]
+            data = self._remove_seat_at(data, seat_idx)
             remaining_humans = [
                 s for s in data["seats"] if not s["isBot"] and not s.get("left")
             ]
             if not remaining_humans:
+                if data["phase"] in ("dealing", "insurance", "player_turn", "dealer_turn"):
+                    data = self._force_settle_round(data)
                 mark_closed(data, "empty")
             else:
                 if data["hostActorKey"] == target_actor:
                     data["hostActorKey"] = remaining_humans[0]["actorKey"]
                 if data["phase"] == "betting":
                     data = self._maybe_deal_if_all_humans_locked(data)
+                elif data["phase"] == "player_turn":
+                    data = self._auto_stand_departed_turns(data)
 
         data["revision"] += 1
         reason = "removed_by_host" if ban_by_host else "left"
@@ -1081,15 +1163,20 @@ class BlackjackRuntime:
                 self.actor_utc_offsets[actor["key"]] = utc_offset
             row = self._get_row(code)
             data = copy.deepcopy(row.payload)
+
+            if action == "take_seat":
+                if data.get("mode") != "online":
+                    self._find_seat_index(data, actor["key"])
+                seat_idx = None
+            else:
+                seat_idx = self._find_seat_index(data, actor["key"])
+
             if data.get("_storage_pruned") or data.get("closed"):
                 raise Rejected("This table is no longer active.", code="ROOM_CLOSED", status=409)
 
             self._sync_seats_from_wallets(data)
 
-            if action == "take_seat":
-                seat_idx = None
-            else:
-                seat_idx = self._find_seat_index(data, actor["key"])
+            if seat_idx is not None:
                 seat = data["seats"][seat_idx]
                 if utc_offset is not None:
                     seat["utcOffsetMinutes"] = utc_offset
@@ -1224,6 +1311,7 @@ class BlackjackRuntime:
             )
             if active_humans >= int(data.get("capacity") or 6):
                 raise Rejected("All 6 seats are currently taken.", code="LOBBY_FULL", status=409)
+            ensure_capacity(actor["key"])
             bankroll = self._require_min_wallet_balance(actor, utc_offset=utc_offset)
             self._seat_joining_actor_into_online_room(
                 data,
@@ -1296,17 +1384,15 @@ class BlackjackRuntime:
             if not remaining_humans:
                 raise Rejected("No other players are seated to watch.", code="INVALID_STATE", status=409)
 
-            data["seats"] = [s for s in data["seats"] if s["id"] != seat_id]
-            if isinstance(data.get("bettingViewSeatIds"), list):
-                data["bettingViewSeatIds"] = [
-                    sid for sid in data["bettingViewSeatIds"] if sid != seat_id
-                ]
+            data = self._remove_seat_at(data, seat_idx)
             if data["hostActorKey"] == actor["key"]:
                 data["hostActorKey"] = remaining_humans[0]["actorKey"]
             self.seat_departures.pop((data["code"], actor["key"]), None)
             self._move_actor_to_spectator(data["code"], actor["key"])
             if data["phase"] == "betting":
                 data = self._maybe_deal_if_all_humans_locked(data)
+            elif data["phase"] == "player_turn":
+                data = self._auto_stand_departed_turns(data)
             data["revision"] += 1
             return data, None
 
@@ -1498,6 +1584,8 @@ class BlackjackRuntime:
                 if s.get("hands") and w.rebought_from_broke:
                     s["reboughtThisRound"] = True
                     w.rebought_from_broke = False
+                else:
+                    s["reboughtThisRound"] = False
         newly_unlocked = record_settled_round(data)
         data.setdefault("recordedRounds", []).append(round_num)
         for s in data.get("seats", []):
@@ -1510,20 +1598,24 @@ class BlackjackRuntime:
             return
         kept: list[dict] = []
         dropped_actors: list[str] = []
+        dropped_seat_ids: set[str] = set()
         for s in data["seats"]:
             if not s["isBot"] and s.get("left"):
+                dropped_seat_ids.add(s["id"])
                 continue
-            if (
-                not s["isBot"]
-                and not s.get("betLocked")
-                and s["bankroll"] < engine.MIN_BET
-            ):
+            if not s["isBot"] and s["bankroll"] < engine.MIN_BET:
                 dropped_actors.append(s["actorKey"])
+                dropped_seat_ids.add(s["id"])
                 continue
             kept.append(s)
 
         if len(kept) != len(data["seats"]):
             data["seats"] = kept
+            data["activeSeatIndex"] = 0
+            if isinstance(data.get("bettingViewSeatIds"), list):
+                data["bettingViewSeatIds"] = [
+                    sid for sid in data["bettingViewSeatIds"] if sid not in dropped_seat_ids
+                ]
             remaining_humans = [s for s in kept if not s["isBot"] and not s.get("left")]
             if remaining_humans and data["hostActorKey"] not in {
                 s["actorKey"] for s in remaining_humans
@@ -1540,7 +1632,10 @@ class BlackjackRuntime:
             for s in data["seats"]
         )
         any_human_locked = any(
-            not s["isBot"] and not s.get("left") and s.get("betLocked")
+            not s["isBot"]
+            and not s.get("left")
+            and s.get("betLocked")
+            and s["bankroll"] >= engine.MIN_BET
             for s in data["seats"]
         )
         if not (all_humans_locked and any_human_locked):
@@ -1705,14 +1800,41 @@ class BlackjackRuntime:
 
     # --- Socket.IO presence & broadcasting ---
 
+    def _unsubscribe_locked(self, sid: str) -> dict | None:
+        conn = self.connections.pop(sid, None)
+        spec = self.spectators.pop(sid, None)
+        entry = conn or spec
+        if not entry:
+            return None
+        code, actor_key = entry
+        sids = self.user_sockets.get(actor_key)
+        if sids:
+            sids.discard(sid)
+            if not sids:
+                self.user_sockets.pop(actor_key, None)
+        if conn and actor_key not in self._connected_actors(code):
+            row = db.session.get(Room, code)
+            if (
+                row
+                and row.status == "playing"
+                and not (row.payload or {}).get("closed")
+            ):
+                self.seat_departures[(code, actor_key)] = (
+                    time.time() + self.disconnect_leave_seconds()
+                )
+            if row:
+                return copy.deepcopy(row.payload)
+        return None
+
     def subscribe(self, sid: str, code: str, actor: dict) -> dict:
         clean = str(code or "").strip().upper()
+        prev_publish_data: dict | None = None
         with self.lock:
             row = self._get_row(clean)
             data = copy.deepcopy(row.payload)
+            mine = self._viewer_seat_index(data, actor["key"])
             if data.get("_storage_pruned") or data.get("closed"):
                 raise Rejected("This table has closed.", code="ROOM_CLOSED", status=409)
-            mine = self._viewer_seat_index(data, actor["key"])
             if mine is not None:
                 changed = self._refresh_appearance(data, mine, actor)
                 data["seats"][mine]["lastSeen"] = time.time()
@@ -1721,7 +1843,7 @@ class BlackjackRuntime:
                     row.payload = data
                     row.updated_at = utcnow()
                     db.session.commit()
-            self.unsubscribe(sid)
+            prev_publish_data = self._unsubscribe_locked(sid)
             if mine is not None:
                 self.connections[sid] = (clean, actor["key"])
                 self.seat_departures.pop((clean, actor["key"]), None)
@@ -1729,34 +1851,14 @@ class BlackjackRuntime:
                 self.spectators[sid] = (clean, actor["key"])
             self.user_sockets.setdefault(actor["key"], set()).add(sid)
             view = self.view(data, actor["key"])
+        if prev_publish_data and prev_publish_data.get("code") != data.get("code"):
+            self.publish(prev_publish_data)
         self.publish(data)
         return view
 
     def unsubscribe(self, sid: str) -> None:
-        publish_data = None
         with self.lock:
-            conn = self.connections.pop(sid, None)
-            spec = self.spectators.pop(sid, None)
-            entry = conn or spec
-            if entry:
-                code, actor_key = entry
-                sids = self.user_sockets.get(actor_key)
-                if sids:
-                    sids.discard(sid)
-                    if not sids:
-                        self.user_sockets.pop(actor_key, None)
-                if conn and actor_key not in self._connected_actors(code):
-                    row = db.session.get(Room, code)
-                    if (
-                        row
-                        and row.status == "playing"
-                        and not (row.payload or {}).get("closed")
-                    ):
-                        self.seat_departures[(code, actor_key)] = (
-                            time.time() + self.disconnect_leave_seconds()
-                        )
-                    if row:
-                        publish_data = row.payload
+            publish_data = self._unsubscribe_locked(sid)
         if publish_data:
             self.publish(publish_data)
 

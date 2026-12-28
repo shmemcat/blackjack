@@ -136,6 +136,7 @@ class Wallet(db.Model):
     balance_cents = db.Column(db.BigInteger, nullable=False, default=500000)
     last_daily_claim_date = db.Column(db.String(10), nullable=True)  # Local "YYYY-MM-DD"
     last_daily_claim_at = db.Column(db.DateTime, nullable=True)  # UTC timestamp
+    last_daily_claim_offset = db.Column(db.Integer, nullable=True)  # JS UTC offset minutes at claim
     rebought_from_broke = db.Column(db.Boolean, nullable=False, default=False)
     updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
 

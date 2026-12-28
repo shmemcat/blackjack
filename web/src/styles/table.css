@@ -1660,6 +1660,10 @@
   grid-template-columns: repeat(2, var(--action-btn-width));
 }
 
+.action-dock-result:has(> :only-child) {
+  grid-template-columns: var(--action-btn-width);
+}
+
 /* Identical height, width, padding, and font-size across every tray state */
 .action-dock .action-btn {
   width: 100%;
@@ -1691,6 +1695,10 @@
   .action-dock-betting,
   .action-dock-result {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .action-dock-result:has(> :only-child) {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -3599,10 +3607,8 @@
     grid-template-rows: var(--m-dock-inner-h);
   }
 
-  .action-dock-spectator-grid {
-    display: grid;
+  .action-dock-result:has(> :only-child) {
     grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: var(--m-dock-inner-h);
   }
 
   .action-dock .action-btn {
@@ -3617,8 +3623,7 @@
   }
 
   .action-dock-betting .action-btn,
-  .action-dock-result .action-btn,
-  .action-dock-spectator-grid .action-btn {
+  .action-dock-result .action-btn {
     font-size: clamp(12px, min(3.4vw, 1.7dvh), 15px);
     letter-spacing: 0.14em;
     text-indent: 0.14em;
@@ -4209,6 +4214,19 @@
     font-size: 9px;
   }
 
+  .table-top-left .table-room-code-pill {
+    position: absolute;
+    right: 0;
+    bottom: 4px;
+    margin: 0;
+    min-height: 0;
+    padding: 2px 7px;
+    gap: 4px;
+    font-size: 9px;
+    line-height: 1.1;
+    letter-spacing: 0.08em;
+  }
+
   .table-shoe {
     gap: var(--m-shoe-gap, 10px);
   }
@@ -4356,9 +4374,11 @@
   color: #fff;
 }
 
-.action-dock-spectator-grid {
-  display: flex;
-  justify-content: center;
+.leave-confirm-copy {
+  margin: 0 0 18px;
+  color: var(--muted);
+  font-size: 14.5px;
+  line-height: 1.55;
 }
 
 .table-error-page {
