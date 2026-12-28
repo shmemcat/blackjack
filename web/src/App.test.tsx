@@ -8,6 +8,7 @@ import { DEFAULT_USER_OPTIONS, type DemoUser } from "./lib/mockData";
 const appState = {
   user: null as DemoUser | null,
   authLoading: true,
+  walletLoading: true,
   signIn: vi.fn(),
   signOut: vi.fn(),
   updateProfile: vi.fn(),
@@ -17,6 +18,8 @@ const appState = {
   refreshWallet: vi.fn(),
   setWalletFromServer: vi.fn(),
   claimDaily: vi.fn(),
+  registerNavigationGuard: vi.fn(() => () => {}),
+  requestGuardedNavigation: vi.fn(() => true),
   options: DEFAULT_USER_OPTIONS,
   updateOptions: vi.fn(),
   sfxVolume: 0.7,

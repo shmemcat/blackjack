@@ -1177,6 +1177,7 @@ def settle_table_round(state: dict) -> dict:
     for raw_seat in state["seats"]:
         seat = copy.deepcopy(raw_seat)
         seat["betLocked"] = False
+        seat["waitingForNextRound"] = False
         if not seat["hands"]:
             seats.append(seat)
             continue

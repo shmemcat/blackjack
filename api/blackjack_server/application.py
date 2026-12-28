@@ -243,10 +243,20 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         "BLACKJACK_REQUIRE_ACCOUNTS",
         os.environ.get("BLACKJACK_REQUIRE_ACCOUNTS", "0") == "1",
     )
-    start_worker = override.pop(
-        "BLACKJACK_START_WORKER",
-        os.environ.get("BLACKJACK_START_WORKER", "1") == "1",
+    start_worker = bool(
+        override.pop(
+            "BLACKJACK_START_WORKER",
+            os.environ.get("BLACKJACK_START_WORKER", "1") == "1",
+        )
     )
+    if "BLACKJACK_RECOVER_ON_STARTUP" in override:
+        recover_on_startup = bool(override.pop("BLACKJACK_RECOVER_ON_STARTUP"))
+    elif "RECOVER_ON_STARTUP" in override:
+        recover_on_startup = bool(override.pop("RECOVER_ON_STARTUP"))
+    elif os.environ.get("BLACKJACK_RECOVER_ON_STARTUP") is not None:
+        recover_on_startup = os.environ.get("BLACKJACK_RECOVER_ON_STARTUP") == "1"
+    else:
+        recover_on_startup = start_worker
 
     game_tokens = override.pop("CARDS_GAME_ACCOUNT_TOKENS", None)
     if game_tokens is None:
@@ -281,6 +291,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         CARDS_COOKIE_SECURE=urlsplit(public_url).scheme == "https",
         CARDS_COOKIE_NAME=os.environ.get("CARDS_COOKIE_NAME"),
         BLACKJACK_REQUIRE_ACCOUNTS=bool(require_accounts),
+        BLACKJACK_RECOVER_ON_STARTUP=recover_on_startup,
         BLACKJACK_GAME_ACCOUNT_TOKENS=game_tokens,
         BLACKJACK_VERSION=os.environ.get("BLACKJACK_SERVER_VERSION", "development"),
         BLACKJACK_REVISION=os.environ.get("BLACKJACK_SOURCE_REVISION", "unknown"),
@@ -941,7 +952,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     with app.app_context():
         if auto_create:
             upgrade_schema()
-        if schema_ready():
+        if recover_on_startup and schema_ready():
             runtime.recover_on_startup()
 
     if start_worker:

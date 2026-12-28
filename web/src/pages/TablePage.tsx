@@ -66,7 +66,7 @@ type TableOverlay =
   | "rules"
   | "leave-confirm"
   | null;
-type PendingLeaveTarget = "play" | "options" | "rules";
+type PendingLeaveTarget = "play" | "options" | "rules" | "home" | "user";
 
 export interface PlayerSeatBadgeProps {
   name: string;
@@ -730,7 +730,15 @@ function LiveTableBoard({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { user, wallet, options, pushToast, sfxVolume, sfxMuted } = useApp();
+  const {
+    user,
+    wallet,
+    options,
+    pushToast,
+    sfxVolume,
+    sfxMuted,
+    registerNavigationGuard,
+  } = useApp();
 
   const routeState = (location.state as CreateTableRouteState | null) ?? null;
   const startingBankroll =
@@ -805,14 +813,48 @@ function LiveTableBoard({
   const [pendingLeaveTarget, setPendingLeaveTarget] =
     useState<PendingLeaveTarget | null>(null);
 
+  const isActiveRoundPhase =
+    state.phase === "dealing" ||
+    state.phase === "insurance" ||
+    state.phase === "player_turn" ||
+    state.phase === "dealer_turn";
+
   const hasActiveHand =
     !isSpectating &&
     !table.loadError &&
-    (state.phase === "dealing" ||
-      state.phase === "insurance" ||
-      state.phase === "player_turn" ||
-      state.phase === "dealer_turn") &&
+    isActiveRoundPhase &&
     mySeat.hands.length > 0;
+
+  useEffect(() => {
+    if (!hasActiveHand || !registerNavigationGuard) return;
+    return registerNavigationGuard((destination) => {
+      const target: PendingLeaveTarget =
+        destination === "/"
+          ? "home"
+          : destination === "/user"
+            ? "user"
+            : destination === "/options"
+              ? "options"
+              : destination === "/rules"
+                ? "rules"
+                : "play";
+      setPendingLeaveTarget(target);
+      setActiveOverlay("leave-confirm");
+      return false;
+    });
+  }, [hasActiveHand, registerNavigationGuard]);
+
+  useEffect(() => {
+    if (!hasActiveHand) return;
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [hasActiveHand]);
 
   const handleLeaveToPlay = () => {
     void leaveTable().finally(() => {
@@ -830,7 +872,15 @@ function LiveTableBoard({
     if (target === "play") {
       handleLeaveToPlay();
     } else {
-      navigate(target === "options" ? "/options" : "/rules");
+      const destination =
+        target === "options"
+          ? "/options"
+          : target === "rules"
+            ? "/rules"
+            : target === "home"
+              ? "/"
+              : "/user";
+      navigate(destination);
     }
   };
 
@@ -839,7 +889,15 @@ function LiveTableBoard({
     setPendingLeaveTarget(null);
     setActiveOverlay(null);
     const destination =
-      target === "options" ? "/options" : target === "rules" ? "/rules" : "/play";
+      target === "options"
+        ? "/options"
+        : target === "rules"
+          ? "/rules"
+          : target === "home"
+            ? "/"
+            : target === "user"
+              ? "/user"
+              : "/play";
     void leaveTable().finally(() => {
       navigate(destination);
     });
@@ -1017,7 +1075,7 @@ function LiveTableBoard({
   }, [activeOverlay]);
 
   const isWaitingForNextRound =
-    !isSpectating && Boolean(mySeat.waitingForNextRound);
+    !isSpectating && isActiveRoundPhase && Boolean(mySeat.waitingForNextRound);
   const needsRebuy =
     !isSpectating &&
     !isWaitingForNextRound &&
@@ -2237,20 +2295,22 @@ function LiveTableBoard({
                       showSettledUI,
                       state.dealer.cards,
                     );
-                    const peerBetLockedLabel = peer.waitingForNextRound
-                      ? "Next Hand"
-                      : peer.left
-                        ? "Left"
-                        : state.phase === "betting" && peer.betLocked && peer.bet > 0
-                          ? "Bet Locked"
-                          : "";
-                    const peerBetLockedTitle = peer.waitingForNextRound
-                      ? `${peer.displayName} joins on the next hand`
-                      : peer.left
-                        ? `${peer.displayName} left — settling hand`
-                        : peerBetLockedLabel
-                          ? `${peer.displayName} bet ${formatCurrency(peer.bet)}`
-                          : undefined;
+                    const peerBetLockedLabel =
+                      isActiveRoundPhase && peer.waitingForNextRound
+                        ? "Next Hand"
+                        : peer.left
+                          ? "Left"
+                          : state.phase === "betting" && peer.betLocked && peer.bet > 0
+                            ? "Bet Locked"
+                            : "";
+                    const peerBetLockedTitle =
+                      isActiveRoundPhase && peer.waitingForNextRound
+                        ? `${peer.displayName} joins on the next hand`
+                        : peer.left
+                          ? `${peer.displayName} left — settling hand`
+                          : peerBetLockedLabel
+                            ? `${peer.displayName} bet ${formatCurrency(peer.bet)}`
+                            : undefined;
 
                     const peerCue =
                       peerActionCue && peerActionCue.seatId === peer.id
@@ -2614,7 +2674,9 @@ function LiveTableBoard({
               label={
                 isPlayerNaturalOnInsurance
                   ? "Even Money"
-                  : `Insure ${formatCurrency(insuranceCost)}`
+                  : insuranceCost > 0
+                    ? `Insure ${formatCurrency(insuranceCost)}`
+                    : "Insurance"
               }
               className="action-btn"
               disabled={!needsInsuranceDecision}
@@ -3010,7 +3072,11 @@ function LiveTableBoard({
                     ? "Leave & Open Options"
                     : pendingLeaveTarget === "rules"
                       ? "Leave & View Rules"
-                      : "Leave Table"
+                      : pendingLeaveTarget === "home"
+                        ? "Leave & Go Home"
+                        : pendingLeaveTarget === "user"
+                          ? "Leave & View Account"
+                          : "Leave Table"
                 }
                 variant="secondary"
                 onClick={confirmLeaveTarget}

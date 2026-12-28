@@ -456,8 +456,17 @@ def test_startup_orphan_lobby_recovery_and_loop_session_cleanup(tmp_path, monkey
         assert db.session.get(Room, online_code).status == "playing"
         assert db.session.get(Room, solo_code).status == "playing"
 
-    # Process 2 boots against the same DB -> recover_on_startup closes disconnected orphan tables
-    app2, _ = create_app(dict(base_cfg), accounts_provider=FakeAccounts())
+    # Process 2 boots with BLACKJACK_START_WORKER=False and default RECOVER_ON_STARTUP -> does NOT close live rooms
+    app_no_recover, _ = create_app(dict(base_cfg), accounts_provider=FakeAccounts())
+    with app_no_recover.app_context():
+        assert db.session.get(Room, online_code).status == "playing"
+        assert db.session.get(Room, solo_code).status == "playing"
+
+    # Process 3 boots with explicit BLACKJACK_RECOVER_ON_STARTUP=True -> closes disconnected orphan tables
+    app2, _ = create_app(
+        {**base_cfg, "BLACKJACK_RECOVER_ON_STARTUP": True},
+        accounts_provider=FakeAccounts(),
+    )
     runtime2 = app2.extensions["blackjack_runtime"]
     with app2.app_context():
         recovered_online = db.session.get(Room, online_code)

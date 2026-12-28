@@ -124,12 +124,9 @@ def can_claim_daily(
             ):
                 return False
         else:
-            # Legacy row without stored offset: allow after 20h cooldown or if prior timestamp
-            # is already on an earlier calendar day in the current offset.
-            prior_in_current_tz = local_time_from_utc(
-                prior_at, effective_offset
-            ).date().isoformat()
-            if today_local <= prior_in_current_tz and elapsed < TIMEZONE_SHIFT_COOLDOWN_SECONDS:
+            # Legacy row without stored offset: require the full cooldown before next claim
+            # so an arbitrary minute offset cannot forge a fake midnight crossing.
+            if elapsed < TIMEZONE_SHIFT_COOLDOWN_SECONDS:
                 return False
     return True
 

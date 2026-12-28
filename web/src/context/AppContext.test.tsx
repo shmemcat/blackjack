@@ -348,4 +348,226 @@ describe("AppContext", () => {
     );
     expect(dailyToast?.message).toBe("Bankroll is now $1,012.50.");
   });
+
+  it("skips refreshWallet while authLoading or authWorking and discards stale responses across auth transitions", async () => {
+    let resolveSession!: (sess: AccountSession) => void;
+    accountMocks.session.mockReset().mockImplementationOnce(
+      () =>
+        new Promise<AccountSession>((resolve) => {
+          resolveSession = resolve;
+        }),
+    );
+
+    const aliceWallet = {
+      balance: 12000,
+      balanceCents: 1200000,
+      isGuest: false,
+      dailyAvailable: true,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    const guestWallet = {
+      balance: 1000,
+      balanceCents: 100000,
+      isGuest: true,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-alice",
+      accounts_enabled: true,
+      wallet: aliceWallet,
+    });
+
+    const { result } = renderHook(() => useApp(), { wrapper });
+
+    // While initial authLoading is true, refreshWallet must skip and walletLoading stays true
+    expect(result.current.authLoading).toBe(true);
+    expect(result.current.walletLoading).toBe(true);
+    await act(async () => {
+      await result.current.refreshWallet();
+    });
+    expect(apiMocks.fetchWallet).not.toHaveBeenCalled();
+
+    // Resolve initial Alice session -> wallet loads and walletLoading finishes
+    await act(async () => {
+      resolveSession(aliceSession);
+    });
+    await waitFor(() => {
+      expect(result.current.authLoading).toBe(false);
+      expect(result.current.walletLoading).toBe(false);
+      expect(result.current.wallet?.balance).toBe(12000);
+    });
+
+    // Start an in-flight refreshWallet() for Alice that resolves slowly
+    let resolveStaleAliceWallet!: (w: typeof aliceWallet) => void;
+    apiMocks.fetchWallet.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveStaleAliceWallet = resolve;
+        }),
+    );
+
+    let staleRefreshPromise!: Promise<void>;
+    act(() => {
+      staleRefreshPromise = result.current.refreshWallet();
+    });
+    expect(apiMocks.fetchWallet).toHaveBeenCalledTimes(1);
+
+    // Before stale refreshWallet resolves, Alice signs out (and hold syncGameSession open to verify authWorkingRef)
+    accountMocks.session.mockResolvedValueOnce(aliceSession);
+    accountMocks.logout.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest",
+    });
+    let resolveSignOutSync!: (v: {
+      csrf_token: string;
+      accounts_enabled: boolean;
+      wallet: typeof guestWallet;
+    }) => void;
+    apiMocks.syncGameSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSignOutSync = resolve;
+        }),
+    );
+
+    let signOutPromise!: Promise<void>;
+    act(() => {
+      signOutPromise = result.current.signOut();
+    });
+
+    // Wait until logout finished and signOut is now awaiting syncGameSession
+    await waitFor(() => {
+      expect(apiMocks.syncGameSession).toHaveBeenCalledTimes(2);
+    });
+
+    // authWorkingRef must still be true during signOut's syncGameSession -> concurrent refreshWallet skips
+    await act(async () => {
+      await result.current.refreshWallet();
+    });
+    expect(apiMocks.fetchWallet).toHaveBeenCalledTimes(1);
+
+    // Finish signOut syncGameSession with guest wallet ($1,000)
+    await act(async () => {
+      resolveSignOutSync({
+        csrf_token: "game-csrf-guest",
+        accounts_enabled: true,
+        wallet: guestWallet,
+      });
+      await signOutPromise;
+    });
+    expect(result.current.user).toBeNull();
+    expect(result.current.wallet?.balance).toBe(1000);
+    expect(result.current.wallet?.isGuest).toBe(true);
+
+    // Now the stale Alice refreshWallet ($12,000) resolves -> must be discarded!
+    await act(async () => {
+      resolveStaleAliceWallet(aliceWallet);
+      await staleRefreshPromise;
+    });
+    expect(result.current.wallet?.balance).toBe(1000);
+    expect(result.current.wallet?.isGuest).toBe(true);
+  });
+
+  it("discards stale signIn syncGameSession wallet update if auth generation advances mid-flight", async () => {
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-initial",
+      accounts_enabled: true,
+      wallet: {
+        balance: 1000,
+        balanceCents: 100000,
+        isGuest: true,
+        dailyAvailable: false,
+        dailyAmount: 1000,
+        lastDailyClaimDate: null,
+      },
+    });
+    accountMocks.session.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest",
+    });
+
+    const { result } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => expect(result.current.authLoading).toBe(false));
+
+    // Begin signIn for Alice, stall its syncGameSession
+    accountMocks.session.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest",
+    });
+    accountMocks.login.mockResolvedValueOnce(aliceSession);
+    let resolveSignInSync!: (v: {
+      csrf_token: string;
+      accounts_enabled: boolean;
+      wallet: {
+        balance: number;
+        balanceCents: number;
+        isGuest: boolean;
+        dailyAvailable: boolean;
+        dailyAmount: number;
+        lastDailyClaimDate: null;
+      };
+    }) => void;
+    apiMocks.syncGameSession.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveSignInSync = resolve;
+        }),
+    );
+
+    let signInPromise!: Promise<void>;
+    act(() => {
+      signInPromise = result.current.signIn("Alice", "pw");
+    });
+
+    await waitFor(() => {
+      expect(apiMocks.syncGameSession).toHaveBeenCalledTimes(2);
+    });
+
+    // Another auth transition (signOut) runs before signIn's syncGameSession settles
+    accountMocks.session.mockResolvedValueOnce(aliceSession);
+    accountMocks.logout.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest-2",
+    });
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-guest-2",
+      accounts_enabled: true,
+      wallet: {
+        balance: 1000,
+        balanceCents: 100000,
+        isGuest: true,
+        dailyAvailable: false,
+        dailyAmount: 1000,
+        lastDailyClaimDate: null,
+      },
+    });
+
+    await act(async () => {
+      await result.current.signOut();
+    });
+    expect(result.current.wallet?.balance).toBe(1000);
+
+    // Late signIn syncGameSession resolves with Alice's $9,999 -> must be ignored!
+    await act(async () => {
+      resolveSignInSync({
+        csrf_token: "game-csrf-alice",
+        accounts_enabled: true,
+        wallet: {
+          balance: 9999,
+          balanceCents: 999900,
+          isGuest: false,
+          dailyAvailable: true,
+          dailyAmount: 1000,
+          lastDailyClaimDate: null,
+        },
+      });
+      await signInPromise;
+    });
+
+    expect(result.current.user).toBeNull();
+    expect(result.current.wallet?.balance).toBe(1000);
+  });
 });

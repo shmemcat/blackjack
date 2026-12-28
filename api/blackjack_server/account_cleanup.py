@@ -27,6 +27,7 @@ from .models import (
     Wallet,
     db,
 )
+from .statistics import _stats_write_lock
 from .storage_cleanup import mark_closed
 from .time_utils import utcnow
 
@@ -36,7 +37,7 @@ def delete_user_data(user_id: int, request_id: str, runtime) -> dict:
     touched_rooms: list[dict] = []
     achievements_to_emit: list[dict[int, list[dict]]] = []
 
-    with runtime.lock:
+    with runtime.lock, _stats_write_lock:
         existing = db.session.get(DeletedAccount, user_id)
         if existing is not None:
             return {
@@ -176,6 +177,10 @@ def delete_user_data(user_id: int, request_id: str, runtime) -> dict:
                         achievements_to_emit.append(newly)
                     runtime.schedule_next_work(updated)
                     row.status = updated["status"]
+
+            if updated.get("closed") or row.status == "closed":
+                if hasattr(runtime, "room_last_poll"):
+                    runtime.room_last_poll.pop(row.code, None)
 
             row.payload = updated
             row.updated_at = now

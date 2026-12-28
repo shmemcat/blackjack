@@ -121,6 +121,7 @@ class BlackjackRuntime:
         self.spectators: dict[str, tuple[str, str]] = {}  # sid -> (code, actor_key)
         self.user_sockets: dict[str, set[str]] = {}  # actor_key -> {sid}
         self.seat_departures: dict[tuple[str, str], float] = {}
+        self.room_last_poll: dict[str, float] = {}  # code -> last HTTP poll / subscribe unix ts
         self.actor_utc_offsets: dict[str, int] = {}
         self.actor_time_zones: dict[str, str | None] = {}
         self.worker: threading.Thread | None = None
@@ -185,6 +186,7 @@ class BlackjackRuntime:
                 if data.get("status") == "playing":
                     data = self._force_settle_round(data)
                 mark_closed(data, "empty")
+                self.room_last_poll.pop(row.code, None)
                 data["revision"] = int(data.get("revision", 0)) + 1
                 row.status = "closed"
                 row.payload = data
@@ -1025,9 +1027,11 @@ class BlackjackRuntime:
             mine = self._viewer_seat_index(data, actor["key"])
             if data.get("_storage_pruned") or data.get("closed"):
                 raise Rejected("This table has closed.", code="ROOM_CLOSED", status=409)
+            now_ts = time.time()
+            self.room_last_poll[row.code] = now_ts
             if mine is not None:
                 changed = self._refresh_appearance(data, mine, actor, utc_offset=utc_offset)
-                data["seats"][mine]["lastSeen"] = time.time()
+                data["seats"][mine]["lastSeen"] = now_ts
                 if changed:
                     data["revision"] += 1
                     row.payload = data
@@ -1165,9 +1169,7 @@ class BlackjackRuntime:
             data = copy.deepcopy(row.payload)
 
             if action == "take_seat":
-                if data.get("mode") != "online":
-                    self._find_seat_index(data, actor["key"])
-                seat_idx = None
+                seat_idx = self._viewer_seat_index(data, actor["key"])
             else:
                 seat_idx = self._find_seat_index(data, actor["key"])
 
@@ -1235,6 +1237,10 @@ class BlackjackRuntime:
             row.status = data["status"]
             row.payload = data
             row.updated_at = utcnow()
+            if data.get("closed") or data.get("status") == "closed":
+                self.room_last_poll.pop(row.code, None)
+            else:
+                self.room_last_poll[row.code] = time.time()
 
             if action_id:
                 db.session.add(
@@ -1696,6 +1702,8 @@ class BlackjackRuntime:
                 row.status = updated["status"]
                 row.payload = updated
                 row.updated_at = utcnow()
+                if updated.get("closed") or updated.get("status") == "closed":
+                    self.room_last_poll.pop(row.code, None)
                 db.session.commit()
                 to_publish.append(updated)
                 advanced += 1
@@ -1835,9 +1843,11 @@ class BlackjackRuntime:
             mine = self._viewer_seat_index(data, actor["key"])
             if data.get("_storage_pruned") or data.get("closed"):
                 raise Rejected("This table has closed.", code="ROOM_CLOSED", status=409)
+            now_ts = time.time()
+            self.room_last_poll[clean] = now_ts
             if mine is not None:
                 changed = self._refresh_appearance(data, mine, actor)
-                data["seats"][mine]["lastSeen"] = time.time()
+                data["seats"][mine]["lastSeen"] = now_ts
                 if changed:
                     data["revision"] += 1
                     row.payload = data
@@ -1944,6 +1954,8 @@ class BlackjackRuntime:
         if not code:
             return
         if data.get("closed") or data.get("status") == "closed":
+            with self.lock:
+                self.room_last_poll.pop(code, None)
             self.disconnect_spectators(code, reason="room_closed")
         with self.lock:
             targets = [

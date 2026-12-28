@@ -99,6 +99,7 @@ def main(argv=None):
         {
             "BLACKJACK_AUTO_CREATE_SCHEMA": False,
             "BLACKJACK_START_WORKER": False,
+            "BLACKJACK_RECOVER_ON_STARTUP": False,
             "BLACKJACK_REQUIRE_ACCOUNTS": False,
         }
     )

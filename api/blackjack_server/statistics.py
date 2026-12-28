@@ -228,7 +228,6 @@ def record_settled_round(room_data: dict) -> dict[int, list[dict]]:
     mode = "online" if room_data.get("mode") == "online" else "solo"
     dealer_cards = room_data["dealer"]["cards"]
     now = utcnow()
-    deleted_ids = _deleted_user_ids()
     human_count = sum(
         1 for s in room_data["seats"] if not s["isBot"] and s["hands"]
     )
@@ -236,106 +235,118 @@ def record_settled_round(room_data: dict) -> dict[int, list[dict]]:
 
     newly_unlocked_by_user: dict[int, list[dict]] = {}
 
-    for seat in room_data["seats"]:
-        user_id = seat.get("userId")
-        if seat["isBot"] or not user_id or not seat["hands"]:
-            continue
-        if user_id in deleted_ids:
-            continue
+    with _stats_write_lock:
+        deleted_ids = _deleted_user_ids()
+        for seat in room_data["seats"]:
+            user_id = seat.get("userId")
+            if seat["isBot"] or not user_id or not seat["hands"]:
+                continue
+            if user_id in deleted_ids:
+                continue
 
-        existing = HandResult.query.filter_by(
-            room_code=room_code, round_number=round_number, user_id=user_id
-        ).first()
-        if existing:
-            continue
+            existing = HandResult.query.filter_by(
+                room_code=room_code, round_number=round_number, user_id=user_id
+            ).first()
+            if existing:
+                continue
 
-        summary = summarize_seat_settlement(seat, dealer_cards)
-        if not summary:
-            continue
+            summary = summarize_seat_settlement(seat, dealer_cards)
+            if not summary:
+                continue
 
-        hands = seat["hands"]
-        hands_played = len(hands)
-        hands_won = sum(1 for h in hands if h.get("outcome") in ("win", "blackjack"))
-        hands_lost = sum(1 for h in hands if h.get("outcome") in ("loss", "bust"))
-        hands_pushed = sum(1 for h in hands if h.get("outcome") == "push")
-        natural_bjs = sum(1 for h in hands if h.get("outcome") == "blackjack")
-        doubles_played = sum(1 for h in hands if h.get("isDoubled"))
-        doubles_won = sum(
-            1 for h in hands if h.get("isDoubled") and h.get("outcome") == "win"
-        )
-        splits_played = 1 if len(hands) > 1 else 0
-        splits_won = (
-            1
-            if len(hands) > 1
-            and all(h.get("outcome") in ("win", "blackjack") for h in hands)
-            else 0
-        )
+            hands = seat["hands"]
+            hands_played = len(hands)
+            hands_won = sum(1 for h in hands if h.get("outcome") in ("win", "blackjack"))
+            hands_lost = sum(1 for h in hands if h.get("outcome") in ("loss", "bust"))
+            hands_pushed = sum(1 for h in hands if h.get("outcome") == "push")
+            natural_bjs = sum(1 for h in hands if h.get("outcome") == "blackjack")
+            doubles_played = sum(1 for h in hands if h.get("isDoubled"))
+            doubles_won = sum(
+                1 for h in hands if h.get("isDoubled") and h.get("outcome") == "win"
+            )
+            splits_played = 1 if len(hands) > 1 else 0
+            splits_won = (
+                1
+                if len(hands) > 1
+                and all(h.get("outcome") in ("win", "blackjack") for h in hands)
+                else 0
+            )
 
-        strat = seat.get("strategyStats") or {}
-        detail = _compute_round_flags(room_data, seat, summary, now)
+            strat = seat.get("strategyStats") or {}
+            detail = _compute_round_flags(room_data, seat, summary, now)
 
-        # Snapshot prior unlocked IDs so we can detect newly earned achievements
-        prior_unlocks = {
-            row.achievement_id
-            for row in AchievementUnlock.query.filter_by(user_id=user_id).all()
-        }
+            # Snapshot prior unlocked IDs so we can detect newly earned achievements
+            prior_unlocks = {
+                row.achievement_id
+                for row in AchievementUnlock.query.filter_by(user_id=user_id).all()
+            }
 
-        row = HandResult(
-            room_code=room_code,
-            round_number=round_number,
-            shoe_id=shoe_id,
-            user_id=user_id,
-            mode=mode,
-            completed_at=now,
-            hands_played=hands_played,
-            hands_won=hands_won,
-            hands_lost=hands_lost,
-            hands_pushed=hands_pushed,
-            round_won=summary["totalNet"] > 0,
-            natural_blackjacks=natural_bjs,
-            doubles_played=doubles_played,
-            doubles_won=doubles_won,
-            splits_played=splits_played,
-            splits_won=splits_won,
-            total_wagered_cents=to_cents(summary["totalBet"]),
-            net_profit_cents=to_cents(summary["totalNet"]),
-            bankroll_after_cents=to_cents(seat["bankroll"]),
-            insurance_wagered_cents=to_cents(seat.get("insuranceBet", 0)),
-            insurance_net_cents=to_cents(summary["insuranceNet"]),
-            strategy_decisions=int(strat.get("roundDecisions", 0)),
-            strategy_optimal=int(strat.get("roundOptimal", 0)),
-            best_strategy_streak=int(strat.get("roundBestStreak", 0)),
-            human_count=human_count,
-            table_capacity=capacity,
-            utc_offset_minutes=int(seat.get("utcOffsetMinutes", 0)),
-            detail=detail,
-        )
-        db.session.add(row)
-        db.session.flush()
+            row = HandResult(
+                room_code=room_code,
+                round_number=round_number,
+                shoe_id=shoe_id,
+                user_id=user_id,
+                mode=mode,
+                completed_at=now,
+                hands_played=hands_played,
+                hands_won=hands_won,
+                hands_lost=hands_lost,
+                hands_pushed=hands_pushed,
+                round_won=summary["totalNet"] > 0,
+                natural_blackjacks=natural_bjs,
+                doubles_played=doubles_played,
+                doubles_won=doubles_won,
+                splits_played=splits_played,
+                splits_won=splits_won,
+                total_wagered_cents=to_cents(summary["totalBet"]),
+                net_profit_cents=to_cents(summary["totalNet"]),
+                bankroll_after_cents=to_cents(seat["bankroll"]),
+                insurance_wagered_cents=to_cents(seat.get("insuranceBet", 0)),
+                insurance_net_cents=to_cents(summary["insuranceNet"]),
+                strategy_decisions=int(strat.get("roundDecisions", 0)),
+                strategy_optimal=int(strat.get("roundOptimal", 0)),
+                best_strategy_streak=int(strat.get("roundBestStreak", 0)),
+                human_count=human_count,
+                table_capacity=capacity,
+                utc_offset_minutes=int(seat.get("utcOffsetMinutes", 0)),
+                detail=detail,
+            )
+            db.session.add(row)
+            db.session.flush()
 
-        # Re-evaluate achievements & persist any newly earned unlocks
-        _, achievements_list, _ = _compute_user_profile_bundle(user_id)
-        earned_now: list[dict] = []
-        for ach in achievements_list:
-            if ach["unlocked"] and ach["id"] not in prior_unlocks:
-                db.session.add(
-                    AchievementUnlock(
-                        user_id=user_id,
-                        achievement_id=ach["id"],
-                        earned_at=now,
+            # Re-evaluate achievements & persist any newly earned unlocks
+            _, achievements_list, _ = _compute_user_profile_bundle(user_id)
+            earned_now: list[dict] = []
+            for ach in achievements_list:
+                if ach["unlocked"] and ach["id"] not in prior_unlocks:
+                    if db.session.get(AchievementUnlock, (user_id, ach["id"])) is not None:
+                        prior_unlocks.add(ach["id"])
+                        continue
+                    try:
+                        with db.session.begin_nested():
+                            db.session.add(
+                                AchievementUnlock(
+                                    user_id=user_id,
+                                    achievement_id=ach["id"],
+                                    earned_at=now,
+                                )
+                            )
+                            db.session.flush()
+                    except IntegrityError:
+                        prior_unlocks.add(ach["id"])
+                        continue
+                    prior_unlocks.add(ach["id"])
+                    earned_now.append(
+                        {
+                            "id": ach["id"],
+                            "name": ach["name"],
+                            "description": ach["description"],
+                            "icon": ach["icon"],
+                            **({"tier": ach["tier"]} if ach.get("tier") else {}),
+                        }
                     )
-                )
-                earned_now.append(
-                    {
-                        "id": ach["id"],
-                        "name": ach["name"],
-                        "description": ach["description"],
-                        "icon": ach["icon"],
-                        **({"tier": ach["tier"]} if ach.get("tier") else {}),
-                    }
-                )
-        if earned_now:
-            newly_unlocked_by_user[user_id] = earned_now
+            if earned_now:
+                newly_unlocked_by_user[user_id] = earned_now
 
     return newly_unlocked_by_user
 
@@ -428,10 +439,10 @@ def record_practice_answer(
 def unlock_client_achievement(user_id: int, achievement_id: str) -> list[str]:
     if achievement_id not in CLIENT_UNLOCKABLE_ACHIEVEMENTS:
         raise ValueError("Achievement cannot be unlocked directly")
-    if user_id in _deleted_user_ids():
-        raise ValueError("Account deleted")
 
     with _stats_write_lock:
+        if user_id in _deleted_user_ids():
+            raise ValueError("Account deleted")
         existing = db.session.get(AchievementUnlock, (user_id, achievement_id))
         if existing is None:
             try:

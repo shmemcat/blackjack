@@ -68,8 +68,10 @@ def cleanup_closed_rooms(runtime, now: float | None = None, *, limit: int = BATC
                 (float(s.get("lastSeen") or 0.0) for s in seats),
                 default=0.0,
             )
+            last_poll = float(getattr(runtime, "room_last_poll", {}).get(row.code, 0.0))
             last_activity = max(
                 last_seen,
+                last_poll,
                 float(data.get("createdAt") or 0.0),
                 float(data.get("roundStartedAt") or 0.0),
             )
@@ -84,6 +86,8 @@ def cleanup_closed_rooms(runtime, now: float | None = None, *, limit: int = BATC
             ):
                 updated = runtime._force_settle_round(updated)
             mark_closed(updated, "empty", now=ts)
+            if hasattr(runtime, "room_last_poll"):
+                runtime.room_last_poll.pop(row.code, None)
             updated["revision"] = int(updated.get("revision", 0)) + 1
             for dep_key in [k for k in runtime.seat_departures if k[0] == row.code]:
                 runtime.seat_departures.pop(dep_key, None)
@@ -118,6 +122,8 @@ def cleanup_closed_rooms(runtime, now: float | None = None, *, limit: int = BATC
         }
         row.payload = pruned
         row.updated_at = utcnow()
+        if hasattr(runtime, "room_last_poll"):
+            runtime.room_last_poll.pop(row.code, None)
         deleted_count = Receipt.query.filter_by(code=row.code).delete(synchronize_session=False)
         receipts_deleted += deleted_count
         compacted += 1

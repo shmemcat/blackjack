@@ -289,9 +289,12 @@ function mergeAccountPreferences(
   return changed ? next : prev;
 }
 
+export type NavigationGuard = (destination: string) => boolean;
+
 export interface AppContextValue {
   user: DemoUser | null;
   authLoading: boolean;
+  walletLoading: boolean;
   signIn: (username: string, password: string) => Promise<void>;
   signOut: () => Promise<void>;
   updateProfile: (
@@ -306,6 +309,9 @@ export interface AppContextValue {
   claimDaily: (
     roomCode?: string,
   ) => Promise<{ wallet: WalletState; room?: ServerRoomView } | null>;
+
+  registerNavigationGuard: (guard: NavigationGuard | null) => () => void;
+  requestGuardedNavigation: (destination: string) => boolean;
 
   options: UserOptions;
   updateOptions: (patch: Partial<UserOptions>) => void;
@@ -330,10 +336,13 @@ const AppContext = createContext<AppContextValue | null>(null);
 export function AppProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<DemoUser | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
+  const authLoadingRef = useRef(true);
+  const [walletLoading, setWalletLoading] = useState(true);
   const accountCsrfRef = useRef<string>("");
   const identityRef = useRef<string | null>(null);
   const authGenerationRef = useRef(0);
   const authWorkingRef = useRef(false);
+  const navigationGuardRef = useRef<NavigationGuard | null>(null);
 
   const [options, setOptions] = useState<UserOptions>(loadStoredOptions);
   const optionsRef = useRef(options);
@@ -412,10 +421,36 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   );
 
+  const registerNavigationGuard = useCallback(
+    (guard: NavigationGuard | null) => {
+      navigationGuardRef.current = guard;
+      return () => {
+        if (navigationGuardRef.current === guard) {
+          navigationGuardRef.current = null;
+        }
+      };
+    },
+    [],
+  );
+
+  const requestGuardedNavigation = useCallback((destination: string) => {
+    const guard = navigationGuardRef.current;
+    if (!guard) return true;
+    return guard(destination);
+  }, []);
+
   const refreshWallet = useCallback(async () => {
+    if (authLoadingRef.current || authWorkingRef.current) return;
+    const version = authGenerationRef.current;
+    const expectedIdentity = identityRef.current;
     try {
       const next = await fetchWallet();
-      setWalletFromServer(next);
+      if (
+        version === authGenerationRef.current &&
+        identityRef.current === expectedIdentity
+      ) {
+        setWalletFromServer(next);
+      }
     } catch {
       // Keep current wallet if backend is temporarily unreachable
     }
@@ -456,6 +491,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (identityRef.current !== nextId) {
       identityRef.current = nextId;
       setWallet(null);
+      setWalletLoading(true);
       invalidateBlackjackSession();
       if (turnSoundSyncTimerRef.current !== null) {
         window.clearTimeout(turnSoundSyncTimerRef.current);
@@ -482,22 +518,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (identityRef.current !== null) {
           identityRef.current = null;
           setWallet(null);
+          setWalletLoading(true);
           invalidateBlackjackSession();
         }
         setUser(null);
       } finally {
         if (!signal?.aborted && version === authGenerationRef.current) {
+          authLoadingRef.current = false;
           setAuthLoading(false);
         }
       }
       if (signal?.aborted || version !== authGenerationRef.current) return;
       try {
         const gameSess = await syncGameSession();
-        if (!signal?.aborted && version === authGenerationRef.current && gameSess.wallet) {
+        if (
+          !signal?.aborted &&
+          version === authGenerationRef.current &&
+          gameSess.wallet
+        ) {
           setWalletFromServer(gameSess.wallet);
         }
       } catch {
         // Ignore if backend is offline
+      } finally {
+        if (!signal?.aborted && version === authGenerationRef.current) {
+          setWalletLoading(false);
+        }
       }
     },
     [applyAccountSession, setWalletFromServer],
@@ -760,16 +806,22 @@ export function AppProvider({ children }: { children: ReactNode }) {
         if (version === authGenerationRef.current) {
           applyAccountSession(sess);
         }
-        try {
-          const gameSess = await syncGameSession();
-          if (gameSess.wallet) {
-            setWalletFromServer(gameSess.wallet);
+        if (version === authGenerationRef.current) {
+          try {
+            const gameSess = await syncGameSession();
+            if (version === authGenerationRef.current && gameSess.wallet) {
+              setWalletFromServer(gameSess.wallet);
+            }
+          } catch {
+            // Ignore if game server is starting up
+          } finally {
+            if (version === authGenerationRef.current) {
+              setWalletLoading(false);
+            }
           }
-        } catch {
-          // Ignore if game server is starting up
         }
         const signedInUser = toAppUser(sess.user);
-        if (signedInUser) {
+        if (signedInUser && version === authGenerationRef.current) {
           pushToast({
             title: `Welcome, ${signedInUser.name}`,
             message: "Signed into your shared Cards account.",
@@ -787,35 +839,46 @@ export function AppProvider({ children }: { children: ReactNode }) {
     authWorkingRef.current = true;
     const version = ++authGenerationRef.current;
     try {
-      const fresh = await accountClient.session();
-      const sess = await accountClient.logout(fresh.csrf_token);
-      if (version === authGenerationRef.current) {
-        applyAccountSession(sess);
+      try {
+        const fresh = await accountClient.session();
+        const sess = await accountClient.logout(fresh.csrf_token);
+        if (version === authGenerationRef.current) {
+          applyAccountSession(sess);
+        }
+      } catch {
+        // Clear local auth view even if accounts endpoint already expired
+        if (version === authGenerationRef.current) {
+          identityRef.current = null;
+          setUser(null);
+          setWallet(null);
+          setWalletLoading(true);
+          invalidateBlackjackSession();
+        }
       }
-    } catch {
-      // Clear local auth view even if accounts endpoint already expired
       if (version === authGenerationRef.current) {
-        identityRef.current = null;
-        setUser(null);
-        setWallet(null);
-        invalidateBlackjackSession();
+        try {
+          const gameSess = await syncGameSession();
+          if (version === authGenerationRef.current && gameSess.wallet) {
+            setWalletFromServer(gameSess.wallet);
+          }
+        } catch {
+          // Ignore
+        } finally {
+          if (version === authGenerationRef.current) {
+            setWalletLoading(false);
+          }
+        }
+      }
+      if (version === authGenerationRef.current) {
+        pushToast({
+          title: "Signed out",
+          message: "You are now browsing as Guest.",
+          icon: "user",
+        });
       }
     } finally {
       authWorkingRef.current = false;
     }
-    try {
-      const gameSess = await syncGameSession();
-      if (gameSess.wallet) {
-        setWalletFromServer(gameSess.wallet);
-      }
-    } catch {
-      // Ignore
-    }
-    pushToast({
-      title: "Signed out",
-      message: "You are now browsing as Guest.",
-      icon: "user",
-    });
   }, [applyAccountSession, pushToast, setWalletFromServer]);
 
   const updateProfile = useCallback(
@@ -879,18 +942,34 @@ export function AppProvider({ children }: { children: ReactNode }) {
         );
         if (version === authGenerationRef.current) {
           applyAccountSession(sess);
+          try {
+            const nextWallet = await fetchWallet();
+            if (
+              version === authGenerationRef.current &&
+              identityRef.current === null
+            ) {
+              setWalletFromServer(nextWallet);
+            }
+          } catch {
+            // Keep cleared wallet if backend is temporarily unreachable
+          } finally {
+            if (version === authGenerationRef.current) {
+              setWalletLoading(false);
+            }
+          }
         }
-        await refreshWallet();
-        pushToast({
-          title: "Account deleted",
-          message: "Your shared Cards account has been permanently removed.",
-          icon: "check-circle",
-        });
+        if (version === authGenerationRef.current) {
+          pushToast({
+            title: "Account deleted",
+            message: "Your shared Cards account has been permanently removed.",
+            icon: "check-circle",
+          });
+        }
       } finally {
         authWorkingRef.current = false;
       }
     },
-    [applyAccountSession, pushToast, refreshWallet],
+    [applyAccountSession, pushToast, setWalletFromServer],
   );
 
   const updateOptions = useCallback(
@@ -993,6 +1072,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     () => ({
       user,
       authLoading,
+      walletLoading,
       signIn,
       signOut,
       updateProfile,
@@ -1002,6 +1082,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshWallet,
       setWalletFromServer,
       claimDaily,
+      registerNavigationGuard,
+      requestGuardedNavigation,
       options,
       updateOptions,
       sfxVolume,
@@ -1019,6 +1101,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [
       user,
       authLoading,
+      walletLoading,
       signIn,
       signOut,
       updateProfile,
@@ -1028,6 +1111,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       refreshWallet,
       setWalletFromServer,
       claimDaily,
+      registerNavigationGuard,
+      requestGuardedNavigation,
       options,
       updateOptions,
       sfxVolume,

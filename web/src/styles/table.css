@@ -3744,9 +3744,23 @@
   top: 30px;
   left: 36px;
   z-index: 15;
-  display: inline-flex;
-  align-items: flex-start;
-  gap: 14px;
+  display: inline-grid;
+  grid-template-columns: auto auto;
+  align-items: start;
+  align-content: start;
+  justify-items: start;
+  gap: 8px 14px;
+}
+
+.table-top-left .table-shoe {
+  grid-column: 1;
+  grid-row: 1 / span 3;
+}
+
+.table-top-left .table-room-code-pill,
+.table-top-left .table-spectator-pill,
+.table-top-left .table-practice-pill {
+  grid-column: 2;
 }
 
 .table-top-left .table-practice-pill {
@@ -4182,6 +4196,12 @@
 
 /* Responsive Adjustments for Shoe & FlipCard */
 @media (min-width: 769px) and (max-width: 960px) {
+  .table-top-left {
+    top: 20px;
+    left: 20px;
+    gap: 6px 10px;
+  }
+
   .online-seats-stage .player-zone .bj-flip-card-lg {
     width: 84px;
     height: 118px;

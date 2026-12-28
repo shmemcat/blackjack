@@ -1,6 +1,10 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { Navbar } from "../components/Navbar";
+import type { NavigationGuard } from "../context/AppContext";
 import { ThemeProvider } from "../context/ThemeContext";
 import {
   BlackjackApiError,
@@ -10,40 +14,64 @@ import { writeStoredGuestName } from "../lib/lobbyStore";
 import { DEFAULT_USER_OPTIONS, type UserOptions } from "../lib/mockData";
 import { TablePage } from "./TablePage";
 
-const appState = vi.hoisted(() => ({
-  user: null as {
-    id: string;
-    name: string;
-    email: string;
-    emailVerified: boolean;
-    profileIcon: string;
-    memberSince: string;
-  } | null,
-  wallet: null as {
-    balance: number;
-    balanceCents: number;
-    isGuest: boolean;
-    dailyAvailable: boolean;
-    dailyAmount: number;
-    lastDailyClaimDate: string | null;
-  } | null,
-  options: {
-    cardBack: "midnight-espresso",
-    cardBackDisplay: "mine",
-    showHandTotal: true,
-    showPracticeStrategyChart: false,
-    turnSoundEnabled: true,
-    turnSoundChoice: "pop",
-    turnSoundVolume: 0.65,
-    motionOverride: false,
-  } as UserOptions,
-  sfxVolume: 0.7,
-  sfxMuted: false,
-  pushToast: vi.fn(),
-  refreshWallet: vi.fn(),
-  setWalletFromServer: vi.fn(),
-  claimDaily: vi.fn(),
-}));
+const appState = vi.hoisted(() => {
+  let activeNavigationGuard: NavigationGuard | null = null;
+  return {
+    user: null as {
+      id: string;
+      name: string;
+      email: string;
+      emailVerified: boolean;
+      profileIcon: string;
+      memberSince: string;
+    } | null,
+    wallet: null as {
+      balance: number;
+      balanceCents: number;
+      isGuest: boolean;
+      dailyAvailable: boolean;
+      dailyAmount: number;
+      lastDailyClaimDate: string | null;
+    } | null,
+    options: {
+      cardBack: "midnight-espresso",
+      cardBackDisplay: "mine",
+      showHandTotal: true,
+      showPracticeStrategyChart: false,
+      turnSoundEnabled: true,
+      turnSoundChoice: "pop",
+      turnSoundVolume: 0.65,
+      motionOverride: false,
+    } as UserOptions,
+    sfxVolume: 0.7,
+    sfxMuted: false,
+    musicVolume: 0.25,
+    musicMuted: false,
+    setSfxVolume: vi.fn(),
+    toggleSfxMuted: vi.fn(),
+    setMusicVolume: vi.fn(),
+    toggleMusicMuted: vi.fn(),
+    pushToast: vi.fn(),
+    refreshWallet: vi.fn(),
+    setWalletFromServer: vi.fn(),
+    claimDaily: vi.fn(),
+    registerNavigationGuard: vi.fn((guard: NavigationGuard | null) => {
+      activeNavigationGuard = guard;
+      return () => {
+        if (activeNavigationGuard === guard) {
+          activeNavigationGuard = null;
+        }
+      };
+    }),
+    requestGuardedNavigation: vi.fn((destination: string) => {
+      if (!activeNavigationGuard) return true;
+      return activeNavigationGuard(destination);
+    }),
+    resetNavigationGuard: () => {
+      activeNavigationGuard = null;
+    },
+  };
+});
 
 const apiMocks = vi.hoisted(() => ({
   fetchRoomState: vi.fn(),
@@ -171,6 +199,7 @@ beforeEach(() => {
   appState.refreshWallet.mockReset().mockResolvedValue(undefined);
   appState.setWalletFromServer.mockReset();
   appState.claimDaily.mockReset().mockResolvedValue(null);
+  appState.resetNavigationGuard();
   apiMocks.fetchRoomState.mockReset();
   apiMocks.createSoloRoom.mockReset();
   apiMocks.sendRoomCommand.mockReset();
@@ -2248,7 +2277,8 @@ describe("TablePage", () => {
     fireEvent.keyDown(document.body, { key: "Enter" });
     expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
 
-    // During settled with waitingForNextRound=true, Enter must NOT trigger next_round
+    // During settled, a mid-hand drop-in (even if waitingForNextRound is still true on snapshot)
+    // is ready for the next hand, so Enter triggers next_round when bankroll >= MIN_BET
     const waitingSettled = makeRoom({
       ...bettingRoom,
       revision: 7,
@@ -2277,8 +2307,85 @@ describe("TablePage", () => {
         </MemoryRouter>
       </ThemeProvider>,
     );
+    expect(screen.getByText("Ready for the next hand")).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Enter" });
+    expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith(
+      "VE21AB",
+      expect.objectContaining({ action: "next_round", autoRebet: false }),
+    );
+    apiMocks.sendRoomCommand.mockClear();
+
+    // During settled, a broke mid-hand drop-in sees rebuy controls and Enter does NOT trigger next_round
+    const brokeWaitingSettled = makeRoom({
+      ...bettingRoom,
+      revision: 8,
+      phase: "settled",
+      seats: [
+        {
+          ...baseSeat,
+          isMine: true,
+          bankroll: 0,
+          bet: 0,
+          betLocked: false,
+          waitingForNextRound: true,
+          hands: [],
+        },
+      ],
+    });
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={brokeWaitingSettled} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    expect(screen.getByRole("button", { name: "Sign In" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Next Hand" })).toBeNull();
     fireEvent.keyDown(document.body, { key: "Enter" });
     expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+
+    // During active insurance phase, a mid-hand drop-in stays waiting and sees "Insurance" (not "Insure $0")
+    const waitingInsurance = makeRoom({
+      ...bettingRoom,
+      revision: 9,
+      phase: "insurance",
+      seats: [
+        {
+          ...baseSeat,
+          isMine: true,
+          bankroll: 1000,
+          bet: 0,
+          betLocked: false,
+          waitingForNextRound: true,
+          hands: [],
+        },
+      ],
+    });
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={waitingInsurance} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    expect(
+      screen.getByText("Seated — you'll be dealt in on the next hand"),
+    ).toBeTruthy();
+    const insuranceBtn = screen.getByRole("button", {
+      name: "Insurance",
+    }) as HTMLButtonElement;
+    expect(insuranceBtn.disabled).toBe(true);
+    expect(screen.queryByRole("button", { name: /Insure \$0/ })).toBeNull();
   });
 
   it("refetches serverRoom and reconnects Socket.IO when Try Again is clicked after room closure", async () => {
@@ -2800,5 +2907,245 @@ describe("TablePage", () => {
     expect(
       (screen.getByRole("button", { name: "Hit" }) as HTMLButtonElement).disabled,
     ).toBe(true);
+  });
+
+  it("guards Navbar links and beforeunload during an active hand and cleans up once settled", async () => {
+    const baseSeat = makeRoom().seats[0];
+    const activeHandRoom = makeRoom({
+      mode: "solo",
+      spectating: false,
+      mySeatId: "seat-0",
+      mySeatIndex: 0,
+      phase: "player_turn",
+      revision: 5,
+      dealer: {
+        holeRevealed: false,
+        cards: [
+          { id: "d1", faceDown: true },
+          { id: "d2", rank: "10", suit: "clubs" },
+        ],
+      },
+      seats: [
+        {
+          ...baseSeat,
+          isMine: true,
+          hands: [
+            {
+              id: "h1",
+              cards: [
+                { id: "p1", rank: "9", suit: "spades" },
+                { id: "p2", rank: "7", suit: "hearts" },
+              ],
+              wager: 50,
+              status: "active",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+        },
+      ],
+    });
+    apiMocks.sendRoomCommand.mockResolvedValue({ ...activeHandRoom, closed: true });
+
+    const { rerender, unmount } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Navbar />
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={activeHandRoom} />}
+            />
+            <Route path="/" element={<div>HOME PAGE</div>} />
+            <Route path="/user" element={<div>USER PAGE</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    // beforeunload is prevented while mid-hand
+    const midHandUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(midHandUnload);
+    expect(midHandUnload.defaultPrevented).toBe(true);
+
+    // Clicking Navbar home logo opens "Leave Active Hand?" instead of navigating
+    fireEvent.click(screen.getByRole("link", { name: "Blackjack home" }));
+    expect(
+      screen.getByRole("dialog", { name: "Leave Active Hand?" }),
+    ).toBeTruthy();
+    expect(screen.queryByText("HOME PAGE")).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Leave & Go Home" }),
+    ).toBeTruthy();
+
+    // Staying at table keeps the room intact
+    fireEvent.click(screen.getByRole("button", { name: "Stay at Table" }));
+    expect(
+      screen.queryByRole("dialog", { name: "Leave Active Hand?" }),
+    ).toBeNull();
+    expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+
+    // Clicking Navbar user link also opens confirmation modal, and confirming leaves & navigates to /user
+    fireEvent.click(
+      screen.getByRole("link", { name: "Sign in or view account" }),
+    );
+    expect(
+      screen.getByRole("dialog", { name: "Leave Active Hand?" }),
+    ).toBeTruthy();
+    fireEvent.click(
+      screen.getByRole("button", { name: "Leave & View Account" }),
+    );
+
+    await waitFor(() => {
+      expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith("VE21AB", {
+        action: "leave",
+      });
+      expect(screen.getByText("USER PAGE")).toBeTruthy();
+    });
+
+    // After unmounting LiveTableBoard, beforeunload and guard are cleanly released
+    const afterLeaveUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(afterLeaveUnload);
+    expect(afterLeaveUnload.defaultPrevented).toBe(false);
+    unmount();
+
+    // Re-render in settled phase: neither Navbar links nor beforeunload are blocked
+    const settledRoom = makeRoom({
+      ...activeHandRoom,
+      revision: 6,
+      phase: "settled",
+    });
+    const settledRender = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Navbar />
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={settledRoom} />}
+            />
+            <Route path="/" element={<div>HOME PAGE</div>} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const settledUnload = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(settledUnload);
+    expect(settledUnload.defaultPrevented).toBe(false);
+
+    fireEvent.click(screen.getByRole("link", { name: "Blackjack home" }));
+    expect(screen.getByText("HOME PAGE")).toBeTruthy();
+    settledRender.unmount();
+  });
+
+  it("handles terminal room errors in sendCommand by showing loadError, stopping socket/polling, and refreshing wallet", async () => {
+    vi.useFakeTimers();
+    try {
+      const cases: Array<{
+        code: string;
+        reason?: string;
+        message: string;
+        expected: string;
+      }> = [
+        {
+          code: "ROOM_CLOSED",
+          reason: "room_closed",
+          message: "Closed",
+          expected: "This table has closed.",
+        },
+        {
+          code: "NOT_FOUND",
+          message: "Table pruned.",
+          expected: "Table pruned.",
+        },
+        {
+          code: "NOT_SEATED",
+          reason: "removed_by_host",
+          message: "Removed",
+          expected: "The host removed you from this table.",
+        },
+        {
+          code: "ACCOUNT_DELETED",
+          reason: "account_deleted",
+          message: "Deleted",
+          expected: "This account has been deleted.",
+        },
+      ];
+
+      for (const tc of cases) {
+        const socket = makeFakeSocket();
+        apiMocks.connectBlackjackSocket.mockReset().mockReturnValue(socket);
+        apiMocks.fetchRoomState.mockReset();
+        appState.refreshWallet.mockReset().mockResolvedValue(undefined);
+        appState.pushToast.mockReset();
+        apiMocks.sendRoomCommand
+          .mockReset()
+          .mockRejectedValueOnce(
+            new BlackjackApiError(tc.message, tc.code, 410, undefined, tc.reason),
+          );
+
+        const baseSeat = makeRoom().seats[0];
+        const room = makeRoom({
+          spectating: false,
+          mySeatId: "seat-0",
+          mySeatIndex: 0,
+          phase: "betting",
+          seats: [{ ...baseSeat, isMine: true, bet: 50, betLocked: false }],
+        });
+
+        const { unmount } = render(
+          <ThemeProvider>
+            <MemoryRouter initialEntries={["/room/VE21AB"]}>
+              <Routes>
+                <Route
+                  path="/room/:code"
+                  element={<TablePage serverRoom={room} />}
+                />
+              </Routes>
+            </MemoryRouter>
+          </ThemeProvider>,
+        );
+
+        await act(async () => {
+          fireEvent.click(screen.getByRole("button", { name: "Deal" }));
+          await Promise.resolve();
+        });
+
+        expect(screen.getByRole("alert").textContent).toContain(tc.expected);
+        expect(socket.disconnect).toHaveBeenCalled();
+        expect(appState.refreshWallet).toHaveBeenCalled();
+        expect(appState.pushToast).not.toHaveBeenCalled();
+
+        // Fallback polling must be stopped after terminal error
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(6000);
+        });
+        expect(apiMocks.fetchRoomState).not.toHaveBeenCalled();
+
+        unmount();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stacks room-code and spectator pills vertically beside the shoe on narrow desktop without breaking mobile layout", () => {
+    const css = readFileSync(
+      resolve(__dirname, "../styles/table.css"),
+      "utf8",
+    );
+    expect(css).toMatch(
+      /\.table-top-left\s*\{[^}]*display:\s*inline-grid;[^}]*grid-template-columns:\s*auto auto;/s,
+    );
+    expect(css).toMatch(
+      /\.table-top-left \.table-room-code-pill,\s*\.table-top-left \.table-spectator-pill,\s*\.table-top-left \.table-practice-pill\s*\{\s*grid-column:\s*2;\s*\}/s,
+    );
+    expect(css).toMatch(
+      /@media \(min-width: 769px\) and \(max-width: 960px\)\s*\{\s*\.table-top-left\s*\{\s*top:\s*20px;\s*left:\s*20px;\s*gap:\s*6px 10px;\s*\}/s,
+    );
+    expect(css).toMatch(
+      /@media \(max-width: 768px\)\s*\{\s*\.table-top-left\s*\{[^}]*display:\s*flex;/s,
+    );
   });
 });

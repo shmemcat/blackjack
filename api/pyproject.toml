@@ -10,6 +10,7 @@ dependencies = [
   "simple-websocket>=1.0",
   "psycopg2-binary>=2.9",
   "gunicorn>=21,<26",
+  "tzdata>=2024.1",
 ]
 
 [dependency-groups]

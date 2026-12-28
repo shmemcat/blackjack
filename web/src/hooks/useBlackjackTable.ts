@@ -311,6 +311,7 @@ export function useBlackjackTable({
   activeCodeRef.current = activeCode;
   const hasExplicitlyLeftRef = useRef(false);
   const loadedRoomRef = useRef(Boolean(serverRoom));
+  const terminateRoomConnectionRef = useRef<(() => void) | null>(null);
   const onRoomCodeAllocatedRef = useRef(onRoomCodeAllocated);
   onRoomCodeAllocatedRef.current = onRoomCodeAllocated;
   const turnSoundPlayerRef = useRef(createTurnSoundPlayer());
@@ -464,6 +465,31 @@ export function useBlackjackTable({
     let reconnectTimer: number | undefined;
     let pollingInFlight = false;
 
+    const socket = connectBlackjackSocket({
+      onAuthError: () => {
+        socketLive = false;
+      },
+    });
+
+    let pollInterval: number | undefined;
+
+    const stopConnection = () => {
+      removed = true;
+      socketLive = false;
+      socketConnected = false;
+      loadedRoomRef.current = false;
+      if (pollInterval !== undefined) {
+        window.clearInterval(pollInterval);
+        pollInterval = undefined;
+      }
+      if (reconnectTimer !== undefined) {
+        window.clearTimeout(reconnectTimer);
+        reconnectTimer = undefined;
+      }
+      socket.disconnect();
+    };
+    terminateRoomConnectionRef.current = stopConnection;
+
     const pollRoom = async () => {
       if (!alive || removed || pollingInFlight) return;
       pollingInFlight = true;
@@ -479,9 +505,7 @@ export function useBlackjackTable({
             err.message,
           );
           if (terminalMsg) {
-            removed = true;
-            socketLive = false;
-            socket.disconnect();
+            stopConnection();
             setLoadError(terminalMsg);
             void refreshWallet();
           }
@@ -491,17 +515,11 @@ export function useBlackjackTable({
       }
     };
 
-    const pollInterval = window.setInterval(() => {
+    pollInterval = window.setInterval(() => {
       if (!socketLive && !removed) {
         void pollRoom();
       }
     }, 3000);
-
-    const socket = connectBlackjackSocket({
-      onAuthError: () => {
-        socketLive = false;
-      },
-    });
 
     const joinRoom = () => {
       if (!alive || removed) return;
@@ -525,9 +543,7 @@ export function useBlackjackTable({
               ack?.error,
             );
             if (terminalMsg) {
-              removed = true;
-              socketLive = false;
-              socket.disconnect();
+              stopConnection();
               setLoadError(terminalMsg);
               void refreshWallet();
             } else {
@@ -590,9 +606,7 @@ export function useBlackjackTable({
           info?.reason === "account_deleted" ||
           info?.reason === "room_closed"
         ) {
-          removed = true;
-          socketLive = false;
-          socket.disconnect();
+          stopConnection();
           setLoadError(
             info.reason === "account_deleted"
               ? "This account has been deleted."
@@ -627,10 +641,13 @@ export function useBlackjackTable({
     );
 
     return () => {
+      if (terminateRoomConnectionRef.current === stopConnection) {
+        terminateRoomConnectionRef.current = null;
+      }
       alive = false;
       socketConnected = false;
       socketLive = false;
-      window.clearInterval(pollInterval);
+      if (pollInterval !== undefined) window.clearInterval(pollInterval);
       if (reconnectTimer !== undefined) window.clearTimeout(reconnectTimer);
       stopWake();
       socket.emit("blackjack:leave", { code });
@@ -656,9 +673,23 @@ export function useBlackjackTable({
         applyServerView(updated);
         return true;
       } catch (err) {
-        if (err instanceof BlackjackApiError && err.state) {
-          applyServerView(err.state);
-          return false;
+        if (err instanceof BlackjackApiError) {
+          const terminalMsg = terminalRoomErrorMessage(
+            err.code,
+            err.reason,
+            err.message,
+          );
+          if (terminalMsg) {
+            terminateRoomConnectionRef.current?.();
+            loadedRoomRef.current = false;
+            setLoadError(terminalMsg);
+            void refreshWallet();
+            return false;
+          }
+          if (err.state) {
+            applyServerView(err.state);
+            return false;
+          }
         }
         if (err instanceof Error) {
           pushToast({
@@ -670,7 +701,7 @@ export function useBlackjackTable({
         return false;
       }
     },
-    [applyServerView, pushToast],
+    [applyServerView, pushToast, refreshWallet],
   );
 
   // =========================================================================

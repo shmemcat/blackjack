@@ -15,6 +15,8 @@ const appState = vi.hoisted(() => ({
     profileIcon: string;
     memberSince: string;
   } | null,
+  authLoading: false,
+  walletLoading: false,
   wallet: null as WalletState | null,
   claimDaily: vi.fn(),
   refreshWallet: vi.fn(),
@@ -37,6 +39,8 @@ vi.mock("../lib/blackjackApi", () => ({
 
 beforeEach(() => {
   appState.user = null;
+  appState.authLoading = false;
+  appState.walletLoading = false;
   appState.wallet = null;
   appState.claimDaily.mockReset().mockResolvedValue(null);
   appState.refreshWallet.mockReset().mockResolvedValue(undefined);
@@ -128,6 +132,51 @@ describe("BankrollHud & Home Daily $1,000 button", () => {
     }) as HTMLButtonElement;
     expect(claimedBtn.disabled).toBe(true);
     expect(claimedBtn.className).not.toContain("btn-gold");
+  });
+
+  it("shows a loading placeholder instead of flashing $5,000 while auth or wallet sync is in flight", () => {
+    appState.user = {
+      id: "1",
+      name: "Alice",
+      email: "alice@example.com",
+      emailVerified: true,
+      profileIcon: "crown",
+      memberSince: "",
+    };
+    appState.wallet = null;
+    appState.authLoading = false;
+    appState.walletLoading = true;
+
+    const { rerender } = render(
+      <MemoryRouter>
+        <BankrollHud />
+      </MemoryRouter>,
+    );
+
+    const loadingPlaque = screen.getByLabelText("Bankroll loading");
+    expect(loadingPlaque.getAttribute("aria-busy")).toBe("true");
+    expect(loadingPlaque.textContent).toBe("—");
+    expect(screen.queryByText("$5,000")).toBeNull();
+
+    // When real wallet arrives, it displays immediately without flashing $5,000 or pulsing
+    appState.walletLoading = false;
+    appState.wallet = {
+      balance: 12500,
+      balanceCents: 1250000,
+      isGuest: false,
+      dailyAvailable: true,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    rerender(
+      <MemoryRouter>
+        <BankrollHud />
+      </MemoryRouter>,
+    );
+
+    const loadedPlaque = screen.getByLabelText("Bankroll $12,500");
+    expect(loadedPlaque.textContent).toBe("$12,500");
+    expect(loadedPlaque.className).not.toContain("bankroll-plaque-pulse");
   });
 });
 
