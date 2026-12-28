@@ -386,22 +386,23 @@
 .achievement-tooltip {
   position: absolute;
   z-index: 30;
-  bottom: calc(100% + 10px);
+  bottom: calc(100% + 6px);
   left: 50%;
   transform: translateX(-50%);
-  width: 224px;
-  padding: 12px 14px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--soft);
-  color: var(--text);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+  width: max-content;
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 6px 12px;
+  border-radius: 6px;
+  background: var(--tooltip-bg);
+  color: var(--tooltip-text);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
   text-align: left;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  line-height: 1.45;
+  gap: 2px;
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.35;
   pointer-events: none;
 }
 
@@ -418,61 +419,31 @@
 }
 
 .achievement-tooltip-tier {
-  font-family: var(--font-display);
   font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.18em;
+  font-weight: 900;
+  letter-spacing: 2px;
   text-transform: uppercase;
-  color: var(--muted);
-}
-
-.achievement-tooltip-tier.tier-bronze {
-  color: color-mix(in srgb, var(--bronze) 82%, var(--text));
-}
-
-.achievement-tooltip-tier.tier-silver {
-  color: color-mix(in srgb, var(--silver) 72%, var(--text));
-}
-
-.achievement-tooltip-tier.tier-gold {
-  color: color-mix(in srgb, var(--gold) 78%, var(--text));
-}
-
-:root[data-theme="dark"] .achievement-tooltip-tier.tier-bronze {
-  color: color-mix(in srgb, var(--bronze) 75%, #fff);
-}
-
-:root[data-theme="dark"] .achievement-tooltip-tier.tier-silver {
-  color: var(--silver);
-}
-
-:root[data-theme="dark"] .achievement-tooltip-tier.tier-gold {
-  color: var(--gold);
+  opacity: 0.6;
 }
 
 .achievement-tooltip-name {
-  font-family: var(--font-display);
   font-size: 14px;
   font-weight: 700;
-  letter-spacing: 0.06em;
-  color: var(--bold-text);
+  letter-spacing: 0.5px;
 }
 
 .achievement-tooltip-desc {
-  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  opacity: 0.7;
 }
 
-.achievement-tooltip-flavor {
-  font-size: 11px;
-  font-style: italic;
-  color: var(--muted);
-}
-
-.achievement-tooltip-meta {
+.achievement-tooltip-progress {
   font-size: 11px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--link);
+  opacity: 0.55;
   margin-top: 2px;
 }
 
@@ -1227,7 +1198,7 @@
   }
 
   .achievement-tooltip {
-    width: min(220px, calc(100vw - 48px));
+    max-width: min(220px, calc(100vw - 48px));
   }
 
   .achievement-item:nth-child(n) .achievement-tooltip {

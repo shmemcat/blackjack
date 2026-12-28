@@ -66,6 +66,8 @@
   --sparkle: #d49e9a;
 
   /* Widget Surfaces */
+  --tooltip-bg: #e7cec9;
+  --tooltip-text: #2b1c19;
   --volume-panel: var(--soft);
   --volume-track: var(--surface);
   --selection-bg: rgba(212, 158, 154, 0.36);
@@ -113,6 +115,8 @@
   --warning: #df9f4f;
   --sparkle: #f2e9e1;
 
+  --tooltip-bg: #1e1614;
+  --tooltip-text: #f2e9e1;
   --volume-panel: var(--soft);
   --volume-track: var(--panel);
   --selection-bg: rgba(212, 158, 154, 0.34);

@@ -103,8 +103,21 @@ describe("User page", () => {
           pairs: { answered: 10, correct: 9 },
         },
       },
-      achievements: [],
-      unlockedCount: 0,
+      achievements: [
+        {
+          id: "practice_streak",
+          name: "Sharp Study",
+          description: "Reach a Strategy Practice streak in a row. Bronze: 10 · Silver: 25 · Gold: 50.",
+          flavor: "Should not appear in tooltip",
+          tier: "bronze",
+          icon: "graduation-cap",
+          unlocked: true,
+          unlockedDate: "2026-12-28",
+          secret: false,
+          progress: "12 / 25 · Next: Card Scholar",
+        },
+      ],
+      unlockedCount: 1,
       totalAchievements: 48,
     });
 
@@ -118,6 +131,14 @@ describe("User page", () => {
       expect(screen.getByText("$2,450")).toBeTruthy();
       expect(screen.getByText("56.0%")).toBeTruthy();
     });
+
+    fireEvent.click(screen.getByRole("button", { name: "Sharp Study: Unlocked · bronze" }));
+    const tooltip = screen.getByRole("tooltip");
+    expect(tooltip.textContent).toContain("Bronze");
+    expect(tooltip.textContent).toContain("Sharp Study");
+    expect(tooltip.textContent).toContain("12 / 25 · Next: Card Scholar");
+    expect(tooltip.textContent).not.toContain("Should not appear in tooltip");
+    expect(tooltip.textContent).not.toContain("2026-12-28");
 
     fireEvent.click(screen.getByRole("button", { name: "Separate" }));
     fireEvent.click(screen.getByRole("button", { name: "Practice" }));
