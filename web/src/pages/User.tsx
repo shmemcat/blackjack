@@ -144,12 +144,16 @@ function AchievementBadge({
       {open && (
         <div className="achievement-tooltip" id={tooltipId} role="tooltip">
           {tierLabel && (
-            <span className="achievement-tooltip-tier">{tierLabel}</span>
+            <span
+              className={`achievement-tooltip-tier tier-${achievement.tier}`}
+            >
+              {tierLabel}
+            </span>
           )}
-          <span className="achievement-tooltip-name">{displayName}</span>
+          <strong className="achievement-tooltip-name">{displayName}</strong>
           <span className="achievement-tooltip-desc">{displayDesc}</span>
           {progressText && (
-            <span className="achievement-tooltip-progress">{progressText}</span>
+            <small className="achievement-tooltip-meta">{progressText}</small>
           )}
         </div>
       )}
