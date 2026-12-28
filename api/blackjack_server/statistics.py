@@ -130,7 +130,7 @@ def _compute_round_flags(room_data: dict, seat: dict, summary: dict, completed_a
     holidays = sorted(holidays_for_local_date(local_end))
 
     human_count = sum(
-        1 for s in room_data["seats"] if not s["isBot"] and not s.get("left") and s["hands"]
+        1 for s in room_data["seats"] if not s["isBot"] and s["hands"]
     )
     is_online = room_data["mode"] == "online"
     better_with_friends = is_online and human_count >= 2
@@ -227,7 +227,7 @@ def record_settled_round(room_data: dict) -> dict[int, list[dict]]:
     now = utcnow()
     deleted_ids = _deleted_user_ids()
     human_count = sum(
-        1 for s in room_data["seats"] if not s["isBot"] and not s.get("left") and s["hands"]
+        1 for s in room_data["seats"] if not s["isBot"] and s["hands"]
     )
     capacity = int(room_data.get("capacity") or len(room_data["seats"]) or 1)
 
@@ -235,7 +235,7 @@ def record_settled_round(room_data: dict) -> dict[int, list[dict]]:
 
     for seat in room_data["seats"]:
         user_id = seat.get("userId")
-        if seat["isBot"] or seat.get("left") or not user_id or not seat["hands"]:
+        if seat["isBot"] or not user_id or not seat["hands"]:
             continue
         if user_id in deleted_ids:
             continue

@@ -9,6 +9,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
     blackjack_hand_results,
     blackjack_practice_stats,
     blackjack_achievement_unlocks,
+    blackjack_wallets,
     blackjack_deleted_accounts
 TO blackjack_runtime;
 GRANT USAGE, SELECT ON SEQUENCE blackjack_hand_results_id_seq TO blackjack_runtime;

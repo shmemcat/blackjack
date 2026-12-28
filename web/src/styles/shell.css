@@ -426,11 +426,70 @@
   color: var(--primary-hover);
 }
 
-/* Floating Account Settings Gear Overlay */
-.gear-overlay {
+/* Right-Justified Bankroll Plaque & Stacked Account Settings Gear Overlay */
+.shell-top-hud {
   position: absolute;
-  top: 82px;
-  right: 38px;
+  top: 72px;
+  right: 35px;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+  pointer-events: none;
+}
+
+.shell-top-hud > * {
+  pointer-events: auto;
+}
+
+.bankroll-plaque {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 11px 0 9px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--gold) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--gold) 45%, var(--line));
+  color: var(--gold);
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  user-select: none;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+.bankroll-plaque-icon {
+  color: var(--gold);
+  flex-shrink: 0;
+}
+
+.bankroll-plaque-amount {
+  letter-spacing: 0.01em;
+}
+
+.bankroll-plaque-pulse {
+  animation: bankroll-plaque-pop 0.36s ease;
+}
+
+@keyframes bankroll-plaque-pop {
+  0% {
+    transform: scale(1);
+  }
+  40% {
+    transform: scale(1.09);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.gear-overlay {
+  position: relative;
   z-index: 40;
 }
 
@@ -598,8 +657,8 @@
     display: none;
   }
 
-  .gear-overlay {
-    top: 66px;
+  .shell-top-hud {
+    top: 68px;
     right: 20px;
   }
 }

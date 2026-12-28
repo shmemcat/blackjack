@@ -22,6 +22,7 @@ from .models import (
     PracticeStats,
     Receipt,
     Room,
+    Wallet,
     db,
 )
 from .storage_cleanup import mark_closed
@@ -50,10 +51,12 @@ def delete_user_data(user_id: int, request_id: str, runtime) -> dict:
             )
         )
 
-        # Hard-delete all user-owned stats, practice records, and achievement unlocks
+        # Hard-delete all user-owned stats, practice records, wallet, and achievement unlocks
         HandResult.query.filter_by(user_id=user_id).delete(synchronize_session=False)
         PracticeStats.query.filter_by(user_id=user_id).delete(synchronize_session=False)
         AchievementUnlock.query.filter_by(user_id=user_id).delete(synchronize_session=False)
+        Wallet.query.filter_by(user_id=user_id).delete(synchronize_session=False)
+        Wallet.query.filter_by(actor_key=actor_key).delete(synchronize_session=False)
 
         # Anonymize command receipts
         Receipt.query.filter_by(principal=actor_key).update(
@@ -135,6 +138,12 @@ def delete_user_data(user_id: int, request_id: str, runtime) -> dict:
                             if updated.get("phase") == "insurance":
                                 updated = engine.resolve_insurance_decision(updated, sid, False)
                         if updated.get("phase") == "betting":
+                            if isinstance(updated.get("bettingViewSeatIds"), list):
+                                updated["bettingViewSeatIds"] = [
+                                    sid
+                                    for sid in updated["bettingViewSeatIds"]
+                                    if sid not in affected_seat_ids
+                                ]
                             any_locked = any(
                                 not s["isBot"] and not s.get("left") and s.get("betLocked")
                                 for s in updated["seats"]

@@ -60,6 +60,8 @@ export interface TableSeat {
   displayName: string;
   iconKey: string;
   isBot: boolean;
+  left?: boolean;
+  waitingForNextRound?: boolean;
   /** Which client session owns this seat (for multi-tab online rooms) */
   ownerClientId?: string;
   bankroll: number;
@@ -136,6 +138,10 @@ export interface StrategyStats {
 export interface TableState {
   id: string;
   mode: TableMode;
+  botCount?: number;
+  capacity?: number;
+  openSeats?: number;
+  isHost?: boolean;
   roomCode: string | null;
   revision: number;
   phase: TablePhase;

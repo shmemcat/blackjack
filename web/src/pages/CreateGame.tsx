@@ -4,6 +4,7 @@ import { Button, ButtonLink } from "../components/Buttons";
 import { LoginWarning } from "../components/LoginWarning";
 import { PageTitle } from "../components/PageTitle";
 import { useApp } from "../context/AppContext";
+import { MIN_BET } from "../game/engine";
 import {
   createOnlineLobby,
   createSoloRoom,
@@ -16,52 +17,58 @@ import {
 import "../styles/play.css";
 
 export type TableMode = "solo" | "online" | "practice";
+type CreateGameType = "solo" | "bots" | "online";
 
 export interface CreateTableRouteState {
   mode: TableMode;
-  bankroll: number;
+  bankroll?: number;
+  botCount?: number;
   fresh?: boolean;
   room?: ServerRoomView;
 }
 
-const PLAYERS_STORAGE_KEY = "blackjack.players.v1";
+const BOTS_STORAGE_KEY = "blackjack.bots.v1";
 
-function readStoredPlayers(): number {
+function readStoredBotCount(): number {
   try {
-    const raw = localStorage.getItem(PLAYERS_STORAGE_KEY);
+    const raw = localStorage.getItem(BOTS_STORAGE_KEY);
     if (raw) {
       const n = Number(JSON.parse(raw));
-      if (Number.isInteger(n) && n >= 2 && n <= 6) return n;
+      if (Number.isInteger(n) && n >= 1 && n <= 5) return n;
     }
   } catch {
     // Ignore storage errors
   }
-  return 6;
+  return 2;
 }
 
-const MODE_OPTIONS: readonly { id: Exclude<TableMode, "practice">; label: string }[] = [
-  { id: "solo", label: "Solo vs Dealer" },
-  { id: "online", label: "Online Table" },
+const GAME_TYPE_OPTIONS: readonly { id: CreateGameType; label: string }[] = [
+  { id: "solo", label: "Solo" },
+  { id: "bots", label: "Versus Bots" },
+  { id: "online", label: "Online" },
 ];
 
-const BANKROLL_OPTIONS = [500, 1000, 2500, 5000] as const;
-const PLAYER_COUNT_OPTIONS = [2, 3, 4, 5, 6] as const;
+const BOT_COUNT_OPTIONS = [1, 2, 3, 4, 5] as const;
 
 export function CreateGame() {
   const navigate = useNavigate();
-  const { user, refreshSavedGames } = useApp();
+  const { user, wallet, claimDaily, setWalletFromServer } = useApp();
 
-  const [mode, setMode] = useState<Exclude<TableMode, "practice">>("solo");
-  const [bankroll, setBankroll] = useState<number>(1000);
-  const [players, setPlayers] = useState<number>(readStoredPlayers);
+  const [gameType, setGameType] = useState<CreateGameType>("solo");
+  const [botCount, setBotCount] = useState<number>(readStoredBotCount);
   const [guestName, setGuestName] = useState<string>(readStoredGuestName);
   const [submitting, setSubmitting] = useState(false);
+  const [claimingDaily, setClaimingDaily] = useState(false);
   const [error, setError] = useState("");
 
-  function handleSelectPlayers(count: number) {
-    setPlayers(count);
+  const balance = wallet ? wallet.balance : user ? 5000 : 1000;
+  const isBroke = balance < MIN_BET;
+  const dailyAvailable = Boolean(user && wallet?.dailyAvailable);
+
+  function handleSelectBotCount(count: number) {
+    setBotCount(count);
     try {
-      localStorage.setItem(PLAYERS_STORAGE_KEY, JSON.stringify(count));
+      localStorage.setItem(BOTS_STORAGE_KEY, JSON.stringify(count));
     } catch {
       // Ignore storage errors
     }
@@ -69,34 +76,36 @@ export function CreateGame() {
 
   async function handleStartTable(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (submitting) return;
+    if (submitting || isBroke) return;
     setSubmitting(true);
     setError("");
 
     try {
-      if (mode === "online") {
+      if (gameType === "online") {
         const cleanGuest = guestName.trim();
         if (!user && cleanGuest) {
           writeStoredGuestName(cleanGuest);
         }
         const room = await createOnlineLobby({
-          capacity: players,
-          bankroll,
           guestName: user ? undefined : cleanGuest || undefined,
         });
-        void refreshSavedGames();
-        navigate(`/game/lobby/${room.code}`, { state: { room } });
+        setWalletFromServer(room.wallet);
+        navigate(`/room/${room.code}`, {
+          state: { mode: "online", room } satisfies CreateTableRouteState,
+        });
         return;
       }
 
-      const room = await createSoloRoom(bankroll);
-      void refreshSavedGames();
-      const routeState: CreateTableRouteState = {
-        mode: "solo",
-        bankroll,
-        room,
-      };
-      navigate(`/room/${room.code}`, { state: routeState });
+      const bots = gameType === "bots" ? botCount : 0;
+      const room = await createSoloRoom(bots);
+      setWalletFromServer(room.wallet);
+      navigate(`/room/${room.code}`, {
+        state: {
+          mode: "solo",
+          botCount: bots,
+          room,
+        } satisfies CreateTableRouteState,
+      });
     } catch (err) {
       setError(
         err instanceof Error
@@ -104,6 +113,17 @@ export function CreateGame() {
           : "Unable to create table. Please try again.",
       );
       setSubmitting(false);
+    }
+  }
+
+  async function handleClaimDaily() {
+    if (!dailyAvailable || claimingDaily) return;
+    setClaimingDaily(true);
+    setError("");
+    try {
+      await claimDaily();
+    } finally {
+      setClaimingDaily(false);
     }
   }
 
@@ -118,16 +138,16 @@ export function CreateGame() {
         }}
       >
         <fieldset className="create-fieldset">
-          <legend>Mode</legend>
+          <legend>Game Type</legend>
           <div className="setup-radio-choices create-radio-bar">
-            {MODE_OPTIONS.map((opt) => (
+            {GAME_TYPE_OPTIONS.map((opt) => (
               <label key={opt.id}>
                 <input
                   type="radio"
                   name="tableMode"
                   value={opt.id}
-                  checked={mode === opt.id}
-                  onChange={() => setMode(opt.id)}
+                  checked={gameType === opt.id}
+                  onChange={() => setGameType(opt.id)}
                 />
                 <span>{opt.label}</span>
               </label>
@@ -135,7 +155,25 @@ export function CreateGame() {
           </div>
         </fieldset>
 
-        {mode === "online" && !user && (
+        {gameType === "bots" && (
+          <fieldset className="create-fieldset">
+            <legend>Bots</legend>
+            <div className="create-players-segmented">
+              {BOT_COUNT_OPTIONS.map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  aria-pressed={botCount === n}
+                  onClick={() => handleSelectBotCount(n)}
+                >
+                  {n} {n === 1 ? "Bot" : "Bots"}
+                </button>
+              ))}
+            </div>
+          </fieldset>
+        )}
+
+        {gameType === "online" && !user && (
           <label className="create-name-field">
             <span>Your name</span>
             <input
@@ -149,41 +187,15 @@ export function CreateGame() {
           </label>
         )}
 
-        {mode === "online" && (
-          <fieldset className="create-fieldset">
-            <legend>Players</legend>
-            <div className="create-players-segmented">
-              {PLAYER_COUNT_OPTIONS.map((n) => (
-                <button
-                  key={n}
-                  type="button"
-                  aria-pressed={players === n}
-                  onClick={() => handleSelectPlayers(n)}
-                >
-                  {n} Players
-                </button>
-              ))}
-            </div>
-          </fieldset>
+        {isBroke && (
+          <p role="alert" className="join-error">
+            {user
+              ? dailyAvailable
+                ? "You're out of chips. Claim your Daily $1,000 below to start a table."
+                : "You're out of chips. Come back tomorrow for your Daily $1,000."
+              : "You're out of guest chips. Sign in for a $5,000 permanent bankroll and Daily $1,000."}
+          </p>
         )}
-
-        <fieldset className="create-fieldset">
-          <legend>Starting Bankroll</legend>
-          <div className="setup-radio-choices create-radio-bar">
-            {BANKROLL_OPTIONS.map((amount) => (
-              <label key={amount}>
-                <input
-                  type="radio"
-                  name="startingBankroll"
-                  value={amount}
-                  checked={bankroll === amount}
-                  onChange={() => setBankroll(amount)}
-                />
-                <span>${amount.toLocaleString()}</span>
-              </label>
-            ))}
-          </div>
-        </fieldset>
 
         {error && (
           <p role="alert" className="join-error">
@@ -192,17 +204,29 @@ export function CreateGame() {
         )}
 
         <div className="btn-stack create-actions">
-          <Button
-            type="submit"
-            disabled={submitting}
-            label={
-              submitting
-                ? "Creating…"
-                : mode === "online"
-                  ? "Create Lobby"
-                  : "Start Table"
-            }
-          />
+          {isBroke && dailyAvailable ? (
+            <Button
+              type="button"
+              variant="gold"
+              disabled={claimingDaily}
+              label={claimingDaily ? "Claiming…" : "Daily $1,000"}
+              onClick={() => {
+                void handleClaimDaily();
+              }}
+            />
+          ) : (
+            <Button
+              type="submit"
+              disabled={submitting || isBroke}
+              label={
+                submitting
+                  ? "Starting…"
+                  : gameType === "online"
+                    ? "Open Table"
+                    : "Start Table"
+              }
+            />
+          )}
           <ButtonLink to="/play" label="Back" variant="secondary" />
         </div>
 

@@ -308,10 +308,10 @@ def evaluate_achievements(
         {
             "id": "velvet-vip",
             "name": "Velvet VIP",
-            "description": "Build a table bankroll above $5,000 in a single session.",
+            "description": "Build your bankroll to $10,000 or more.",
             "flavor": "Reserved seating at the high-limit felt.",
             "icon": "gem",
-            "unlocked": peak_bankroll > 5000.0 or has("velvet-vip"),
+            "unlocked": peak_bankroll >= 10000.0 or has("velvet-vip"),
             "secret": False,
         },
         {
@@ -420,7 +420,7 @@ def evaluate_achievements(
         {
             "id": "comeback_rebuy",
             "name": "House Credit",
-            "description": "Top up your bankroll after running out of chips and win the very next hand.",
+            "description": "Claim your Daily $1,000 after running out of chips and win the very next hand.",
             "flavor": "Back in the chair with a fresh stack.",
             "icon": "piggy-bank",
             "unlocked": has("comeback_rebuy"),

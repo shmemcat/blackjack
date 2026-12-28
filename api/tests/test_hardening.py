@@ -407,7 +407,7 @@ def test_host_remove_player_kick_socket_event_and_rejoin_block(app_ctx):
     assert bob_rejoin.status_code == 403
     assert bob_rejoin.get_json()["reason"] == "removed_by_host"
 
-    # Host can also remove Charlie by seatIndex
+    # Host can also remove Charlie by seatIndex on an active online table
     kicked_charlie = alice_client.post(
         f"/api/blackjack/rooms/{code}/command",
         json={"action": "remove_player", "seatIndex": 1},
@@ -416,19 +416,14 @@ def test_host_remove_player_kick_socket_event_and_rejoin_block(app_ctx):
     assert kicked_charlie.status_code == 200
     assert [s["displayName"] for s in kicked_charlie.get_json()["room"]["seats"]] == ["Alice"]
 
-    # Once started, remove_player is rejected with 409 INVALID_STATE
-    alice_client.post(
+    # Removing an out-of-range seat index is rejected with 400 INVALID_TARGET
+    bad_idx = alice_client.post(
         f"/api/blackjack/rooms/{code}/command",
-        json={"action": "start", "fillBots": True},
+        json={"action": "remove_player", "seatIndex": 5},
         headers=alice_headers,
     )
-    after_start = alice_client.post(
-        f"/api/blackjack/rooms/{code}/command",
-        json={"action": "remove_player", "seatIndex": 1},
-        headers=alice_headers,
-    )
-    assert after_start.status_code == 409
-    assert after_start.get_json()["code"] == "INVALID_STATE"
+    assert bad_idx.status_code == 400
+    assert bad_idx.get_json()["code"] == "INVALID_TARGET"
 
     sio_alice.disconnect("/blackjack")
 
@@ -444,34 +439,34 @@ def test_startup_orphan_lobby_recovery_and_loop_session_cleanup(tmp_path, monkey
         "BLACKJACK_REQUIRE_ACCOUNTS": False,
     }
 
-    # Process 1 creates a waiting lobby AND an active playing solo game
+    # Process 1 creates an online table and a solo table (no always-open tables)
     app1, _ = create_app(dict(base_cfg), accounts_provider=FakeAccounts())
     with app1.app_context():
         client, headers = make_client(app1, user_id=1)
-        lobby_code = client.post(
+        online_code = client.post(
             "/api/blackjack/lobbies",
-            json={"capacity": 3, "bankroll": 1000},
+            json={},
             headers=headers,
         ).get_json()["room"]["code"]
         solo_code = client.post(
             "/api/blackjack/solo",
-            json={"bankroll": 1000},
+            json={},
             headers=headers,
         ).get_json()["room"]["code"]
-        assert db.session.get(Room, lobby_code).status == "lobby"
+        assert db.session.get(Room, online_code).status == "playing"
         assert db.session.get(Room, solo_code).status == "playing"
 
-    # Process 2 boots against the same DB -> recover_on_startup closes orphan waiting lobby only
+    # Process 2 boots against the same DB -> recover_on_startup closes disconnected orphan tables
     app2, _ = create_app(dict(base_cfg), accounts_provider=FakeAccounts())
     runtime2 = app2.extensions["blackjack_runtime"]
     with app2.app_context():
-        recovered_lobby = db.session.get(Room, lobby_code)
-        preserved_solo = db.session.get(Room, solo_code)
-        assert recovered_lobby.status == "closed"
-        assert recovered_lobby.payload["closed"] is True
-        assert recovered_lobby.payload["closedReason"] == "empty"
-        assert preserved_solo.status == "playing"
-        assert preserved_solo.payload["closed"] is False
+        recovered_online = db.session.get(Room, online_code)
+        recovered_solo = db.session.get(Room, solo_code)
+        assert recovered_online.status == "closed"
+        assert recovered_online.payload["closed"] is True
+        assert recovered_online.payload["closedReason"] == "empty"
+        assert recovered_solo.status == "closed"
+        assert recovered_solo.payload["closed"] is True
 
     # Verify _loop() calls db.session.remove() even when tick() raises
     remove_calls = 0
@@ -672,7 +667,7 @@ def test_tiered_achievement_scoring_in_profile_and_leaderboard(app_ctx):
             hands_won=1,
             natural_blackjacks=1,
             net_profit_cents=5000,
-            bankroll_after_cents=600000,  # unlocks velvet-vip
+            bankroll_after_cents=1050000,  # $10,500 unlocks velvet-vip (>= $10k)
             best_strategy_streak=0,
             total_wagered_cents=5000,
         )
@@ -717,22 +712,12 @@ def test_concurrent_action_tokens_and_spectator_restrictions(app_ctx):
 
     lobby = alice_client.post(
         "/api/blackjack/lobbies",
-        json={"capacity": 3, "bankroll": 1000},
+        json={},
         headers=alice_headers,
     ).get_json()["room"]
     code = lobby["code"]
 
-    # Charlie cannot spectate a waiting lobby before the game starts
-    spec_lobby = charlie_client.get(f"/api/blackjack/rooms/{code}", headers=charlie_headers)
-    assert spec_lobby.status_code == 403
-    assert spec_lobby.get_json()["code"] == "NOT_SEATED"
-
     bob_client.post("/api/blackjack/lobbies/join", json={"code": code}, headers=bob_headers)
-    alice_client.post(
-        f"/api/blackjack/rooms/{code}/command",
-        json={"action": "start", "fillBots": False},
-        headers=alice_headers,
-    )
 
     # Both Alice & Bob read initial betting state at the same revision
     alice_view = alice_client.get(f"/api/blackjack/rooms/{code}", headers=alice_headers).get_json()["room"]
@@ -899,24 +884,18 @@ def test_signed_in_lobby_seat_not_hijacked_or_orphaned_via_guest_key(app_ctx):
     assert bob_legacy_join.get_json()["room"]["isHost"] is False
     assert len(bob_legacy_join.get_json()["room"]["seats"]) == 2
 
-    # Upgraded guest lobby clears guestKey so subsequent user on same browser cannot hijack it
+    # Guest seat stays separate from signed-in accounts on the same browser (no hijacking)
     up_client, up_guest = make_client(app, user_id=None)
     up_code = up_client.post(
         "/api/blackjack/lobbies",
-        json={"capacity": 3, "bankroll": 1000, "guestName": "TempGuest"},
+        json={"guestName": "TempGuest"},
         headers=up_guest,
     ).get_json()["room"]["code"]
     up_alice = {**up_guest, "X-Test-User": "1"}
     up_client.get("/api/blackjack/session", headers=up_alice)
     up_row = db.session.get(Room, up_code)
-    assert up_row.payload["seats"][0]["actorKey"] == "account:1"
-    assert up_row.payload["seats"][0]["guestKey"] is None
-
-    up_bob = {**up_guest, "X-Test-User": "2"}
-    up_client.get("/api/blackjack/session", headers=up_bob)
-    up_row = db.session.get(Room, up_code)
-    assert up_row.payload["hostActorKey"] == "account:1"
-    assert up_row.payload["seats"][0]["actorKey"] == "account:1"
+    assert up_row.payload["seats"][0]["actorKey"].startswith("guest:")
+    assert up_row.payload["seats"][0]["displayName"] == "TempGuest"
 
 
 def test_dockerfile_threads_and_max_socket_connections_cap(tmp_path):
@@ -1229,8 +1208,8 @@ def test_malformed_json_bodies_revision_and_amount_return_400_never_500(app_ctx)
         assert resp.status_code == 400, f"revision={bad_rev!r} returned {resp.status_code}"
         assert resp.get_json()["code"] == "INVALID_REVISION"
 
-    # Malformed amount values on rebet, add_chip, rebuy return 400 INVALID_AMOUNT
-    for action in ("rebet", "add_chip", "rebuy"):
+    # Malformed amount values on rebet and add_chip return 400 INVALID_AMOUNT
+    for action in ("rebet", "add_chip"):
         for bad_amt in ("abc", [], {}, True, False, -10):
             resp = client.post(
                 f"/api/blackjack/rooms/{code}/command",
@@ -1244,7 +1223,7 @@ def test_malformed_json_bodies_revision_and_amount_return_400_never_500(app_ctx)
     from blackjack_server.runtime import Rejected
 
     actor = {"key": "account:1", "guest_key": "guest:test", "user": None}
-    for action in ("rebet", "add_chip", "rebuy"):
+    for action in ("rebet", "add_chip"):
         for non_finite in (float("nan"), float("inf"), float("-inf")):
             with pytest.raises(Rejected) as exc_info:
                 runtime.command(actor, code, {"action": action, "amount": non_finite})
@@ -1435,148 +1414,38 @@ def test_engineio_cap_default_namespace_rejection_and_eio_session_cleanup(tmp_pa
 
 
 def test_guest_lobby_transfer_after_signout_and_join_lobby_dedup(app_ctx, accounts):
-    app, _, runtime = app_ctx
+    """Guests and signed-in accounts keep strictly separate seats and wallets on the same browser."""
+    del accounts
+    app, _, _ = app_ctx
 
-    # Trigger 1: Alice signs in -> signs out -> creates lobby as guest -> re-signs into Alice
     browser_a, alice_headers = make_client(app, user_id=1)
-    with browser_a.session_transaction() as sess_data:
-        assert sess_data.get("guest_lobbies_claimed") == f"1:{sess_data['guest']}"
-
-    # Alice signs out (no X-Test-User header) and creates a waiting lobby as guest
     guest_headers = {k: v for k, v in alice_headers.items() if k != "X-Test-User"}
+
     created = browser_a.post(
         "/api/blackjack/lobbies",
-        json={"capacity": 4, "bankroll": 1000, "guestName": "GuestAlice"},
+        json={"guestName": "GuestAlice"},
         headers=guest_headers,
     )
     assert created.status_code == 201
     code1 = created.get_json()["room"]["code"]
+    assert created.get_json()["room"]["seats"][0]["bankroll"] == 1000.0
 
-    with browser_a.session_transaction() as sess_data:
-        assert "guest_lobbies_claimed" not in sess_data
+    # Signing in as Alice does not hijack GuestAlice's seat or merge wallets
+    sess = browser_a.get("/api/blackjack/session", headers=alice_headers).get_json()
+    assert sess["wallet"]["balance"] == 5000.0
+    assert sess["wallet"]["isGuest"] is False
 
-    # Alice re-signs in on the same browser -> waiting guest lobby is transferred to account:1
-    active = browser_a.get("/api/blackjack/active", headers=alice_headers)
-    assert active.status_code == 200
-    assert [r["code"] for r in active.get_json()["rooms"]] == [code1]
-
-    room_resp = browser_a.get(f"/api/blackjack/rooms/{code1}", headers=alice_headers)
-    assert room_resp.status_code == 200
-    room_view = room_resp.get_json()["room"]
-    assert room_view["isHost"] is True
-    assert len(room_view["seats"]) == 1
-    assert room_view["seats"][0]["displayName"] == "Alice"
-
-    # Trigger 1b: Same flow when guest JOINS someone else's waiting lobby after sign-out
-    bob_client, bob_headers = make_client(app, user_id=2)
-    bob_code = bob_client.post(
-        "/api/blackjack/lobbies",
-        json={"capacity": 4, "bankroll": 1000},
-        headers=bob_headers,
-    ).get_json()["room"]["code"]
-
-    guest_join = browser_a.post(
+    # Joining as Alice takes a separate open seat with Alice's $5,000 permanent wallet
+    joined = browser_a.post(
         "/api/blackjack/lobbies/join",
-        json={"code": bob_code, "guestName": "GuestJoiner"},
-        headers=guest_headers,
+        json={"code": code1},
+        headers=alice_headers,
     )
-    assert guest_join.status_code == 200
-    with browser_a.session_transaction() as sess_data:
-        assert "guest_lobbies_claimed" not in sess_data
-
-    # Alice re-signs in -> guest seat in Bob's lobby is also transferred cleanly
-    active2 = browser_a.get("/api/blackjack/active", headers=alice_headers)
-    assert active2.status_code == 200
-    assert set(r["code"] for r in active2.get_json()["rooms"]) == {code1, bob_code}
-    bob_room_for_alice = browser_a.get(
-        f"/api/blackjack/rooms/{bob_code}", headers=alice_headers
-    )
-    assert bob_room_for_alice.status_code == 200
-    assert [s["displayName"] for s in bob_room_for_alice.get_json()["room"]["seats"]] == [
-        "Bob",
-        "Alice",
-    ]
-
-    # Trigger 2 (multi-device join deduplication when BOTH guest seat and account seat exist):
-    # Case A: Guest on Browser C is HOST, Alice joins from Browser B, then Browser C calls join_lobby as Alice
-    browser_c, c_guest_headers = make_client(app, user_id=None)
-    multi_code = browser_c.post(
-        "/api/blackjack/lobbies",
-        json={"capacity": 4, "bankroll": 1000, "guestName": "HostGuest"},
-        headers=c_guest_headers,
-    ).get_json()["room"]["code"]
-
-    browser_b, b_alice_headers = make_client(app, user_id=1)
-    b_join = browser_b.post(
-        "/api/blackjack/lobbies/join",
-        json={"code": multi_code},
-        headers=b_alice_headers,
-    )
-    assert b_join.status_code == 200
-    row_before = db.session.get(Room, multi_code)
-    assert len(row_before.payload["seats"]) == 2
-    assert row_before.payload["seats"][0]["actorKey"].startswith("guest:")
-    assert row_before.payload["seats"][1]["actorKey"] == "account:1"
-
-    # Simulate Browser C calling runtime.join_lobby directly as Alice (even if transfer_guest_lobbies hadn't run)
-    with browser_c.session_transaction() as sess_data:
-        c_guest_key = sess_data["guest"]
-        sess_data["guest_lobbies_claimed"] = f"1:{c_guest_key}"
-
-    c_alice_headers = {**c_guest_headers, "X-Test-User": "1"}
-    dedup_resp = browser_c.post(
-        "/api/blackjack/lobbies/join",
-        json={"code": multi_code},
-        headers=c_alice_headers,
-    )
-    assert dedup_resp.status_code == 200
-    dedup_view = dedup_resp.get_json()["room"]
-    assert dedup_view["isHost"] is True
-    assert len(dedup_view["seats"]) == 1
-    assert dedup_view["seats"][0]["displayName"] == "Alice"
-
-    row_after = db.session.get(Room, multi_code)
-    assert row_after.payload["hostActorKey"] == "account:1"
-    assert [s["actorKey"] for s in row_after.payload["seats"]] == ["account:1"]
-    assert row_after.payload["seats"][0]["guestKey"] is None
-
-    # Case B: Non-host guest seat + account seat in Bob's lobby -> deduplicates without taking Bob's host
-    bob_lobby2 = bob_client.post(
-        "/api/blackjack/lobbies",
-        json={"capacity": 4, "bankroll": 1000},
-        headers=bob_headers,
-    ).get_json()["room"]["code"]
-    browser_d, d_guest_headers = make_client(app, user_id=None)
-    assert (
-        browser_d.post(
-            "/api/blackjack/lobbies/join",
-            json={"code": bob_lobby2, "guestName": "SideGuest"},
-            headers=d_guest_headers,
-        ).status_code
-        == 200
-    )
-    assert (
-        browser_b.post(
-            "/api/blackjack/lobbies/join",
-            json={"code": bob_lobby2},
-            headers=b_alice_headers,
-        ).status_code
-        == 200
-    )
-    with browser_d.session_transaction() as sess_data:
-        d_guest_key = sess_data["guest"]
-    dedup_view2 = runtime.join_lobby(
-        {"key": "account:1", "guest_key": d_guest_key, "user": accounts.users[1]},
-        bob_lobby2,
-    )
-    assert dedup_view2["isHost"] is False
-    assert [s["displayName"] for s in dedup_view2["seats"]] == ["Bob", "Alice"]
-    row_after2 = db.session.get(Room, bob_lobby2)
-    assert row_after2.payload["hostActorKey"] == "account:2"
-    assert [s["actorKey"] for s in row_after2.payload["seats"]] == [
-        "account:2",
-        "account:1",
-    ]
+    assert joined.status_code == 200
+    room = joined.get_json()["room"]
+    assert [s["displayName"] for s in room["seats"]] == ["GuestAlice", "Alice"]
+    assert room["seats"][0]["bankroll"] == 1000.0
+    assert room["seats"][1]["bankroll"] == 5000.0
 
 
 def _raw_http_get(port: int, path: str, headers: dict[str, str]):
@@ -1696,16 +1565,15 @@ def test_malformed_websocket_upgrade_returns_400_and_never_leaks_eio_sessions(tm
 
 
 def test_removed_by_host_cannot_bypass_via_guest_transfer_or_join_lobby(app_ctx):
-    app, socketio, runtime = app_ctx
+    """A host-removed player remains blocked from rejoining, whereas a voluntarily left player can rejoin."""
+    app, _, _ = app_ctx
 
-    # --- Path A: transfer_guest_lobbies ---
     bob_client, bob_headers = make_client(app, user_id=2)
     alice_browser, alice_headers = make_client(app, user_id=1)
 
-    # Bob creates lobby 1, Alice joins, Bob kicks Alice (removed_by_host)
     banned_code = bob_client.post(
         "/api/blackjack/lobbies",
-        json={"capacity": 4, "bankroll": 1000},
+        json={},
         headers=bob_headers,
     ).get_json()["room"]["code"]
     alice_seat_id = alice_browser.post(
@@ -1714,18 +1582,38 @@ def test_removed_by_host_cannot_bypass_via_guest_transfer_or_join_lobby(app_ctx)
         headers=alice_headers,
     ).get_json()["room"]["mySeatId"]
 
-    kick_resp = bob_client.post(
-        f"/api/blackjack/rooms/{banned_code}/command",
-        json={"action": "remove_player", "seatId": alice_seat_id},
-        headers=bob_headers,
+    assert (
+        bob_client.post(
+            f"/api/blackjack/rooms/{banned_code}/command",
+            json={"action": "remove_player", "seatId": alice_seat_id},
+            headers=bob_headers,
+        ).status_code
+        == 200
     )
-    assert kick_resp.status_code == 200
 
-    # Also create lobby 2 where Alice voluntarily left earlier (stale "left" in removed, NOT banned)
+    # Alice cannot rejoin or take_seat after being kicked by host
+    assert (
+        alice_browser.post(
+            "/api/blackjack/lobbies/join",
+            json={"code": banned_code},
+            headers=alice_headers,
+        ).status_code
+        == 403
+    )
+    assert (
+        alice_browser.post(
+            f"/api/blackjack/rooms/{banned_code}/command",
+            json={"action": "take_seat"},
+            headers=alice_headers,
+        ).status_code
+        == 403
+    )
+
+    # Voluntarily leaving an online table does NOT ban the player — they can freely rejoin!
     charlie_client, charlie_headers = make_client(app, user_id=3)
     ok_code = charlie_client.post(
         "/api/blackjack/lobbies",
-        json={"capacity": 4, "bankroll": 1000},
+        json={},
         headers=charlie_headers,
     ).get_json()["room"]["code"]
     assert (
@@ -1744,183 +1632,15 @@ def test_removed_by_host_cannot_bypass_via_guest_transfer_or_join_lobby(app_ctx)
         ).status_code
         == 200
     )
-    assert db.session.get(Room, ok_code).payload["removed"].get("account:1") == "left"
-
-    # Alice signs out on browser and joins BOTH lobbies as a guest
-    guest_headers = {k: v for k, v in alice_headers.items() if k != "X-Test-User"}
-    assert (
-        alice_browser.post(
-            "/api/blackjack/lobbies/join",
-            json={"code": banned_code, "guestName": "SneakyGuest"},
-            headers=guest_headers,
-        ).status_code
-        == 200
-    )
-    assert (
-        alice_browser.post(
-            "/api/blackjack/lobbies/join",
-            json={"code": ok_code, "guestName": "FriendlyGuest"},
-            headers=guest_headers,
-        ).status_code
-        == 200
-    )
-    with alice_browser.session_transaction() as sess_data:
-        guest_key = sess_data["guest"]
-
-    # Seed departure timers and connect guest sockets to both lobbies
-    runtime.lobby_departures[(banned_code, guest_key)] = time.time() + 60.0
-    runtime.lobby_departures[(ok_code, guest_key)] = time.time() + 60.0
-
-    sio_guest_banned = socketio.test_client(
-        app,
-        namespace="/blackjack",
-        flask_test_client=alice_browser,
-        headers={"Origin": "http://localhost:3005"},
-        auth={"csrf_token": guest_headers["X-Blackjack-CSRF"]},
-    )
-    assert (
-        sio_guest_banned.emit(
-            "blackjack:join", {"code": banned_code}, namespace="/blackjack", callback=True
-        )["room"]["code"]
-        == banned_code
-    )
-    sio_guest_banned.get_received("/blackjack")
-
-    sio_guest_ok = socketio.test_client(
-        app,
-        namespace="/blackjack",
-        flask_test_client=alice_browser,
-        headers={"Origin": "http://localhost:3005"},
-        auth={"csrf_token": guest_headers["X-Blackjack-CSRF"]},
-    )
-    assert (
-        sio_guest_ok.emit(
-            "blackjack:join", {"code": ok_code}, namespace="/blackjack", callback=True
-        )["room"]["code"]
-        == ok_code
-    )
-    sio_guest_ok.get_received("/blackjack")
-
-    # Alice signs back in -> GET /api/blackjack/session runs transfer_guest_lobbies
-    sess_resp = alice_browser.get("/api/blackjack/session", headers=alice_headers)
-    assert sess_resp.status_code == 200
-
-    # Banned lobby: guest seat removed (NOT upgraded), ban preserved, guest socket kicked with removed_by_host
-    banned_row = db.session.get(Room, banned_code)
-    assert [s["displayName"] for s in banned_row.payload["seats"]] == ["Bob"]
-    assert banned_row.payload["removed"].get("account:1") == "removed_by_host"
-    assert (banned_code, guest_key) not in runtime.lobby_departures
-    assert not sio_guest_banned.is_connected("/blackjack")
-    banned_events = [
-        pkt
-        for pkt in sio_guest_banned.queue
-        if pkt["namespace"] == "/blackjack" and pkt["name"] == "blackjack:removed"
-    ]
-    assert banned_events == [
-        {
-            "name": "blackjack:removed",
-            "args": [{"code": banned_code, "reason": "removed_by_host"}],
-            "namespace": "/blackjack",
-        }
-    ]
-    alice_banned_get = alice_browser.get(
-        f"/api/blackjack/rooms/{banned_code}", headers=alice_headers
-    )
-    assert alice_banned_get.status_code == 403
-    assert alice_banned_get.get_json()["reason"] == "removed_by_host"
-
-    # Non-banned lobby: guest seat legitimately upgraded, stale "left" & lobby_departures cleared
-    ok_row = db.session.get(Room, ok_code)
-    assert [s["displayName"] for s in ok_row.payload["seats"]] == ["Charlie", "Alice"]
-    assert "account:1" not in (ok_row.payload.get("removed") or {})
-    assert (ok_code, guest_key) not in runtime.lobby_departures
-    assert not sio_guest_ok.is_connected("/blackjack")
-    ok_events = [
-        pkt
-        for pkt in sio_guest_ok.queue
-        if pkt["namespace"] == "/blackjack" and pkt["name"] == "blackjack:removed"
-    ]
-    assert ok_events == [
-        {
-            "name": "blackjack:removed",
-            "args": [{"code": ok_code, "reason": "signed_in"}],
-            "namespace": "/blackjack",
-        }
-    ]
-
-    # --- Path B: join_lobby when guest_lobbies_claimed is already set ---
-    banned_code_2 = bob_client.post(
-        "/api/blackjack/lobbies",
-        json={"capacity": 4, "bankroll": 1000},
-        headers=bob_headers,
-    ).get_json()["room"]["code"]
-    alice_seat_2 = alice_browser.post(
+    rejoined = alice_browser.post(
         "/api/blackjack/lobbies/join",
-        json={"code": banned_code_2},
-        headers=alice_headers,
-    ).get_json()["room"]["mySeatId"]
-    assert (
-        bob_client.post(
-            f"/api/blackjack/rooms/{banned_code_2}/command",
-            json={"action": "remove_player", "seatId": alice_seat_2},
-            headers=bob_headers,
-        ).status_code
-        == 200
-    )
-
-    # Alice signs out, joins banned_code_2 as guest, connects guest socket
-    assert (
-        alice_browser.post(
-            "/api/blackjack/lobbies/join",
-            json={"code": banned_code_2, "guestName": "SneakyGuest2"},
-            headers=guest_headers,
-        ).status_code
-        == 200
-    )
-    sio_guest_b2 = socketio.test_client(
-        app,
-        namespace="/blackjack",
-        flask_test_client=alice_browser,
-        headers={"Origin": "http://localhost:3005"},
-        auth={"csrf_token": guest_headers["X-Blackjack-CSRF"]},
-    )
-    assert (
-        sio_guest_b2.emit(
-            "blackjack:join", {"code": banned_code_2}, namespace="/blackjack", callback=True
-        )["room"]["code"]
-        == banned_code_2
-    )
-    sio_guest_b2.get_received("/blackjack")
-
-    # Force guest_lobbies_claimed so POST /lobbies/join hits Path B directly
-    with alice_browser.session_transaction() as sess_data:
-        sess_data["guest_lobbies_claimed"] = f"1:{sess_data['guest']}"
-
-    rejoin_resp = alice_browser.post(
-        "/api/blackjack/lobbies/join",
-        json={"code": banned_code_2},
+        json={"code": ok_code},
         headers=alice_headers,
     )
-    assert rejoin_resp.status_code == 403
-    assert rejoin_resp.get_json()["code"] == "REMOVED_BY_HOST"
-    assert rejoin_resp.get_json()["reason"] == "removed_by_host"
-
-    # Guest seat dropped, ban intact, guest socket disconnected with removed_by_host
-    b2_row = db.session.get(Room, banned_code_2)
-    assert [s["displayName"] for s in b2_row.payload["seats"]] == ["Bob"]
-    assert b2_row.payload["removed"].get("account:1") == "removed_by_host"
-    assert not sio_guest_b2.is_connected("/blackjack")
-    b2_events = [
-        pkt
-        for pkt in sio_guest_b2.queue
-        if pkt["namespace"] == "/blackjack" and pkt["name"] == "blackjack:removed"
-    ]
-    assert b2_events == [
-        {
-            "name": "blackjack:removed",
-            "args": [{"code": banned_code_2, "reason": "removed_by_host"}],
-            "namespace": "/blackjack",
-        }
+    assert rejoined.status_code == 200
+    assert [s["displayName"] for s in rejoined.get_json()["room"]["seats"]] == [
+        "Charlie",
+        "Alice",
     ]
 
 
@@ -1933,17 +1653,9 @@ def test_spectators_disconnected_when_online_table_closes_on_leave_or_deletion(a
 
     code1 = alice_client.post(
         "/api/blackjack/lobbies",
-        json={"capacity": 3, "bankroll": 1000},
+        json={},
         headers=alice_headers,
     ).get_json()["room"]["code"]
-    assert (
-        alice_client.post(
-            f"/api/blackjack/rooms/{code1}/command",
-            json={"action": "start", "fillBots": True},
-            headers=alice_headers,
-        ).status_code
-        == 200
-    )
 
     sio_spec_1 = socketio.test_client(
         app,
@@ -1986,17 +1698,9 @@ def test_spectators_disconnected_when_online_table_closes_on_leave_or_deletion(a
     bob_client, bob_headers = make_client(app, user_id=2)
     code2 = bob_client.post(
         "/api/blackjack/lobbies",
-        json={"capacity": 3, "bankroll": 1000},
+        json={},
         headers=bob_headers,
     ).get_json()["room"]["code"]
-    assert (
-        bob_client.post(
-            f"/api/blackjack/rooms/{code2}/command",
-            json={"action": "start", "fillBots": True},
-            headers=bob_headers,
-        ).status_code
-        == 200
-    )
 
     sio_spec_2 = socketio.test_client(
         app,

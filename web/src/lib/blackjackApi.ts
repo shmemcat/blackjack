@@ -82,6 +82,15 @@ export interface ApiUserStatistics {
   maxAchievementScore?: number;
 }
 
+export interface WalletState {
+  balance: number;
+  balanceCents: number;
+  isGuest: boolean;
+  dailyAvailable: boolean;
+  dailyAmount: number;
+  lastDailyClaimDate: string | null;
+}
+
 export interface ServerSeat {
   id: string;
   name: string;
@@ -89,6 +98,8 @@ export interface ServerSeat {
   iconKey: string;
   cardBack?: string;
   isBot: boolean;
+  left?: boolean;
+  waitingForNextRound?: boolean;
   connected: boolean;
   isMine: boolean;
   bankroll: number;
@@ -107,11 +118,14 @@ export interface ServerRoomView {
   id: string;
   code: string;
   mode: TableMode;
+  botCount?: number;
   roomCode: string | null;
   status: "lobby" | "playing" | "closed";
   stage: "lobby" | "started";
   capacity: number;
+  openSeats?: number;
   startingBankroll: number;
+  wallet?: WalletState | null;
   hostCardBack: string;
   isHost: boolean;
   mySeatIndex: number | null;
@@ -178,6 +192,7 @@ let cachedCsrf: string | null = null;
 let inflightSession: Promise<{
   csrf_token: string;
   accounts_enabled: boolean;
+  wallet?: WalletState;
 }> | null = null;
 let sessionGeneration = 0;
 
@@ -194,6 +209,7 @@ function utcOffsetHeader(): string {
 async function fetchGameSession(): Promise<{
   csrf_token: string;
   accounts_enabled: boolean;
+  wallet?: WalletState;
 }> {
   const gen = sessionGeneration;
   const run = (async () => {
@@ -216,7 +232,11 @@ async function fetchGameSession(): Promise<{
     if (gen === sessionGeneration) {
       cachedCsrf = data.csrf_token;
     }
-    return data as { csrf_token: string; accounts_enabled: boolean };
+    return data as {
+      csrf_token: string;
+      accounts_enabled: boolean;
+      wallet?: WalletState;
+    };
   })();
 
   inflightSession = run;
@@ -318,27 +338,36 @@ export async function syncGameSession() {
   return fetchGameSession();
 }
 
-export async function fetchActiveRooms(): Promise<SavedGame[]> {
-  const data = await bjGet<{ rooms: SavedGame[] }>("/active");
-  return data.rooms ?? [];
+export async function fetchWallet(): Promise<WalletState> {
+  const data = await bjGet<{ wallet: WalletState }>("/wallet");
+  return data.wallet;
 }
 
-export async function createSoloRoom(bankroll: number): Promise<ServerRoomView> {
+export async function claimDailyBonus(
+  roomCode?: string,
+): Promise<{ wallet: WalletState; room?: ServerRoomView }> {
+  return bjPost<{ wallet: WalletState; room?: ServerRoomView }>(
+    "/wallet/daily",
+    roomCode ? { roomCode } : {},
+  );
+}
+
+export async function fetchActiveRooms(): Promise<SavedGame[]> {
+  return [];
+}
+
+export async function createSoloRoom(botCount = 0): Promise<ServerRoomView> {
   const data = await bjPost<{ room: ServerRoomView }>("/solo", {
-    bankroll,
+    botCount,
     requestId: newActionId(),
   });
   return data.room;
 }
 
 export async function createOnlineLobby(options: {
-  capacity: number;
-  bankroll: number;
   guestName?: string;
-}): Promise<ServerRoomView> {
+} = {}): Promise<ServerRoomView> {
   const data = await bjPost<{ room: ServerRoomView }>("/lobbies", {
-    capacity: options.capacity,
-    bankroll: options.bankroll,
     guestName: options.guestName || undefined,
     requestId: newActionId(),
   });

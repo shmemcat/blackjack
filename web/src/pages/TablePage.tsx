@@ -169,9 +169,10 @@ function isQuadrantPopover(overlay: TableOverlay): overlay is QuadrantPopover {
   return overlay === "strategy" || overlay === "menu";
 }
 
-function modeDisplayLabel(mode: TableMode): string {
+function modeDisplayLabel(mode: TableMode, botCount = 0): string {
   if (mode === "online") return "Online Table";
   if (mode === "practice") return "Strategy Practice";
+  if (botCount > 0) return `Versus Bots (${botCount})`;
   return "Solo vs Dealer";
 }
 
@@ -722,16 +723,22 @@ function LiveTableBoard({
 }) {
   const location = useLocation();
   const navigate = useNavigate();
-  const { options, pushToast, sfxVolume, sfxMuted } = useApp();
+  const { user, wallet, options, pushToast, sfxVolume, sfxMuted } = useApp();
 
   const routeState = (location.state as CreateTableRouteState | null) ?? null;
   const startingBankroll =
-    serverRoom?.startingBankroll ?? routeState?.bankroll ?? 1000;
+    serverRoom?.startingBankroll ??
+    routeState?.bankroll ??
+    wallet?.balance ??
+    (user ? 5000 : 1000);
+  const initialBotCount =
+    serverRoom?.botCount ?? routeState?.botCount ?? 0;
 
   const table = useBlackjackTable({
     mode: resolvedMode,
     roomCode: serverRoom?.code ?? (code ? code.toUpperCase() : null),
     startingBankroll,
+    botCount: initialBotCount,
     serverRoom,
     onRoomCodeAllocated: (allocatedCode) => {
       if (!code) {
@@ -768,14 +775,51 @@ function LiveTableBoard({
     lockBet,
     performAction,
     nextRound,
-    rebuy,
+    leaveTable,
+    watchTable,
+    takeSeat,
+    removePlayer,
+    claimDailyAtTable,
   } = table;
 
   const effectiveMode: TableMode = state.mode;
   const isOnlineMode = effectiveMode === "online";
   const isPracticeMode = effectiveMode === "practice";
+  const botCount = state.botCount ?? state.seats.filter((s) => s.isBot).length;
+  const isMultiSeat = isOnlineMode || botCount > 0 || state.seats.length > 1;
   const isSpectating = Boolean(state.spectating);
   const roomCode = isOnlineMode ? (state.roomCode ?? code?.toUpperCase() ?? null) : null;
+  const hasOtherHumans =
+    isOnlineMode && peerSeats.some((p) => !p.isBot && !p.left);
+  const openSeats = state.openSeats ?? 0;
+  const walletBalance = wallet?.balance ?? mySeat?.bankroll ?? 0;
+  const canClaimDailyHere = Boolean(user && wallet?.dailyAvailable);
+  const [dailyBusy, setDailyBusy] = useState(false);
+
+  const handleLeaveToPlay = () => {
+    void leaveTable().finally(() => {
+      navigate("/play");
+    });
+  };
+
+  const handleLeaveToSignIn = () => {
+    void leaveTable().finally(() => {
+      navigate("/user");
+    });
+  };
+
+  const handleClaimDailyHere = async (advanceSettled = false) => {
+    if (!canClaimDailyHere || dailyBusy) return;
+    setDailyBusy(true);
+    try {
+      const ok = await claimDailyAtTable();
+      if (ok && advanceSettled && !isSpectating && state.phase === "settled") {
+        await nextRound(false);
+      }
+    } finally {
+      setDailyBusy(false);
+    }
+  };
   const tableCardBack: CardBackId =
     options.cardBackDisplay === "host" && state.hostCardBack
       ? normalizeCardBack(state.hostCardBack)
@@ -958,7 +1002,7 @@ function LiveTableBoard({
           e.preventDefault();
           lockBet();
         }
-      } else if (state.phase === "settled") {
+      } else if (state.phase === "settled" && !mySeat.betLocked) {
         if (key === "enter") {
           e.preventDefault();
           nextRound(false);
@@ -986,25 +1030,32 @@ function LiveTableBoard({
   ]);
 
   const anyCardInMotion = flyingCardIds.size > 0 || holeCardFlipping;
+  const isWaitingForNextRound = !isSpectating && Boolean(mySeat.waitingForNextRound);
   const needsRebuy =
     !isSpectating &&
+    !isWaitingForNextRound &&
     (state.phase === "betting" || state.phase === "settled") &&
     mySeat.bankroll < MIN_BET;
 
   const canActMultiplayer =
     isOnlineMode &&
+    hasOtherHumans &&
     !isSpectating &&
+    !isWaitingForNextRound &&
     !table.loadError &&
     !activeOverlay &&
     !anyCardInMotion &&
     (isMyTurn ||
       needsInsuranceDecision ||
-      (state.phase === "betting" && !mySeat.betLocked && !needsRebuy));
+      (state.phase === "betting" && !mySeat.betLocked && !needsRebuy) ||
+      (state.phase === "settled" && !mySeat.betLocked && !needsRebuy));
 
-  const nudgeDecision = `${state.roomCode ?? ""}:${state.revision}:${state.phase}:${mySeat.activeHandIndex}:${mySeat.hands[mySeat.activeHandIndex]?.cards.length ?? 0}`;
+  const nudgeDecision = `${state.roomCode ?? ""}:${state.roundNumber}:${state.phase}:${mySeat.betLocked ? 1 : 0}:${mySeat.activeHandIndex}:${mySeat.hands.length}:${mySeat.hands[mySeat.activeHandIndex]?.cards.length ?? 0}`;
   const nudge = useInactivityNudge(canActMultiplayer, nudgeDecision);
 
   const showSettledUI = state.phase === "settled" && !anyCardInMotion;
+  const isWaitingForNextHand =
+    showSettledUI && !isSpectating && mySeat.betLocked;
   const landedDealer = {
     ...state.dealer,
     holeRevealed: state.dealer.holeRevealed && !holeCardFlipping,
@@ -1055,10 +1106,10 @@ function LiveTableBoard({
   const showBetOnSeatBadge =
     (state.phase !== "betting" || mySeat.betLocked) && activeWager > 0;
 
-  const orderedSeats = isOnlineMode ? [mySeat, ...peerSeats] : [mySeat];
+  const orderedSeats = isMultiSeat ? [mySeat, ...peerSeats] : [mySeat];
   const seatCount = orderedSeats.length;
   const activeTurnCarouselIndex = (() => {
-    if (!isOnlineMode) return 0;
+    if (!isMultiSeat) return 0;
     if (peerActionCue) {
       const idx = orderedSeats.findIndex((s) => s.id === peerActionCue.seatId);
       if (idx >= 0) return idx;
@@ -1157,13 +1208,16 @@ function LiveTableBoard({
     }
     pushToast({
       title: `Room ${roomCode} copied`,
-      message:
-        "Open this room code in another browser tab to test live multi-seat play!",
+      message: "Share this code so friends can drop into an open seat anytime.",
       icon: "copy",
     });
   }
 
   function renderPhaseHint(): ReactNode | null {
+    if (isWaitingForNextRound) {
+      return mobile ? "Joining next hand…" : "Seated — you'll be dealt in on the next hand";
+    }
+
     if (state.phase === "betting") {
       if (isSpectating) {
         return mobile ? (
@@ -1181,6 +1235,14 @@ function LiveTableBoard({
             </span>
           </>
         );
+      }
+      if (needsRebuy) {
+        if (canClaimDailyHere) {
+          return "Out of chips — claim your Daily $1,000 to keep playing";
+        }
+        return user
+          ? "Out of chips — come back tomorrow for Daily $1,000"
+          : "Out of guest chips — sign in for $5,000 + Daily $1,000";
       }
       if (mySeat.betLocked) {
         return mobile ? (
@@ -1218,6 +1280,24 @@ function LiveTableBoard({
       return null;
     }
 
+    if (isWaitingForNextHand) {
+      return mobile ? (
+        <>
+          Waiting for bets
+          <span className="waiting-ellipsis" aria-hidden="true">
+            ...
+          </span>
+        </>
+      ) : (
+        <>
+          Waiting for other wagers
+          <span className="waiting-ellipsis" aria-hidden="true">
+            ...
+          </span>
+        </>
+      );
+    }
+
     if (isSpectating) {
       return state.statusMessage;
     }
@@ -1228,17 +1308,18 @@ function LiveTableBoard({
   }
 
   const phaseHintContent = renderPhaseHint();
-  const phaseHintToneClass = showSettledUI
-    ? lastRoundDelta?.tone === "gold"
-      ? "phase-hint-result"
-      : lastRoundDelta?.tone === "success"
-        ? "phase-hint-win"
-        : lastRoundDelta?.tone === "danger"
-          ? "phase-hint-loss"
-          : "phase-hint-push"
-    : needsInsuranceDecision
-      ? "phase-hint-turn"
-      : "";
+  const phaseHintToneClass =
+    showSettledUI && !isWaitingForNextHand
+      ? lastRoundDelta?.tone === "gold"
+        ? "phase-hint-result"
+        : lastRoundDelta?.tone === "success"
+          ? "phase-hint-win"
+          : lastRoundDelta?.tone === "danger"
+            ? "phase-hint-loss"
+            : "phase-hint-push"
+      : needsInsuranceDecision
+        ? "phase-hint-turn"
+        : "";
 
   const wagerCircleTone =
     showSettledUI && lastRoundDelta
@@ -1391,7 +1472,7 @@ function LiveTableBoard({
         data-playing={state.phase !== "betting" ? "true" : undefined}
       >
         {state.phase === "betting" ? (
-          isOnlineMode || mobile ? (
+          isMultiSeat || mobile ? (
             onlineWagerStageNode
           ) : (
             chipTrayNode
@@ -1525,7 +1606,7 @@ function LiveTableBoard({
         />
       </div>
 
-      {!isOnlineMode && coachBannerNode}
+      {!isMultiSeat && coachBannerNode}
     </section>
   );
 
@@ -1564,7 +1645,7 @@ function LiveTableBoard({
       <div
         ref={boardRef}
         className="table-arena"
-        data-online={isOnlineMode || undefined}
+        data-online={isMultiSeat || undefined}
         data-mobile-layout={mobileLayout}
         data-popover-open={popoverOpen || undefined}
       >
@@ -1612,9 +1693,25 @@ function LiveTableBoard({
               </span>
             </div>
 
+            {isOnlineMode && roomCode && (
+              <button
+                type="button"
+                className="rules-pill table-room-code-pill"
+                onClick={handleCopyRoomCode}
+                title={`Copy room code ${roomCode} (${connectedPeers}/${state.capacity ?? 6} seated)`}
+                aria-label={`Copy room code ${roomCode}`}
+              >
+                <span>{roomCode}</span>
+                <span className="table-room-seat-count">
+                  {connectedPeers}/{state.capacity ?? 6}
+                </span>
+                <Icon name="copy" size={11} />
+              </button>
+            )}
+
             {isSpectating && (
               <span className="rules-pill table-spectator-pill" role="status">
-                Watching · {roomCode ?? state.roomCode ?? "Table"}
+                Watching
               </span>
             )}
 
@@ -1700,7 +1797,7 @@ function LiveTableBoard({
                   <div>
                     <h2 id="game-menu-title">Game Menu</h2>
                     <p className="game-menu-subtitle">
-                      {modeDisplayLabel(effectiveMode)}
+                      {modeDisplayLabel(effectiveMode, botCount)}
                     </p>
                   </div>
                   <button
@@ -1716,13 +1813,13 @@ function LiveTableBoard({
                 <dl className="game-menu-facts">
                   <div>
                     <dt>Mode</dt>
-                    <dd>{modeDisplayLabel(effectiveMode)}</dd>
+                    <dd>{modeDisplayLabel(effectiveMode, botCount)}</dd>
                   </div>
                   {isOnlineMode && (
                     <div>
                       <dt>Seats</dt>
                       <dd className="tabular-val">
-                        {state.seats.length} / 6 seated ({connectedPeers} live)
+                        {connectedPeers} / {state.capacity ?? 6} seated
                       </dd>
                     </div>
                   )}
@@ -1791,22 +1888,28 @@ function LiveTableBoard({
                     </span>
                   </button>
 
-                  {!isSpectating &&
-                    (state.phase === "betting" || state.phase === "settled") &&
-                    mySeat.bankroll < 200 && (
-                    <button
-                      type="button"
-                      className="game-menu-action"
-                      onClick={() => {
-                        void rebuy(1000);
-                        setActiveOverlay(null);
-                      }}
-                    >
-                      <Icon name="coins" size={15} />
-                      <span className="game-menu-action-text">
-                        <strong>Add $1,000 Chips</strong>
-                      </span>
-                    </button>
+                  {isOnlineMode && state.isHost && hasOtherHumans && (
+                    <div className="game-menu-host-players">
+                      <span className="game-menu-section-label">Seated Players</span>
+                      {peerSeats
+                        .filter((p) => !p.isBot && !p.left)
+                        .map((peer) => (
+                          <div key={peer.id} className="game-menu-peer-row">
+                            <span className="game-menu-peer-name">
+                              {peer.displayName}
+                            </span>
+                            <button
+                              type="button"
+                              className="game-menu-kick-btn"
+                              onClick={() => {
+                                void removePlayer(peer.id);
+                              }}
+                            >
+                              Remove
+                            </button>
+                          </div>
+                        ))}
+                    </div>
                   )}
 
                   <button
@@ -1833,7 +1936,7 @@ function LiveTableBoard({
                   className="game-menu-leave"
                   onClick={() => {
                     setActiveOverlay(null);
-                    navigate("/play");
+                    handleLeaveToPlay();
                   }}
                 />
               </div>
@@ -2003,11 +2106,11 @@ function LiveTableBoard({
             </button>
           )}
 
-          {!isOnlineMode && !mobile && wagerCircleNode}
+          {!isMultiSeat && !mobile && wagerCircleNode}
         </div>
 
-        {/* Online Table: Peer Table-Mates + Your Seat in Shared Clockwise Stage */}
-        {isOnlineMode ? (
+        {/* Multi-Seat Table (Online or Versus Bots): Peer Table-Mates + Your Seat */}
+        {isMultiSeat ? (
           <>
             <div className="mobile-carousel-wrap" data-cycled={cycled || undefined}>
               {cycled && (
@@ -2058,14 +2161,20 @@ function LiveTableBoard({
                       showSettledUI,
                       state.dealer.cards,
                     );
-                    const peerBetLockedLabel =
-                      state.phase === "betting" && peer.betLocked && peer.bet > 0
-                        ? "Bet Locked"
-                        : "";
-                    const peerBetLockedTitle =
-                      peerBetLockedLabel
-                        ? `${peer.displayName} bet ${formatCurrency(peer.bet)}`
-                        : undefined;
+                    const peerBetLockedLabel = peer.waitingForNextRound
+                      ? "Next Hand"
+                      : peer.left
+                        ? "Left"
+                        : state.phase === "betting" && peer.betLocked && peer.bet > 0
+                          ? "Bet Locked"
+                          : "";
+                    const peerBetLockedTitle = peer.waitingForNextRound
+                      ? `${peer.displayName} joins on the next hand`
+                      : peer.left
+                        ? `${peer.displayName} left — settling hand`
+                        : peerBetLockedLabel
+                          ? `${peer.displayName} bet ${formatCurrency(peer.bet)}`
+                          : undefined;
 
                     const peerCue =
                       peerActionCue && peerActionCue.seatId === peer.id
@@ -2204,7 +2313,7 @@ function LiveTableBoard({
                           }
                           active={isPeerActive}
                           compact={!cycled}
-                          liveHuman={!peer.isBot}
+                          liveHuman={!peer.isBot && !peer.left}
                         />
                       </div>
                     );
@@ -2315,12 +2424,45 @@ function LiveTableBoard({
       {/* Unified Equal-Sized Glossy Beveled Action Dock */}
       {isSpectating ? (
         <footer className="action-dock action-dock-spectator" aria-label="Spectator controls">
-          <div className="action-dock-grid action-dock-spectator-grid">
+          <div className="action-dock-grid action-dock-result">
+            {isOnlineMode && openSeats > 0 && walletBalance >= MIN_BET && (
+              <Button
+                label="Take Seat"
+                className="action-btn"
+                onClick={() => {
+                  void takeSeat();
+                }}
+              />
+            )}
+            {isOnlineMode &&
+              openSeats > 0 &&
+              walletBalance < MIN_BET &&
+              canClaimDailyHere && (
+                <Button
+                  label={dailyBusy ? "Claiming…" : "Daily $1,000"}
+                  variant="gold"
+                  className="action-btn"
+                  disabled={dailyBusy}
+                  onClick={() => {
+                    void handleClaimDailyHere(false);
+                  }}
+                />
+              )}
+            {isOnlineMode &&
+              openSeats > 0 &&
+              walletBalance < MIN_BET &&
+              !user && (
+                <Button
+                  label="Sign In"
+                  className="action-btn"
+                  onClick={handleLeaveToSignIn}
+                />
+              )}
             <Button
               label="Leave Table"
               variant="secondary"
               className="action-btn"
-              onClick={() => navigate("/play")}
+              onClick={handleLeaveToPlay}
             />
           </div>
         </footer>
@@ -2332,16 +2474,36 @@ function LiveTableBoard({
         {state.phase === "betting" &&
           (needsRebuy ? (
             <div className="action-dock-grid action-dock-result">
-              <Button
-                label="Top Up $1,000"
-                className="action-btn"
-                onClick={() => rebuy(1000)}
-              />
+              {canClaimDailyHere ? (
+                <Button
+                  label={dailyBusy ? "Claiming…" : "Daily $1,000"}
+                  variant="gold"
+                  className="action-btn"
+                  disabled={dailyBusy}
+                  onClick={() => {
+                    void handleClaimDailyHere(false);
+                  }}
+                />
+              ) : hasOtherHumans ? (
+                <Button
+                  label="Watch Table"
+                  className="action-btn"
+                  onClick={() => {
+                    void watchTable();
+                  }}
+                />
+              ) : !user ? (
+                <Button
+                  label="Sign In"
+                  className="action-btn"
+                  onClick={handleLeaveToSignIn}
+                />
+              ) : null}
               <Button
                 label="Leave Table"
                 variant="secondary"
                 className="action-btn"
-                onClick={() => navigate("/play")}
+                onClick={handleLeaveToPlay}
               />
             </div>
           ) : (
@@ -2357,7 +2519,7 @@ function LiveTableBoard({
                 }}
               />
               <Button
-                label={isOnlineMode ? "Bet" : "Deal"}
+                label={isOnlineMode && hasOtherHumans ? "Bet" : "Deal"}
                 className="action-btn action-btn-deal"
                 disabled={mySeat.bet < MIN_BET || mySeat.betLocked}
                 onClick={() => {
@@ -2458,23 +2620,36 @@ function LiveTableBoard({
         {state.phase === "settled" &&
           (needsRebuy ? (
             <div className="action-dock-grid action-dock-result">
-              <Button
-                label="Top Up $1,000"
-                className="action-btn"
-                onClick={() => {
-                  void (async () => {
-                    const ok = await rebuy(1000);
-                    if (ok) {
-                      await nextRound(false);
-                    }
-                  })();
-                }}
-              />
+              {canClaimDailyHere ? (
+                <Button
+                  label={dailyBusy ? "Claiming…" : "Daily $1,000"}
+                  variant="gold"
+                  className="action-btn"
+                  disabled={dailyBusy}
+                  onClick={() => {
+                    void handleClaimDailyHere(true);
+                  }}
+                />
+              ) : hasOtherHumans ? (
+                <Button
+                  label="Watch Table"
+                  className="action-btn"
+                  onClick={() => {
+                    void watchTable();
+                  }}
+                />
+              ) : !user ? (
+                <Button
+                  label="Sign In"
+                  className="action-btn"
+                  onClick={handleLeaveToSignIn}
+                />
+              ) : null}
               <Button
                 label="Leave Table"
                 variant="secondary"
                 className="action-btn"
-                onClick={() => navigate("/play")}
+                onClick={handleLeaveToPlay}
               />
             </div>
           ) : (
@@ -2482,13 +2657,22 @@ function LiveTableBoard({
               <Button
                 label="Next Hand"
                 className="action-btn"
-                onClick={() => nextRound(false)}
+                disabled={mySeat.betLocked}
+                onClick={() => {
+                  nudge.reset();
+                  void nextRound(false);
+                }}
               />
               <Button
                 label={`Rebet ${formatCurrency(mySeat.lastBet || 50)}`}
                 className="action-btn"
-                disabled={(mySeat.lastBet || 50) > mySeat.bankroll}
-                onClick={() => nextRound(true)}
+                disabled={
+                  mySeat.betLocked || (mySeat.lastBet || 50) > mySeat.bankroll
+                }
+                onClick={() => {
+                  nudge.reset();
+                  void nextRound(true);
+                }}
               />
             </div>
           ))}
@@ -2511,7 +2695,7 @@ function LiveTableBoard({
               <div>
                 <h2 id="past-bets-modal-title">Past Bets</h2>
                 <p className="past-bets-subtitle">
-                  Rolling table history · {modeDisplayLabel(effectiveMode)}
+                  Rolling table history · {modeDisplayLabel(effectiveMode, botCount)}
                 </p>
               </div>
               <button

@@ -102,7 +102,7 @@ def test_profile_stats_results_practice_and_all_five_leaderboards(app_ctx, accou
         mode="solo",
         completed_at=last_month,
         net_profit_cents=200000,  # $2,000 all-time single shoe net (not monthly)
-        bankroll_after_cents=900000,  # $9,000 all-time peak (not monthly)
+        bankroll_after_cents=1200000,  # $12,000 all-time peak (unlocks velvet-vip >= $10k)
     )
 
     # Seed Bob (2): multiplayer wins leader & Strategy Practice champion
@@ -164,7 +164,7 @@ def test_profile_stats_results_practice_and_all_five_leaderboards(app_ctx, accou
     stats = alice_client.get("/api/blackjack/stats", headers=alice_headers).get_json()["statistics"]
     assert stats["allTime"]["roundsPlayed"] == 3
     assert stats["allTime"]["blackjacks"] == 1
-    assert stats["allTime"]["peakBankroll"] == "$9,000"
+    assert stats["allTime"]["peakBankroll"] == "$12,000"
     assert stats["byPreset"]["Solo"]["roundsPlayed"] == 3
     assert stats["byPreset"]["Online"]["roundsPlayed"] == 0
     unlocked_ids = {a["id"] for a in stats["achievements"] if a["unlocked"]}
@@ -180,7 +180,7 @@ def test_profile_stats_results_practice_and_all_five_leaderboards(app_ctx, accou
     lb_solo = guest_client.get("/api/blackjack/leaderboard?category=solo_classic").get_json()
     assert lb_solo["monthly"][0]["username"] == "Alice"
     assert lb_solo["monthly"][0]["peak_bankroll"] == 6650.0
-    assert lb_solo["all_time"][0]["peak_bankroll"] == 9000.0
+    assert lb_solo["all_time"][0]["peak_bankroll"] == 12000.0
 
     # 2. High Roller Leaderboard (Single Shoe Net)
     lb_hr = guest_client.get("/api/blackjack/leaderboard?category=high_roller").get_json()

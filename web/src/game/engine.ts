@@ -1155,7 +1155,7 @@ export function settleTableRound(state: TableState): TableState {
   }`;
 
   const seats: TableSeat[] = state.seats.map((seat) => {
-    if (seat.hands.length === 0) return seat;
+    if (seat.hands.length === 0) return { ...seat, betLocked: false };
     let bankrollGain = 0;
     const hands = seat.hands.map((hand) => {
       const result = settleHandAgainstDealer(hand, dealerEval);
@@ -1170,6 +1170,7 @@ export function settleTableRound(state: TableState): TableState {
 
     const settledSeat: TableSeat = {
       ...seat,
+      betLocked: false,
       bankroll: Math.round((seat.bankroll + bankrollGain) * 100) / 100,
       hands,
     };

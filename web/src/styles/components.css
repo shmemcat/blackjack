@@ -132,6 +132,40 @@
   box-shadow: inset 3px 3px 0 var(--danger-shadow);
 }
 
+.btn-gold {
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--gold) 86%, #fff 14%) 0%,
+    var(--gold) 100%
+  );
+  color: #251a0a;
+  box-shadow:
+    inset -3px -3px 0 color-mix(in srgb, var(--gold) 55%, #2b1a04),
+    0 2px 12px color-mix(in srgb, var(--gold) 28%, transparent);
+}
+
+.btn-gold .btn-shine {
+  background: color-mix(in srgb, var(--gold) 32%, #fff 68%);
+}
+
+.btn-gold:is(:hover, :focus-visible):not(:disabled) {
+  background: color-mix(in srgb, var(--gold) 86%, #000 14%);
+}
+
+.btn-gold:active:not(:disabled) {
+  box-shadow: inset 3px 3px 0 color-mix(in srgb, var(--gold) 55%, #2b1a04);
+}
+
+.btn-gold:disabled {
+  background: var(--primary);
+  color: var(--button-text);
+  box-shadow: none;
+}
+
+.btn-gold:disabled .btn-shine {
+  background: var(--primary-shine);
+}
+
 .btn-compact {
   width: auto;
   min-width: 108px;

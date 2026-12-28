@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
 import { useApp } from "../context/AppContext";
 import { cardsHome } from "../lib/links";
+import { BankrollHud } from "./BankrollHud";
 import { GearOverlay } from "./GearOverlay";
 import { ArtistSignature, Icon } from "./Icon";
 import { Navbar } from "./Navbar";
@@ -62,7 +63,12 @@ export function Shell({ children }: { children: ReactNode }) {
         </a>
 
         <Navbar />
-        <GearOverlay />
+        {!isTable && (
+          <div className="shell-top-hud">
+            <BankrollHud />
+            <GearOverlay />
+          </div>
+        )}
 
         <main id="main" tabIndex={-1}>
           {children}

@@ -44,6 +44,17 @@ import { useApp } from "../context/AppContext";
 
 const CARD_FLIGHT_MS = 520;
 const SPLIT_CARD_STAGGER_MS = 55;
+const UNMOUNT_LEAVE_DELAY_MS = 80;
+
+// Tracks deferred unmount leaves so React StrictMode double-mounts don't prematurely leave a room.
+const pendingUnmountLeaves = new Map<string, number>();
+
+export function cancelPendingUnmountLeavesForTests(): void {
+  for (const timer of pendingUnmountLeaves.values()) {
+    window.clearTimeout(timer);
+  }
+  pendingUnmountLeaves.clear();
+}
 
 function getFlightsFromEvent(
   evt: TableEvent | null,
@@ -101,6 +112,8 @@ function serverViewToTableState(view: ServerRoomView): TableState {
     displayName: s.displayName,
     iconKey: s.iconKey,
     isBot: s.isBot,
+    left: s.left,
+    waitingForNextRound: s.waitingForNextRound,
     bankroll: s.bankroll,
     bet: s.bet,
     lastBet: s.lastBet,
@@ -123,6 +136,10 @@ function serverViewToTableState(view: ServerRoomView): TableState {
   return {
     id: view.id,
     mode: view.mode,
+    botCount: view.botCount ?? seats.filter((s) => s.isBot).length,
+    capacity: view.capacity,
+    openSeats: view.openSeats ?? 0,
+    isHost: view.isHost,
     roomCode: view.code,
     revision: view.revision,
     phase,
@@ -194,6 +211,7 @@ interface UseBlackjackTableOptions {
   mode: TableMode;
   roomCode: string | null;
   startingBankroll: number;
+  botCount?: number;
   serverRoom?: ServerRoomView | null;
   onRoomCodeAllocated?: (code: string) => void;
 }
@@ -202,11 +220,20 @@ export function useBlackjackTable({
   mode,
   roomCode,
   startingBankroll,
+  botCount = 0,
   serverRoom,
   onRoomCodeAllocated,
 }: UseBlackjackTableOptions) {
-  const { user, options, sfxVolume, sfxMuted, pushToast, refreshSavedGames } =
-    useApp();
+  const {
+    user,
+    options,
+    sfxVolume,
+    sfxMuted,
+    pushToast,
+    setWalletFromServer,
+    refreshWallet,
+    claimDaily,
+  } = useApp();
   const reducedMotion = useReducedMotion();
   const playerName = user?.name ?? "Guest";
   const playerIcon = user?.profileIcon ?? "user";
@@ -252,39 +279,45 @@ export function useBlackjackTable({
   stateRef.current = state;
   const activeCodeRef = useRef(activeCode);
   activeCodeRef.current = activeCode;
+  const hasExplicitlyLeftRef = useRef(false);
+  const loadedRoomRef = useRef(Boolean(serverRoom));
   const onRoomCodeAllocatedRef = useRef(onRoomCodeAllocated);
   onRoomCodeAllocatedRef.current = onRoomCodeAllocated;
   const turnSoundPlayerRef = useRef(createTurnSoundPlayer());
   const seenEventIdRef = useRef<string | null>(state.lastEvent?.id ?? null);
   const prevIsMyTurnRef = useRef<boolean>(false);
 
-  const applyServerView = useCallback((view: ServerRoomView) => {
-    activeCodeRef.current = view.code;
-    setActiveCode(view.code);
-    if (view.mySeatId) {
-      setMySeatId(view.mySeatId);
-    } else if (view.seats[0]) {
-      setMySeatId(view.seats[0].id);
-    }
-    const nextState = serverViewToTableState(view);
-    if (
-      stateRef.current.roomCode !== view.code ||
-      stateRef.current.revision <= view.revision
-    ) {
-      stateRef.current = nextState;
-    }
-    setState((prev) => {
-      if (
-        prev.roomCode === view.code &&
-        prev.revision > view.revision
-      ) {
-        return prev;
+  const applyServerView = useCallback(
+    (view: ServerRoomView) => {
+      activeCodeRef.current = view.code;
+      loadedRoomRef.current = true;
+      setActiveCode(view.code);
+      if (view.mySeatId) {
+        setMySeatId(view.mySeatId);
+      } else if (view.seats[0]) {
+        setMySeatId(view.seats[0].id);
       }
-      return nextState;
-    });
-    setLoading(false);
-    setLoadError("");
-  }, []);
+      if (view.wallet) {
+        setWalletFromServer(view.wallet);
+      }
+      const nextState = serverViewToTableState(view);
+      if (
+        stateRef.current.roomCode !== view.code ||
+        stateRef.current.revision <= view.revision
+      ) {
+        stateRef.current = nextState;
+      }
+      setState((prev) => {
+        if (prev.roomCode === view.code && prev.revision > view.revision) {
+          return prev;
+        }
+        return nextState;
+      });
+      setLoading(false);
+      setLoadError("");
+    },
+    [setWalletFromServer],
+  );
 
   // Clean up timers on unmount
   useEffect(() => {
@@ -303,7 +336,40 @@ export function useBlackjackTable({
     };
   }, []);
 
-  // Bootstrap: load existing server room by code, or create a fresh Solo server room
+  // Cancel any deferred unmount leave if this room remounts (e.g., React StrictMode),
+  // and auto-leave on real SPA navigation away from the table.
+  useEffect(() => {
+    const code = activeCode?.toUpperCase();
+    if (!code) return;
+    const pending = pendingUnmountLeaves.get(code);
+    if (pending !== undefined) {
+      window.clearTimeout(pending);
+      pendingUnmountLeaves.delete(code);
+    }
+    return () => {
+      if (
+        hasExplicitlyLeftRef.current ||
+        !loadedRoomRef.current ||
+        stateRef.current.spectating
+      ) {
+        return;
+      }
+      const timer = window.setTimeout(() => {
+        pendingUnmountLeaves.delete(code);
+        void sendRoomCommand(code, { action: "leave" })
+          .then((res) => {
+            if (res?.wallet) setWalletFromServer(res.wallet);
+            else void refreshWallet();
+          })
+          .catch(() => {
+            void refreshWallet();
+          });
+      }, UNMOUNT_LEAVE_DELAY_MS);
+      pendingUnmountLeaves.set(code, timer);
+    };
+  }, [activeCode, refreshWallet, setWalletFromServer]);
+
+  // Bootstrap: load existing server room by code, or create a fresh Solo/Bots server room
   useEffect(() => {
     let active = true;
     const requestedCode = serverRoom?.code ?? roomCode;
@@ -321,10 +387,9 @@ export function useBlackjackTable({
           const view = await fetchRoomState(requestedCode);
           if (active) applyServerView(view);
         } else {
-          const created = await createSoloRoom(startingBankroll || 1000);
+          const created = await createSoloRoom(botCount);
           if (active) {
             applyServerView(created);
-            void refreshSavedGames();
             onRoomCodeAllocatedRef.current?.(created.code);
           }
         }
@@ -346,10 +411,9 @@ export function useBlackjackTable({
   }, [
     roomCode,
     serverRoom,
-    startingBankroll,
+    botCount,
     retryCount,
     applyServerView,
-    refreshSavedGames,
   ]);
 
   // Live Socket.IO subscription with wake resilience & 3s HTTP polling fallback
@@ -385,7 +449,7 @@ export function useBlackjackTable({
                 ? "The host removed you from this table."
                 : err.message || "You are no longer seated at this table.",
           );
-          void refreshSavedGames();
+          void refreshWallet();
         }
       } finally {
         pollingInFlight = false;
@@ -433,7 +497,7 @@ export function useBlackjackTable({
                   ? "The host removed you from this table."
                   : ack.error || "You are no longer seated at this table.",
             );
-            void refreshSavedGames();
+            void refreshWallet();
           } else {
             socketLive = false;
           }
@@ -504,7 +568,7 @@ export function useBlackjackTable({
                 : "The host removed you from this table.",
           );
         }
-        void refreshSavedGames();
+        void refreshWallet();
       },
     );
 
@@ -540,7 +604,7 @@ export function useBlackjackTable({
       socket.removeAllListeners();
       socket.disconnect();
     };
-  }, [activeCode, applyServerView, pushToast, refreshSavedGames]);
+  }, [activeCode, applyServerView, pushToast, refreshWallet]);
 
   // Authoritative server command sender with automatic 409 STALE_STATE reconciliation
   const sendCommand = useCallback(
@@ -593,7 +657,11 @@ export function useBlackjackTable({
     if (!evt || evt.id === seenEventIdRef.current) return;
     seenEventIdRef.current = evt.id;
 
-    const nextCue = getPeerActionCueFromEvent(evt, mySeatId, state.mode);
+    const nextCue = getPeerActionCueFromEvent(
+      evt,
+      mySeatId,
+      state.seats.length > 1 ? "online" : state.mode,
+    );
     if (nextCue) {
       if (peerActionTimerRef.current !== null) {
         window.clearTimeout(peerActionTimerRef.current);
@@ -888,7 +956,7 @@ export function useBlackjackTable({
   );
 
   const connectedPeers = useMemo(
-    () => state.seats.filter((s) => !s.isBot).length,
+    () => state.seats.filter((s) => !s.isBot && !s.left).length,
     [state.seats],
   );
 
@@ -926,20 +994,58 @@ export function useBlackjackTable({
     [sendCommand],
   );
 
-  const rebuy = useCallback(
-    async (amount = startingBankroll || 1000): Promise<boolean> => {
-      const ok = await sendCommand("rebuy", { amount });
-      if (ok) {
-        pushToast({
-          title: "Bankroll topped up",
-          message: `Added $${amount.toLocaleString()} to your parlor stack.`,
-          icon: "coins",
-        });
+  const leaveTable = useCallback(async (): Promise<void> => {
+    hasExplicitlyLeftRef.current = true;
+    const code = activeCodeRef.current?.toUpperCase();
+    if (!code) return;
+    const pending = pendingUnmountLeaves.get(code);
+    if (pending !== undefined) {
+      window.clearTimeout(pending);
+      pendingUnmountLeaves.delete(code);
+    }
+    if (stateRef.current.spectating || !loadedRoomRef.current) {
+      void refreshWallet();
+      return;
+    }
+    try {
+      const updated = await sendRoomCommand(code, { action: "leave" });
+      if (updated?.wallet) {
+        setWalletFromServer(updated.wallet);
+      } else {
+        await refreshWallet();
       }
-      return ok;
+    } catch {
+      await refreshWallet();
+    }
+  }, [refreshWallet, setWalletFromServer]);
+
+  const watchTable = useCallback((): Promise<boolean> => {
+    return sendCommand("watch_table");
+  }, [sendCommand]);
+
+  const takeSeat = useCallback(
+    (guestName?: string): Promise<boolean> => {
+      return sendCommand("take_seat", guestName ? { guestName } : {});
     },
-    [sendCommand, startingBankroll, pushToast],
+    [sendCommand],
   );
+
+  const removePlayer = useCallback(
+    (seatId: string): Promise<boolean> => {
+      return sendCommand("remove_player", { seatId });
+    },
+    [sendCommand],
+  );
+
+  const claimDailyAtTable = useCallback(async (): Promise<boolean> => {
+    const code = activeCodeRef.current ?? undefined;
+    const res = await claimDaily(code);
+    if (!res) return false;
+    if (res.room) {
+      applyServerView(res.room);
+    }
+    return true;
+  }, [claimDaily, applyServerView]);
 
   const retry = useCallback(() => {
     setLoadError("");
@@ -979,6 +1085,10 @@ export function useBlackjackTable({
     lockBet,
     performAction,
     nextRound,
-    rebuy,
+    leaveTable,
+    watchTable,
+    takeSeat,
+    removePlayer,
+    claimDailyAtTable,
   };
 }

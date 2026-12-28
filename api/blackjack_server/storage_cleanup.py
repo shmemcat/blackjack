@@ -14,12 +14,13 @@ import copy
 import time
 from datetime import timedelta
 
-from .models import Receipt, Room, db
+from .models import Receipt, Room, Wallet, db
 from .time_utils import utcnow
 
 CLEANUP_INTERVAL_SECONDS = 3600
 RETENTION_SECONDS = 24 * 3600
 LOBBY_ABANDON_SECONDS = 120
+GUEST_WALLET_RETENTION_DAYS = 30
 BATCH_LIMIT = 200
 
 
@@ -103,11 +104,20 @@ def cleanup_closed_rooms(runtime, now: float | None = None, *, limit: int = BATC
         receipts_deleted += deleted_count
         compacted += 1
 
-    if compacted or lobbies_closed:
+    stale_guest_cutoff = utcnow() - timedelta(days=GUEST_WALLET_RETENTION_DAYS)
+    deleted_guest_wallets = (
+        Wallet.query.filter(
+            Wallet.user_id.is_(None),
+            Wallet.updated_at < stale_guest_cutoff,
+        ).delete(synchronize_session=False)
+    )
+
+    if compacted or lobbies_closed or deleted_guest_wallets:
         db.session.commit()
 
     return {
         "compacted_rooms": compacted,
         "deleted_receipts": receipts_deleted,
         "closed_lobbies": lobbies_closed,
+        "deleted_guest_wallets": deleted_guest_wallets,
     }

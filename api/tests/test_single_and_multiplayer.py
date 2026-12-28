@@ -55,9 +55,9 @@ def test_solo_guest_and_signed_in_persistence_and_receipts(app_ctx):
     assert guest_room["mode"] == "solo"
     assert "shoe" not in guest_room
 
-    # Active rooms lists guest's solo table
+    # Active rooms is always empty (Tables in Progress removed)
     active = guest_client.get("/api/blackjack/active", headers=guest_headers).get_json()["rooms"]
-    assert any(r["code"] == code for r in active)
+    assert active == []
 
     # Idempotent chip bet via actionId
     r1 = guest_client.post(
@@ -127,29 +127,21 @@ def test_solo_guest_and_signed_in_persistence_and_receipts(app_ctx):
 def test_multiplayer_lobby_transfer_play_spectate_and_socketio(app_ctx):
     app, socketio, runtime = app_ctx
 
-    # Alice creates a 3-seat lobby as a guest first, then signs in — seat upgrades in-place!
-    alice_client, alice_headers = make_client(app, user_id=None)
-    lobby = alice_client.post(
+    # Alice creates a 6-seat drop-in online table (starts immediately in playing/betting)
+    alice_client, alice_headers = make_client(app, user_id=1)
+    table = alice_client.post(
         "/api/blackjack/lobbies",
-        json={"capacity": 3, "bankroll": 1000, "guestName": "GuestAlice"},
+        json={},
         headers=alice_headers,
     ).get_json()["room"]
-    code = lobby["code"]
-    assert lobby["status"] == "lobby"
-    assert len(lobby["seats"]) == 1
+    code = table["code"]
+    assert table["status"] == "playing"
+    assert table["phase"] == "betting"
+    assert table["capacity"] == 6
+    assert len(table["seats"]) == 1
+    assert table["isHost"] is True
 
-    # Upgrade Alice's browser session to signed-in user 1
-    alice_headers["X-Test-User"] = "1"
-    sess_resp = alice_client.get("/api/blackjack/session", headers=alice_headers)
-    assert sess_resp.status_code == 200
-    assert sess_resp.get_json()["user"]["username"] == "Alice"
-
-    upgraded = alice_client.get(f"/api/blackjack/rooms/{code}", headers=alice_headers).get_json()["room"]
-    assert len(upgraded["seats"]) == 1
-    assert upgraded["seats"][0]["displayName"] == "Alice"
-    assert upgraded["isHost"] is True
-
-    # Bob joins the lobby
+    # Bob drops into the online table
     bob_client, bob_headers = make_client(app, user_id=2)
     joined = bob_client.post(
         "/api/blackjack/lobbies/join",
@@ -158,6 +150,7 @@ def test_multiplayer_lobby_transfer_play_spectate_and_socketio(app_ctx):
     ).get_json()["room"]
     assert len(joined["seats"]) == 2
     assert joined["isHost"] is False
+    assert joined["openSeats"] == 4
 
     # Socket.IO subscription works for Alice
     sio_client = socketio.test_client(
@@ -170,17 +163,7 @@ def test_multiplayer_lobby_transfer_play_spectate_and_socketio(app_ctx):
     ack = sio_client.emit("blackjack:join", {"code": code}, namespace="/blackjack", callback=True)
     assert ack["room"]["code"] == code
 
-    # Host starts with fillBots=True -> 2 humans + 1 bot = 3 seats
-    started = alice_client.post(
-        f"/api/blackjack/rooms/{code}/command",
-        json={"action": "start", "fillBots": True},
-        headers=alice_headers,
-    ).get_json()["room"]
-    assert started["status"] == "playing"
-    assert len(started["seats"]) == 3
-    assert sum(1 for s in started["seats"] if s["isBot"]) == 1
-
-    # Charlie (not seated) can spectate the started online table safely
+    # Charlie (not seated) can spectate the online table safely
     charlie_client, charlie_headers = make_client(app, user_id=3)
     spec_view = charlie_client.get(
         f"/api/blackjack/rooms/{code}", headers=charlie_headers
@@ -239,7 +222,7 @@ def test_multiplayer_lobby_transfer_play_spectate_and_socketio(app_ctx):
     assert HandResult.query.filter_by(user_id=1, mode="online", room_code=code).count() == 1
     assert HandResult.query.filter_by(user_id=2, mode="online", room_code=code).count() == 1
 
-    # Bob leaves active table -> his seat becomes a bot, Alice's table stays open
+    # Bob leaves settled table -> his seat is freed (no bot replacement!), Alice's table stays open
     bob_leave = bob_client.post(
         f"/api/blackjack/rooms/{code}/command",
         json={"action": "leave"},
@@ -248,6 +231,243 @@ def test_multiplayer_lobby_transfer_play_spectate_and_socketio(app_ctx):
     assert bob_leave.status_code == 200
     row = db.session.get(Room, code)
     assert row.status == "playing"
-    assert row.payload["seats"][1]["isBot"] is True
+    assert [s["displayName"] for s in row.payload["seats"]] == ["Alice"]
 
     sio_client.disconnect("/blackjack")
+
+
+def _play_two_human_round_to_settlement(
+    alice_client, alice_headers, bob_client, bob_headers, runtime, code: str
+):
+    """Play out an already-dealing or active round for Alice & Bob until settled."""
+    runtime.drain_room(code)
+    for _ in range(20):
+        state_a = alice_client.get(
+            f"/api/blackjack/rooms/{code}", headers=alice_headers
+        ).get_json()["room"]
+        if state_a["phase"] == "settled":
+            return state_a
+        if state_a["phase"] == "insurance":
+            for c, h in ((alice_client, alice_headers), (bob_client, bob_headers)):
+                c.post(
+                    f"/api/blackjack/rooms/{code}/command",
+                    json={"action": "insurance_decline"},
+                    headers=h,
+                )
+            runtime.drain_room(code)
+        elif state_a["phase"] == "player_turn":
+            active = state_a["seats"][state_a["activeSeatIndex"]]
+            if active["displayName"] == "Alice":
+                alice_client.post(
+                    f"/api/blackjack/rooms/{code}/command",
+                    json={"action": "stand"},
+                    headers=alice_headers,
+                )
+            elif active["displayName"] == "Bob":
+                bob_client.post(
+                    f"/api/blackjack/rooms/{code}/command",
+                    json={"action": "stand"},
+                    headers=bob_headers,
+                )
+            runtime.drain_room(code)
+        else:
+            runtime.drain_room(code)
+    raise AssertionError("Multiplayer round did not settle within 20 iterations")
+
+
+def test_online_next_hand_and_rebet_are_per_seat_asynchronous(app_ctx):
+    app, _, runtime = app_ctx
+    alice_client, alice_headers = make_client(app, user_id=1)
+    bob_client, bob_headers = make_client(app, user_id=2)
+
+    code = alice_client.post(
+        "/api/blackjack/lobbies",
+        json={},
+        headers=alice_headers,
+    ).get_json()["room"]["code"]
+    bob_client.post("/api/blackjack/lobbies/join", json={"code": code}, headers=bob_headers)
+
+    assert alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "lock_bet"},
+        headers=alice_headers,
+    ).status_code == 200
+    assert bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "lock_bet"},
+        headers=bob_headers,
+    ).status_code == 200
+
+    settled_alice = _play_two_human_round_to_settlement(
+        alice_client, alice_headers, bob_client, bob_headers, runtime, code
+    )
+    settled_bob = bob_client.get(
+        f"/api/blackjack/rooms/{code}", headers=bob_headers
+    ).get_json()["room"]
+    assert settled_alice["phase"] == "settled"
+    assert settled_bob["phase"] == "settled"
+    assert settled_alice["seats"][0]["betLocked"] is False
+    assert settled_bob["seats"][1]["betLocked"] is False
+
+    bob_settled_dealer_ids = [c["id"] for c in settled_bob["dealer"]["cards"]]
+    bob_settled_event_id = settled_bob["lastEvent"]["id"]
+    bob_stale_revision = settled_bob["revision"]
+    bob_stale_next_token = settled_bob["actionTokens"]["next_round"]
+
+    # Alice pushes Next Hand -> ONLY Alice moves to the betting screen
+    alice_next = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "next_round", "autoRebet": False},
+        headers=alice_headers,
+    )
+    assert alice_next.status_code == 200
+    alice_betting = alice_next.get_json()["room"]
+    assert alice_betting["phase"] == "betting"
+    assert alice_betting["dealer"]["cards"] == []
+    assert alice_betting["seats"][0]["hands"] == []
+
+    # Bob stays on the settled Round 1 results screen
+    bob_still_settled = bob_client.get(
+        f"/api/blackjack/rooms/{code}", headers=bob_headers
+    ).get_json()["room"]
+    assert bob_still_settled["phase"] == "settled"
+    assert bob_still_settled["roundNumber"] == 1
+    assert [c["id"] for c in bob_still_settled["dealer"]["cards"]] == bob_settled_dealer_ids
+    assert bob_still_settled["seats"][1]["hands"]
+    assert bob_still_settled["seats"][1]["betLocked"] is False
+
+    # Bob cannot modify chips directly while still reviewing the previous settled hand
+    assert bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "add_chip", "amount": 25},
+        headers=bob_headers,
+    ).status_code == 409
+
+    # Alice adjusts her wager; Bob's settled view and lastEvent remain undisturbed
+    alice_chip = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "add_chip", "amount": 25},
+        headers=alice_headers,
+    )
+    assert alice_chip.status_code == 200
+    assert alice_chip.get_json()["room"]["seats"][0]["bet"] == 75
+    bob_after_alice_chip = bob_client.get(
+        f"/api/blackjack/rooms/{code}", headers=bob_headers
+    ).get_json()["room"]
+    assert bob_after_alice_chip["phase"] == "settled"
+    assert bob_after_alice_chip["lastEvent"]["id"] == bob_settled_event_id
+
+    # Bob pushes Rebet using his pre-Alice revision & actionToken -> succeeds without 409,
+    # locks his bet, and keeps him on the settled results screen waiting for Alice!
+    bob_rebet = bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={
+            "action": "next_round",
+            "autoRebet": True,
+            "revision": bob_stale_revision,
+            "actionToken": bob_stale_next_token,
+        },
+        headers=bob_headers,
+    )
+    assert bob_rebet.status_code == 200
+    bob_waiting = bob_rebet.get_json()["room"]
+    assert bob_waiting["phase"] == "settled"
+    assert bob_waiting["roundNumber"] == 1
+    assert [c["id"] for c in bob_waiting["dealer"]["cards"]] == bob_settled_dealer_ids
+    assert bob_waiting["seats"][1]["betLocked"] is True
+
+    # Alice on the betting screen sees Bob's bet locked
+    alice_sees_bob_locked = alice_client.get(
+        f"/api/blackjack/rooms/{code}", headers=alice_headers
+    ).get_json()["room"]
+    assert alice_sees_bob_locked["phase"] == "betting"
+    assert alice_sees_bob_locked["seats"][1]["betLocked"] is True
+
+    # Bob cannot click next_round again once his rebet is locked
+    assert bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "next_round", "autoRebet": False},
+        headers=bob_headers,
+    ).status_code == 409
+
+    # Alice locks her $75 bet -> BOTH Alice and Bob transition into Round 2 dealing
+    alice_lock = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "lock_bet"},
+        headers=alice_headers,
+    )
+    assert alice_lock.status_code == 200
+    assert alice_lock.get_json()["room"]["phase"] == "dealing"
+    assert alice_lock.get_json()["room"]["roundNumber"] == 2
+
+    bob_dealing = bob_client.get(
+        f"/api/blackjack/rooms/{code}", headers=bob_headers
+    ).get_json()["room"]
+    assert bob_dealing["phase"] == "dealing"
+    assert bob_dealing["roundNumber"] == 2
+
+
+def test_online_rebet_first_stays_on_settled_and_peer_leave_unblocks_deal(app_ctx):
+    app, _, runtime = app_ctx
+    alice_client, alice_headers = make_client(app, user_id=1)
+    bob_client, bob_headers = make_client(app, user_id=2)
+    charlie_client, charlie_headers = make_client(app, user_id=3)
+
+    code = alice_client.post(
+        "/api/blackjack/lobbies",
+        json={},
+        headers=alice_headers,
+    ).get_json()["room"]["code"]
+    bob_client.post("/api/blackjack/lobbies/join", json={"code": code}, headers=bob_headers)
+
+    alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "lock_bet"},
+        headers=alice_headers,
+    )
+    bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "lock_bet"},
+        headers=bob_headers,
+    )
+    _play_two_human_round_to_settlement(
+        alice_client, alice_headers, bob_client, bob_headers, runtime, code
+    )
+
+    # Alice pushes Rebet first -> Alice stays on settled results with betLocked=True,
+    # Bob stays on settled results with betLocked=False, spectator stays on settled too.
+    alice_rebet = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "next_round", "autoRebet": True},
+        headers=alice_headers,
+    )
+    assert alice_rebet.status_code == 200
+    alice_view = alice_rebet.get_json()["room"]
+    assert alice_view["phase"] == "settled"
+    assert alice_view["seats"][0]["betLocked"] is True
+    assert alice_view["seats"][0]["hands"]
+
+    bob_view = bob_client.get(
+        f"/api/blackjack/rooms/{code}", headers=bob_headers
+    ).get_json()["room"]
+    assert bob_view["phase"] == "settled"
+    assert bob_view["seats"][1]["betLocked"] is False
+
+    spec_view = charlie_client.get(
+        f"/api/blackjack/rooms/{code}", headers=charlie_headers
+    ).get_json()["room"]
+    assert spec_view["spectating"] is True
+    assert spec_view["phase"] == "settled"
+
+    # Bob leaves -> converts to bot and immediately unblocks Round 2 deal for Alice
+    assert bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "leave"},
+        headers=bob_headers,
+    ).status_code == 200
+
+    alice_round2 = alice_client.get(
+        f"/api/blackjack/rooms/{code}", headers=alice_headers
+    ).get_json()["room"]
+    assert alice_round2["phase"] == "dealing"
+    assert alice_round2["roundNumber"] == 2

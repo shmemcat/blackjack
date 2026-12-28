@@ -12,7 +12,7 @@ import {
 import "../styles/play.css";
 
 export function JoinGame() {
-  const { user, refreshSavedGames } = useApp();
+  const { user, setWalletFromServer } = useApp();
   const navigate = useNavigate();
   const [code, setCode] = useState("");
   const [name, setName] = useState(readStoredGuestName);
@@ -44,12 +44,8 @@ export function JoinGame() {
         cleaned,
         user ? undefined : cleanName || undefined,
       );
-      void refreshSavedGames();
-      if (room.status === "playing") {
-        navigate(`/room/${room.code}`, { state: { mode: "online", room } });
-      } else {
-        navigate(`/game/lobby/${room.code}`, { state: { room } });
-      }
+      setWalletFromServer(room.wallet);
+      navigate(`/room/${room.code}`, { state: { mode: "online", room } });
     } catch (err) {
       setError(
         err instanceof Error

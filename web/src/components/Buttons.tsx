@@ -1,7 +1,7 @@
 import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { Link, type LinkProps } from "react-router-dom";
 
-export type ButtonVariant = "primary" | "secondary" | "danger";
+export type ButtonVariant = "primary" | "secondary" | "danger" | "gold";
 export type ButtonSize = "menu" | "compact";
 
 function buildButtonClass(
@@ -14,6 +14,7 @@ function buildButtonClass(
     "btn",
     variant === "secondary" ? "btn-secondary" : "",
     variant === "danger" ? "btn-danger" : "",
+    variant === "gold" ? "btn-gold" : "",
     size === "compact" ? "btn-compact" : "",
     fullWidth ? "btn-full" : "",
     className,

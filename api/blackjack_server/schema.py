@@ -14,8 +14,8 @@ from sqlalchemy import Column, MetaData, String, Table, inspect, select
 from .models import db
 
 SCHEMA_VERSION_TABLE = "blackjack_schema_version"
-REVISION = "blackjack_001"
-SUPPORTED_REVISIONS = {None, REVISION}
+REVISION = "blackjack_002"
+SUPPORTED_REVISIONS = {None, "blackjack_001", REVISION}
 
 _schema_metadata = MetaData()
 _version_table = Table(

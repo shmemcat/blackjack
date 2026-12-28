@@ -17,11 +17,14 @@ import {
 } from "../lib/account";
 import {
   ACHIEVEMENT_UPDATED_EVENT,
-  fetchActiveRooms,
+  claimDailyBonus,
+  fetchWallet,
   invalidateBlackjackSession,
   sendRoomCommand,
   syncGameSession,
   unlockServerAchievement,
+  type ServerRoomView,
+  type WalletState,
 } from "../lib/blackjackApi";
 import { normalizeCardBack } from "../lib/cardBacks";
 import {
@@ -298,6 +301,13 @@ export interface AppContextValue {
   deleteAccount: (password: string) => Promise<void>;
   refreshAccount: () => Promise<void>;
 
+  wallet: WalletState | null;
+  refreshWallet: () => Promise<void>;
+  setWalletFromServer: (next: WalletState | null | undefined) => void;
+  claimDaily: (
+    roomCode?: string,
+  ) => Promise<{ wallet: WalletState; room?: ServerRoomView } | null>;
+
   options: UserOptions;
   updateOptions: (patch: Partial<UserOptions>) => void;
 
@@ -357,7 +367,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const musicVolumeRef = useRef(musicVolume);
   musicVolumeRef.current = musicVolume;
 
-  const [savedGames, setSavedGames] = useState<SavedGame[]>([]);
+  const [savedGames] = useState<SavedGame[]>([]);
+  const [wallet, setWallet] = useState<WalletState | null>(null);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const toastCounter = useRef(0);
   const geezerSyncingRef = useRef<string | null>(null);
@@ -388,14 +399,66 @@ export function AppProvider({ children }: { children: ReactNode }) {
     return () => window.clearTimeout(timer);
   }, [toasts]);
 
-  const refreshSavedGames = useCallback(async () => {
+  const setWalletFromServer = useCallback(
+    (next: WalletState | null | undefined) => {
+      if (!next) return;
+      setWallet((prev) => {
+        if (
+          prev &&
+          prev.balanceCents === next.balanceCents &&
+          prev.isGuest === next.isGuest &&
+          prev.dailyAvailable === next.dailyAvailable &&
+          prev.lastDailyClaimDate === next.lastDailyClaimDate
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    },
+    [],
+  );
+
+  const refreshWallet = useCallback(async () => {
     try {
-      const rooms = await fetchActiveRooms();
-      setSavedGames(rooms);
+      const next = await fetchWallet();
+      setWalletFromServer(next);
     } catch {
-      // Keep current list if API is temporarily unreachable
+      // Keep current wallet if backend is temporarily unreachable
     }
-  }, []);
+  }, [setWalletFromServer]);
+
+  const claimDaily = useCallback(
+    async (
+      roomCode?: string,
+    ): Promise<{ wallet: WalletState; room?: ServerRoomView } | null> => {
+      try {
+        const res = await claimDailyBonus(roomCode);
+        setWalletFromServer(res.wallet);
+        pushToast({
+          title: "Daily $1,000 claimed",
+          message: `Bankroll is now $${res.wallet.balance.toLocaleString()}.`,
+          icon: "coins",
+        });
+        return res;
+      } catch (err) {
+        pushToast({
+          title: "Daily bonus unavailable",
+          message:
+            err instanceof Error
+              ? err.message
+              : "Could not claim Daily $1,000 right now.",
+          icon: "triangle-exclamation",
+        });
+        return null;
+      }
+    },
+    [pushToast, setWalletFromServer],
+  );
+
+  const refreshSavedGames = useCallback(async () => {
+    // Tables in Progress has been removed; refresh live wallet balance instead.
+    await refreshWallet();
+  }, [refreshWallet]);
 
   const applyAccountSession = useCallback((sess: AccountSession) => {
     accountCsrfRef.current = sess.csrf_token;
@@ -438,14 +501,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       if (signal?.aborted || version !== authGenerationRef.current) return;
       try {
-        await syncGameSession();
+        const gameSess = await syncGameSession();
+        if (!signal?.aborted && version === authGenerationRef.current && gameSess.wallet) {
+          setWalletFromServer(gameSess.wallet);
+        }
       } catch {
         // Ignore if backend is offline
       }
-      if (signal?.aborted || version !== authGenerationRef.current) return;
-      await refreshSavedGames();
     },
-    [applyAccountSession, refreshSavedGames],
+    [applyAccountSession, setWalletFromServer],
   );
 
   // Initial session load + cross-tab wake refresh (focus, visibilitychange, pageshow)
@@ -706,11 +770,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
           applyAccountSession(sess);
         }
         try {
-          await syncGameSession();
+          const gameSess = await syncGameSession();
+          if (gameSess.wallet) {
+            setWalletFromServer(gameSess.wallet);
+          }
         } catch {
           // Ignore if game server is starting up
         }
-        await refreshSavedGames();
         const signedInUser = toAppUser(sess.user);
         if (signedInUser) {
           pushToast({
@@ -723,7 +789,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         authWorkingRef.current = false;
       }
     },
-    [applyAccountSession, pushToast, refreshSavedGames],
+    [applyAccountSession, pushToast, setWalletFromServer],
   );
 
   const signOut = useCallback(async () => {
@@ -746,17 +812,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
       authWorkingRef.current = false;
     }
     try {
-      await syncGameSession();
+      const gameSess = await syncGameSession();
+      if (gameSess.wallet) {
+        setWalletFromServer(gameSess.wallet);
+      }
     } catch {
       // Ignore
     }
-    await refreshSavedGames();
     pushToast({
       title: "Signed out",
       message: "You are now browsing as Guest.",
       icon: "user",
     });
-  }, [applyAccountSession, pushToast, refreshSavedGames]);
+  }, [applyAccountSession, pushToast, setWalletFromServer]);
 
   const updateProfile = useCallback(
     async (
@@ -933,10 +1001,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (id: string) => {
       try {
         await sendRoomCommand(id, { action: "leave" });
-        setSavedGames((prev) => prev.filter((g) => g.id !== id));
+        await refreshWallet();
         pushToast({
           title: "Table left",
-          message: "Removed from your in-progress tables.",
+          message: "You have left the table.",
           icon: "check-circle",
         });
       } catch (err) {
@@ -948,7 +1016,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
         });
       }
     },
-    [pushToast],
+    [pushToast, refreshWallet],
   );
 
   const value = useMemo<AppContextValue>(
@@ -960,6 +1028,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateProfile,
       deleteAccount,
       refreshAccount,
+      wallet,
+      refreshWallet,
+      setWalletFromServer,
+      claimDaily,
       options,
       updateOptions,
       sfxVolume,
@@ -985,6 +1057,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       updateProfile,
       deleteAccount,
       refreshAccount,
+      wallet,
+      refreshWallet,
+      setWalletFromServer,
+      claimDaily,
       options,
       updateOptions,
       sfxVolume,

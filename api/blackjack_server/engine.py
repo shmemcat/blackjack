@@ -353,7 +353,10 @@ def make_seat(
     card_back: str = "midnight-espresso",
 ) -> dict:
     clean_display = (display_name or "Guest").strip()[:24] or "Guest"
-    default_bet = 0 if is_bot else min(50, 50 if bankroll >= 50 else MIN_BET)
+    if is_bot or bankroll < MIN_BET:
+        default_bet = 0
+    else:
+        default_bet = floor_to_min_bet(min(50, bankroll))
     now = time.time()
     seat = {
         "id": seat_id,
@@ -366,6 +369,7 @@ def make_seat(
         "cardBack": card_back or "midnight-espresso",
         "isBot": is_bot,
         "left": False,
+        "waitingForNextRound": False,
         "bankroll": round_money(bankroll),
         "startingBankroll": round_money(bankroll),
         "bet": default_bet,
@@ -424,6 +428,7 @@ def create_initial_room(
         "roomCode": code if mode == "online" else None,
         "status": status,  # "lobby" | "playing" | "closed"
         "capacity": capacity,
+        "botCount": sum(1 for s in seats if s.get("isBot")),
         "startingBankroll": round_money(starting_bankroll),
         "hostActorKey": host_actor_key,
         "fillBots": False,
@@ -449,6 +454,8 @@ def create_initial_room(
         "dealQueue": [],
         "statusMessage": "Place your wager to begin",
         "lastEvent": None,
+        "previousRound": None,
+        "bettingViewSeatIds": [],
         "next": None,
         "removed": {},
         "recordedRounds": [],
@@ -484,7 +491,12 @@ def begin_deal_round(state: dict, rng: random.Random | None = None) -> dict:
     seats: list[dict] = []
     for seat in state["seats"]:
         s = copy.deepcopy(seat)
-        wager = floor_to_min_bet(min(s["bet"], s["bankroll"]))
+        s["waitingForNextRound"] = False
+        wager = (
+            0
+            if s.get("left")
+            else floor_to_min_bet(min(s["bet"], s["bankroll"]))
+        )
         s["roundFlags"] = {
             "stoodOn12To16": False,
             "stoodOn12": False,
@@ -566,6 +578,8 @@ def begin_deal_round(state: dict, rng: random.Random | None = None) -> dict:
         else "Dealing cards…"
     )
     out["lastEvent"] = shuffle_event
+    out["previousRound"] = None
+    out["bettingViewSeatIds"] = []
     return out
 
 
@@ -1163,6 +1177,7 @@ def settle_table_round(state: dict) -> dict:
     seats: list[dict] = []
     for raw_seat in state["seats"]:
         seat = copy.deepcopy(raw_seat)
+        seat["betLocked"] = False
         if not seat["hands"]:
             seats.append(seat)
             continue
@@ -1259,7 +1274,21 @@ def settle_table_round(state: dict) -> dict:
         "label": status_message,
         "timestamp": int(time.time() * 1000),
     }
+    out["previousRound"] = None
+    out["bettingViewSeatIds"] = []
     return out
+
+
+def is_reviewing_previous_round(data: dict, seat_id: str | None) -> bool:
+    """Return True when an online seat should still see the frozen previous settled hand."""
+    if data.get("mode") != "online" or data.get("phase") != "betting":
+        return False
+    if not data.get("previousRound"):
+        return False
+    betting_view = data.get("bettingViewSeatIds") or []
+    if not seat_id:
+        return len(betting_view) == 0
+    return seat_id not in betting_view
 
 
 def reset_for_next_betting_round(
@@ -1267,10 +1296,34 @@ def reset_for_next_betting_round(
     *,
     keep_last_bet_for_seat_id: str | None = None,
     rebet_amount: float | None = None,
+    preserve_previous_round: bool = False,
 ) -> dict:
+    previous_round = None
+    if preserve_previous_round:
+        previous_round = {
+            "roundNumber": state["roundNumber"],
+            "dealer": copy.deepcopy(state["dealer"]),
+            "seats": [
+                {
+                    "id": s["id"],
+                    "hands": copy.deepcopy(s["hands"]),
+                    "activeHandIndex": s["activeHandIndex"],
+                    "insuranceBet": s.get("insuranceBet", 0),
+                    "insuranceDecided": bool(s.get("insuranceDecided")),
+                    "bet": s["bet"],
+                }
+                for s in state["seats"]
+            ],
+            "statusMessage": state["statusMessage"],
+            "lastEvent": copy.deepcopy(state.get("lastEvent")),
+        }
+
     seats: list[dict] = []
     for raw_seat in state["seats"]:
+        if not raw_seat.get("isBot") and raw_seat.get("left"):
+            continue
         seat = copy.deepcopy(raw_seat)
+        seat["waitingForNextRound"] = False
         bankroll = 1000.0 if (seat["isBot"] and seat["bankroll"] < MIN_BET) else seat["bankroll"]
         if keep_last_bet_for_seat_id == seat["id"]:
             raw_desired = min(rebet_amount if rebet_amount is not None else seat["lastBet"], bankroll)
@@ -1299,6 +1352,8 @@ def reset_for_next_betting_round(
     out["dealQueue"] = []
     out["statusMessage"] = "Waiting for wagers"
     out["lastEvent"] = None
+    out["previousRound"] = previous_round
+    out["bettingViewSeatIds"] = []
     return out
 
 
@@ -1327,6 +1382,7 @@ def project_room(
     viewer_actor_key: str,
     connected_actors: set[str],
     action_tokens: dict[str, str],
+    wallet_view: dict | None = None,
 ) -> dict:
     """Build a viewer-safe room snapshot.
 
@@ -1341,15 +1397,41 @@ def project_room(
             my_seat_index = idx
             break
 
-    hole_revealed = bool(data["dealer"].get("holeRevealed"))
+    my_seat = data["seats"][my_seat_index] if my_seat_index is not None else None
+    reviewing = is_reviewing_previous_round(data, my_seat["id"] if my_seat else None)
+    prev_round = data.get("previousRound") if reviewing else None
+    prev_seats_by_id = (
+        {ps["id"]: ps for ps in prev_round.get("seats", [])}
+        if prev_round
+        else {}
+    )
+
+    visible_dealer = prev_round["dealer"] if prev_round else data["dealer"]
+    hole_revealed = bool(visible_dealer.get("holeRevealed"))
     dealer_cards = [
         _mask_card_if_hidden(c) if not hole_revealed else {**c, "faceDown": False}
-        for c in data["dealer"].get("cards", [])
+        for c in visible_dealer.get("cards", [])
     ]
 
     projected_seats: list[dict] = []
     for idx, seat in enumerate(data["seats"]):
         is_mine = idx == my_seat_index
+        prev_seat = prev_seats_by_id.get(seat["id"]) if prev_round else None
+        seat_hands = prev_seat["hands"] if prev_seat else seat["hands"]
+        seat_active_hand = (
+            prev_seat["activeHandIndex"] if prev_seat else seat["activeHandIndex"]
+        )
+        seat_ins_bet = (
+            prev_seat.get("insuranceBet", 0)
+            if prev_seat
+            else seat.get("insuranceBet", 0)
+        )
+        seat_ins_decided = (
+            bool(prev_seat.get("insuranceDecided"))
+            if prev_seat
+            else bool(seat.get("insuranceDecided"))
+        )
+        seat_bet = prev_seat.get("bet", seat["bet"]) if prev_seat else seat["bet"]
         projected_seats.append(
             {
                 "id": seat["id"],
@@ -1357,18 +1439,20 @@ def project_room(
                 "displayName": seat["displayName"],
                 "iconKey": seat["iconKey"],
                 "cardBack": seat.get("cardBack", "midnight-espresso"),
-                "isBot": bool(seat["isBot"] or seat.get("left")),
+                "isBot": bool(seat["isBot"]),
+                "left": bool(seat.get("left")),
+                "waitingForNextRound": bool(seat.get("waitingForNextRound")),
                 "connected": bool(
                     seat["isBot"]
                     or (not seat.get("left") and seat["actorKey"] in connected_actors)
                 ),
                 "isMine": is_mine,
                 "bankroll": seat["bankroll"],
-                "bet": seat["bet"],
+                "bet": seat_bet,
                 "lastBet": seat["lastBet"],
                 "betLocked": bool(seat["betLocked"]),
-                "insuranceBet": seat.get("insuranceBet", 0),
-                "insuranceDecided": bool(seat.get("insuranceDecided")),
+                "insuranceBet": seat_ins_bet,
+                "insuranceDecided": seat_ins_decided,
                 "hands": [
                     {
                         "id": h["id"],
@@ -1391,15 +1475,14 @@ def project_room(
                             else {}
                         ),
                     }
-                    for h in seat["hands"]
+                    for h in seat_hands
                 ],
-                "activeHandIndex": seat["activeHandIndex"],
+                "activeHandIndex": seat_active_hand,
                 "history": seat.get("history", []) if is_mine else [],
                 **({"botStyle": seat["botStyle"]} if seat.get("botStyle") else {}),
             }
         )
 
-    my_seat = data["seats"][my_seat_index] if my_seat_index is not None else None
     strategy_stats = (
         {
             "decisions": my_seat["strategyStats"]["decisions"],
@@ -1422,16 +1505,29 @@ def project_room(
         (s for s in data["seats"] if s["actorKey"] == data["hostActorKey"]),
         data["seats"][0] if data["seats"] else None,
     )
+    active_human_count = sum(
+        1 for s in data["seats"] if not s.get("isBot") and not s.get("left")
+    )
+    open_seats = (
+        max(0, int(data.get("capacity") or 6) - active_human_count)
+        if data.get("mode") == "online"
+        else 0
+    )
 
     return {
         "id": data["id"],
         "code": data["code"],
         "mode": data["mode"],
+        "botCount": int(
+            data.get("botCount", sum(1 for s in data["seats"] if s.get("isBot")))
+        ),
         "roomCode": data["code"] if data["mode"] == "online" else None,
         "status": data["status"],
         "stage": "lobby" if data["status"] == "lobby" else "started",
         "capacity": data["capacity"],
+        "openSeats": open_seats,
         "startingBankroll": data["startingBankroll"],
+        "wallet": wallet_view,
         "hostCardBack": host_seat.get("cardBack", "midnight-espresso") if host_seat else "midnight-espresso",
         "isHost": my_seat_index is not None and data["hostActorKey"] == viewer_actor_key,
         "mySeatIndex": my_seat_index,
@@ -1440,14 +1536,14 @@ def project_room(
         "closed": bool(data.get("closed")),
         "closedReason": data.get("closedReason"),
         "revision": data["revision"],
-        "phase": data["phase"],
+        "phase": "settled" if prev_round else data["phase"],
         "decks": data["decks"],
         "shoeRemaining": len(data.get("shoe", [])),
         "shoeTotal": data["shoeTotal"],
         "shoeNumber": data["shoeNumber"],
         "cutCardRemaining": data["cutCardRemaining"],
         "needsShuffle": bool(data["needsShuffle"]),
-        "roundNumber": data["roundNumber"],
+        "roundNumber": prev_round["roundNumber"] if prev_round else data["roundNumber"],
         "dealer": {"cards": dealer_cards, "holeRevealed": hole_revealed},
         "seats": projected_seats,
         "activeSeatIndex": data["activeSeatIndex"],
@@ -1455,7 +1551,10 @@ def project_room(
         "dealQueueLength": len(data.get("dealQueue", [])),
         "history": my_seat.get("history", []) if my_seat else [],
         "strategyStats": strategy_stats,
-        "statusMessage": data["statusMessage"],
-        "lastEvent": _mask_event_if_hidden(data.get("lastEvent"), hole_revealed),
+        "statusMessage": prev_round["statusMessage"] if prev_round else data["statusMessage"],
+        "lastEvent": _mask_event_if_hidden(
+            prev_round.get("lastEvent") if prev_round else data.get("lastEvent"),
+            hole_revealed,
+        ),
         "actionTokens": action_tokens,
     }

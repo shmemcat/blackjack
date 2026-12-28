@@ -90,8 +90,8 @@ def test_insurance_payoff_and_comeback_rebuy_achievements(app_ctx):
 
     settled = client.get(f"/api/blackjack/rooms/{code}", headers=headers).get_json()["room"]
     assert settled["phase"] == "settled"
-    # Net $0 because insurance saved the hand ($500 bankroll preserved)
-    assert settled["seats"][0]["bankroll"] == 500.0
+    # Net $0 because insurance saved the hand ($5,000 permanent bankroll preserved)
+    assert settled["seats"][0]["bankroll"] == 5000.0
 
     stats = client.get("/api/blackjack/stats", headers=headers).get_json()["statistics"]
     unlocked = {a["id"] for a in stats["achievements"] if a["unlocked"]}
@@ -132,7 +132,7 @@ def test_odd_25_wager_unlocks_insurance_payoff_achievement(app_ctx):
     settled = client.get(f"/api/blackjack/rooms/{code}", headers=headers).get_json()["room"]
     assert settled["phase"] == "settled"
     assert settled["seats"][0]["insuranceBet"] == 12.5
-    assert settled["seats"][0]["bankroll"] == 500.0
+    assert settled["seats"][0]["bankroll"] == 5000.0
 
     stats = client.get("/api/blackjack/stats", headers=headers).get_json()["statistics"]
     unlocked = {a["id"] for a in stats["achievements"] if a["unlocked"]}
@@ -141,12 +141,13 @@ def test_odd_25_wager_unlocks_insurance_payoff_achievement(app_ctx):
 
 def test_comeback_rebuy_from_settled_phase_and_cleared_after_round(app_ctx):
     import copy
+    from blackjack_server.models import Wallet
 
     app, _, runtime = app_ctx
     client, headers = make_client(app, user_id=3)
-    code = client.post("/api/blackjack/solo", json={"bankroll": 500}, headers=headers).get_json()["room"]["code"]
+    code = client.post("/api/blackjack/solo", json={}, headers=headers).get_json()["room"]["code"]
 
-    # Round 1: bet entire $500 bankroll and lose to dealer 20 -> bankroll hits $0 in settled phase
+    # Round 1: bet entire $5,000 bankroll and lose to dealer 20 -> bankroll hits $0 in settled phase
     row = db.session.get(Room, code)
     data = copy.deepcopy(row.payload)
     data["shoe"] = [
@@ -156,7 +157,7 @@ def test_comeback_rebuy_from_settled_phase_and_cleared_after_round(app_ctx):
         {"id": "r1d2", "rank": "K", "suit": "diamonds"},
         *data["shoe"],
     ]
-    data["seats"][0]["bet"] = 500
+    data["seats"][0]["bet"] = 5000
     row.payload = data
     db.session.commit()
 
@@ -169,37 +170,33 @@ def test_comeback_rebuy_from_settled_phase_and_cleared_after_round(app_ctx):
     assert settled1["phase"] == "settled"
     assert settled1["seats"][0]["bankroll"] == 0.0
 
-    # Rebuy from SETTLED phase, then transition settled -> betting via next_round
-    rebuy_resp = client.post(
-        f"/api/blackjack/rooms/{code}/command",
-        json={
-            "action": "rebuy",
-            "amount": 1000,
-            "revision": settled1["revision"],
-            "actionToken": settled1["actionTokens"]["rebuy"],
-        },
+    # Claim Daily $1,000 while broke in settled phase (replaces infinite rebuy)
+    daily_resp = client.post(
+        "/api/blackjack/wallet/daily",
+        json={"roomCode": code},
         headers=headers,
     )
-    assert rebuy_resp.status_code == 200
-    after_rebuy = rebuy_resp.get_json()["room"]
-    assert after_rebuy["seats"][0]["bankroll"] == 1000.0
+    assert daily_resp.status_code == 200
+    after_daily = daily_resp.get_json()["room"]
+    assert after_daily["seats"][0]["bankroll"] == 1000.0
+    # Default lastBet resets to $50 so next_round won't auto-bet the old $5,000 all-in
+    assert after_daily["seats"][0]["lastBet"] == 50
 
     next_resp = client.post(
         f"/api/blackjack/rooms/{code}/command",
         json={
             "action": "next_round",
             "autoRebet": False,
-            "revision": after_rebuy["revision"],
-            "actionToken": after_rebuy["actionTokens"]["next_round"],
+            "revision": after_daily["revision"],
+            "actionToken": after_daily["actionTokens"]["next_round"],
         },
         headers=headers,
     )
     assert next_resp.status_code == 200
-    # reboughtThisRound must survive settled -> betting transition!
-    row = db.session.get(Room, code)
-    assert row.payload["seats"][0]["reboughtThisRound"] is True
+    assert db.session.get(Wallet, "account:3").rebought_from_broke is True
 
-    # Round 2: win with 20 vs dealer 18 -> unlocks comeback_rebuy and clears reboughtThisRound
+    # Round 2: win with 20 vs dealer 18 -> unlocks comeback_rebuy (House Credit) and clears flag
+    row = db.session.get(Room, code)
     data = copy.deepcopy(row.payload)
     data["shoe"] = [
         {"id": "r2p1", "rank": "10", "suit": "spades"},
@@ -219,15 +216,15 @@ def test_comeback_rebuy_from_settled_phase_and_cleared_after_round(app_ctx):
 
     row = db.session.get(Room, code)
     assert row.payload["phase"] == "settled"
-    assert row.payload["seats"][0]["reboughtThisRound"] is False
+    assert db.session.get(Wallet, "account:3").rebought_from_broke is False
 
     stats = client.get("/api/blackjack/stats", headers=headers).get_json()["statistics"]
     unlocked = {a["id"] for a in stats["achievements"] if a["unlocked"]}
     assert "comeback_rebuy" in unlocked
 
-    # Separate user (user 4): rebuy, LOSE round 2, then WIN round 3 -> must NOT falsely unlock comeback_rebuy
+    # Separate user (user 4): claim daily from broke, LOSE round 2, then WIN round 3 -> must NOT unlock
     c4, h4 = make_client(app, user_id=4)
-    code4 = c4.post("/api/blackjack/solo", json={"bankroll": 500}, headers=h4).get_json()["room"]["code"]
+    code4 = c4.post("/api/blackjack/solo", json={}, headers=h4).get_json()["room"]["code"]
     row4 = db.session.get(Room, code4)
     d4 = copy.deepcopy(row4.payload)
     d4["shoe"] = [
@@ -237,14 +234,14 @@ def test_comeback_rebuy_from_settled_phase_and_cleared_after_round(app_ctx):
         {"id": "u4r1d2", "rank": "K", "suit": "diamonds"},
         *d4["shoe"],
     ]
-    d4["seats"][0]["bet"] = 500
+    d4["seats"][0]["bet"] = 5000
     row4.payload = d4
     db.session.commit()
     c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "lock_bet"}, headers=h4)
     runtime.drain_room(code4)
     c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "stand"}, headers=h4)
     runtime.drain_room(code4)
-    c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "rebuy", "amount": 1000}, headers=h4)
+    assert c4.post("/api/blackjack/wallet/daily", json={"roomCode": code4}, headers=h4).status_code == 200
     c4.post(f"/api/blackjack/rooms/{code4}/command", json={"action": "next_round"}, headers=h4)
 
     # Round 2 loss
@@ -291,28 +288,33 @@ def test_comeback_rebuy_from_settled_phase_and_cleared_after_round(app_ctx):
 
 def test_rebuy_during_betting_preserves_locked_and_existing_wagers(app_ctx):
     import copy
+    from blackjack_server.models import Wallet
 
     app, _, _ = app_ctx
     alice_client, alice_headers = make_client(app, user_id=1)
     bob_client, bob_headers = make_client(app, user_id=2)
 
-    lobby = alice_client.post(
+    room = alice_client.post(
         "/api/blackjack/lobbies",
-        json={"capacity": 3, "bankroll": 500},
+        json={},
         headers=alice_headers,
     ).get_json()["room"]
-    code = lobby["code"]
+    code = room["code"]
     bob_client.post("/api/blackjack/lobbies/join", json={"code": code}, headers=bob_headers)
-    alice_client.post(
+
+    # Infinite rebuy command is removed (rejected with 400 INVALID_ACTION)
+    old_rebuy = alice_client.post(
         f"/api/blackjack/rooms/{code}/command",
-        json={"action": "start", "fillBots": False},
+        json={"action": "rebuy", "amount": 1000},
         headers=alice_headers,
     )
+    assert old_rebuy.status_code == 400
+    assert old_rebuy.get_json()["code"] == "INVALID_ACTION"
 
-    # Give Alice $150 bankroll, clear bet, bet $5, and lock it while Bob has not locked yet
+    # Give Alice $150 wallet balance, bet $5, and lock it while Bob has not locked yet
+    db.session.get(Wallet, "account:1").balance_cents = 15000
     row = db.session.get(Room, code)
     data = copy.deepcopy(row.payload)
-    data["seats"][0]["bankroll"] = 150.0
     data["seats"][0]["bet"] = 5.0
     row.payload = data
     db.session.commit()
@@ -328,75 +330,37 @@ def test_rebuy_during_betting_preserves_locked_and_existing_wagers(app_ctx):
     assert locked_room["seats"][0]["bet"] == 5.0
     assert locked_room["seats"][0]["betLocked"] is True
 
-    # Rebuying while locked at $5 must NOT overwrite the locked wager to $50
-    rebuy_5 = alice_client.post(
-        f"/api/blackjack/rooms/{code}/command",
-        json={"action": "rebuy", "amount": 1000},
+    # Claiming Daily $1,000 while locked at $5 must NOT overwrite the locked wager to $50
+    daily_resp = alice_client.post(
+        "/api/blackjack/wallet/daily",
+        json={"roomCode": code},
         headers=alice_headers,
     )
-    assert rebuy_5.status_code == 200
-    after_rebuy_5 = rebuy_5.get_json()["room"]
-    assert after_rebuy_5["phase"] == "betting"
-    assert after_rebuy_5["seats"][0]["bankroll"] == 1150.0
-    assert after_rebuy_5["seats"][0]["bet"] == 5.0
-    assert after_rebuy_5["seats"][0]["betLocked"] is True
+    assert daily_resp.status_code == 200
+    after_daily = daily_resp.get_json()["room"]
+    assert after_daily["phase"] == "betting"
+    assert after_daily["seats"][0]["bankroll"] == 1150.0
+    assert after_daily["seats"][0]["bet"] == 5.0
+    assert after_daily["seats"][0]["betLocked"] is True
 
-    # Same check for a locked $100 wager (must NOT be shrunk to $50)
+    # Unlocked broke player (wallet < MIN_BET) defaults to $50 on Daily $1,000 claim
+    db.session.get(Wallet, "account:2").balance_cents = 0
     row = db.session.get(Room, code)
     data = copy.deepcopy(row.payload)
-    data["seats"][0]["bankroll"] = 150.0
-    data["seats"][0]["bet"] = 100.0
-    data["seats"][0]["betLocked"] = True
-    row.payload = data
-    db.session.commit()
-
-    rebuy_100 = alice_client.post(
-        f"/api/blackjack/rooms/{code}/command",
-        json={"action": "rebuy", "amount": 1000},
-        headers=alice_headers,
-    )
-    assert rebuy_100.status_code == 200
-    after_rebuy_100 = rebuy_100.get_json()["room"]
-    assert after_rebuy_100["seats"][0]["bankroll"] == 1150.0
-    assert after_rebuy_100["seats"][0]["bet"] == 100.0
-    assert after_rebuy_100["seats"][0]["betLocked"] is True
-
-    # Unlocked player with existing $25 wager preserves $25 on rebuy
-    row = db.session.get(Room, code)
-    data = copy.deepcopy(row.payload)
-    data["seats"][1]["bankroll"] = 100.0
-    data["seats"][1]["bet"] = 25.0
-    data["seats"][1]["betLocked"] = False
-    row.payload = data
-    db.session.commit()
-
-    bob_rebuy_25 = bob_client.post(
-        f"/api/blackjack/rooms/{code}/command",
-        json={"action": "rebuy", "amount": 500},
-        headers=bob_headers,
-    )
-    assert bob_rebuy_25.status_code == 200
-    assert bob_rebuy_25.get_json()["room"]["seats"][1]["bet"] == 25.0
-    assert bob_rebuy_25.get_json()["room"]["seats"][1]["bankroll"] == 600.0
-
-    # Unlocked broke player (bet < MIN_BET) still gets defaulted to $50 on rebuy
-    row = db.session.get(Room, code)
-    data = copy.deepcopy(row.payload)
-    data["seats"][1]["bankroll"] = 0.0
     data["seats"][1]["bet"] = 0.0
     data["seats"][1]["betLocked"] = False
     row.payload = data
     db.session.commit()
 
-    bob_rebuy_broke = bob_client.post(
-        f"/api/blackjack/rooms/{code}/command",
-        json={"action": "rebuy", "amount": 1000},
+    bob_daily_broke = bob_client.post(
+        "/api/blackjack/wallet/daily",
+        json={"roomCode": code},
         headers=bob_headers,
     )
-    assert bob_rebuy_broke.status_code == 200
-    assert bob_rebuy_broke.get_json()["room"]["seats"][1]["bankroll"] == 1000.0
-    assert bob_rebuy_broke.get_json()["room"]["seats"][1]["bet"] == 50.0
-    assert bob_rebuy_broke.get_json()["room"]["seats"][1]["betLocked"] is False
+    assert bob_daily_broke.status_code == 200
+    assert bob_daily_broke.get_json()["room"]["seats"][1]["bankroll"] == 1000.0
+    assert bob_daily_broke.get_json()["room"]["seats"][1]["bet"] == 50.0
+    assert bob_daily_broke.get_json()["room"]["seats"][1]["betLocked"] is False
 
 
 def test_bot_turn_pacing_allows_peer_cue_and_turn_prompt(app_ctx):

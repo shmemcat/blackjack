@@ -60,7 +60,7 @@ test("release records pin one component with source, account contract, and migra
   assert.equal(record.image, config.image + "@sha256:" + "b".repeat(64));
   assert.equal(record.accountsContract, 1);
   assert.equal(record.component, "blackjack-game");
-  assert.equal(record.schemaRevision, "blackjack_001");
+  assert.equal(record.schemaRevision, "blackjack_002");
   assert.deepEqual(record.migrationCommand, [
     "python",
     "-m",

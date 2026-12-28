@@ -7,7 +7,22 @@ import { DEFAULT_USER_OPTIONS, type UserOptions } from "../lib/mockData";
 import { TablePage } from "./TablePage";
 
 const appState = vi.hoisted(() => ({
-  user: null,
+  user: null as {
+    id: string;
+    name: string;
+    email: string;
+    emailVerified: boolean;
+    profileIcon: string;
+    memberSince: string;
+  } | null,
+  wallet: null as {
+    balance: number;
+    balanceCents: number;
+    isGuest: boolean;
+    dailyAvailable: boolean;
+    dailyAmount: number;
+    lastDailyClaimDate: string | null;
+  } | null,
   options: {
     cardBack: "midnight-espresso",
     cardBackDisplay: "mine",
@@ -22,6 +37,9 @@ const appState = vi.hoisted(() => ({
   sfxMuted: false,
   pushToast: vi.fn(),
   refreshSavedGames: vi.fn(),
+  refreshWallet: vi.fn(),
+  setWalletFromServer: vi.fn(),
+  claimDaily: vi.fn(),
 }));
 
 const apiMocks = vi.hoisted(() => ({
@@ -128,9 +146,14 @@ function makeRoom(overrides: Partial<ServerRoomView> = {}): ServerRoomView {
 }
 
 beforeEach(() => {
+  appState.user = null;
+  appState.wallet = null;
   appState.options = { ...DEFAULT_USER_OPTIONS };
   appState.pushToast.mockReset();
   appState.refreshSavedGames.mockReset().mockResolvedValue(undefined);
+  appState.refreshWallet.mockReset().mockResolvedValue(undefined);
+  appState.setWalletFromServer.mockReset();
+  appState.claimDaily.mockReset().mockResolvedValue(null);
   apiMocks.fetchRoomState.mockReset();
   apiMocks.createSoloRoom.mockReset();
   apiMocks.sendRoomCommand.mockReset();
@@ -153,7 +176,8 @@ describe("TablePage", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByText("Watching · VE21AB")).toBeTruthy();
+    expect(screen.getByText("Watching")).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Copy room code VE21AB/i })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Parlor chip denominations" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Deal" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Bet" })).toBeNull();
@@ -235,7 +259,7 @@ describe("TablePage", () => {
       </ThemeProvider>,
     );
     expect(screen.queryByText("Place Bet")).toBeNull();
-    expect(screen.getByText("Watching")).toBeTruthy();
+    expect(screen.getAllByText("Watching").length).toBeGreaterThanOrEqual(2);
   });
 
   it("renders the standard page layout with retry when loading the table fails", async () => {
@@ -643,8 +667,25 @@ describe("TablePage", () => {
     expect(screen.getByRole("button", { name: "Insure $12.50" })).toBeTruthy();
   });
 
-  it("sequences settled Top Up $1,000 before next_round using fresh revision and skips toast/next_round on failure", async () => {
+  it("offers Daily $1,000 when a signed-in player busts with daily available, or Watch Table when daily is spent", async () => {
     const baseSeat = makeRoom().seats[0];
+    appState.user = {
+      id: "1",
+      name: "Alice",
+      email: "alice@example.com",
+      emailVerified: true,
+      profileIcon: "crown",
+      memberSince: "",
+    };
+    appState.wallet = {
+      balance: 0,
+      balanceCents: 0,
+      isGuest: false,
+      dailyAvailable: true,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+
     const brokeSettledRoom = makeRoom({
       mode: "solo",
       spectating: false,
@@ -653,7 +694,6 @@ describe("TablePage", () => {
       phase: "settled",
       revision: 10,
       actionTokens: {
-        rebuy: "tok-rebuy-10",
         next_round: "tok-next-10",
       },
       dealer: {
@@ -690,30 +730,32 @@ describe("TablePage", () => {
       ],
     });
 
-    let resolveRebuy!: (view: ServerRoomView) => void;
-    const rebuyPromise = new Promise<ServerRoomView>((resolve) => {
-      resolveRebuy = resolve;
-    });
-    const afterRebuyRoom: ServerRoomView = {
+    const afterDailyRoom: ServerRoomView = {
       ...brokeSettledRoom,
       revision: 11,
-      actionTokens: {
-        rebuy: "tok-rebuy-11",
-        next_round: "tok-next-11",
-      },
-      seats: [{ ...brokeSettledRoom.seats[0], bankroll: 1000 }],
+      actionTokens: { next_round: "tok-next-11" },
+      seats: [{ ...brokeSettledRoom.seats[0], bankroll: 1000, lastBet: 50 }],
     };
     const afterNextRoundRoom: ServerRoomView = {
-      ...afterRebuyRoom,
+      ...afterDailyRoom,
       revision: 12,
       phase: "betting",
       dealer: { cards: [], holeRevealed: false },
-      seats: [{ ...afterRebuyRoom.seats[0], hands: [], bet: 500 }],
+      seats: [{ ...afterDailyRoom.seats[0], hands: [], bet: 50 }],
     };
 
-    apiMocks.sendRoomCommand
-      .mockReturnValueOnce(rebuyPromise)
-      .mockResolvedValueOnce(afterNextRoundRoom);
+    appState.claimDaily.mockResolvedValueOnce({
+      wallet: {
+        balance: 1000,
+        balanceCents: 100000,
+        isGuest: false,
+        dailyAvailable: false,
+        dailyAmount: 1000,
+        lastDailyClaimDate: "2026-12-27",
+      },
+      room: afterDailyRoom,
+    });
+    apiMocks.sendRoomCommand.mockResolvedValueOnce(afterNextRoundRoom);
 
     const { unmount } = render(
       <ThemeProvider>
@@ -728,121 +770,79 @@ describe("TablePage", () => {
       </ThemeProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Top Up $1,000" }));
-
-    // next_round must NOT fire until rebuy resolves
-    expect(apiMocks.sendRoomCommand).toHaveBeenCalledTimes(1);
-    expect(apiMocks.sendRoomCommand).toHaveBeenNthCalledWith(1, "VE21AB", {
-      action: "rebuy",
-      revision: 10,
-      actionToken: "tok-rebuy-10",
-      amount: 1000,
-    });
-
-    await act(async () => {
-      resolveRebuy(afterRebuyRoom);
-      await Promise.resolve();
-    });
+    expect(screen.queryByRole("button", { name: "Top Up $1,000" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Daily $1,000" }));
 
     await waitFor(() => {
-      expect(apiMocks.sendRoomCommand).toHaveBeenCalledTimes(2);
+      expect(appState.claimDaily).toHaveBeenCalledWith("VE21AB");
+      expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith("VE21AB", {
+        action: "next_round",
+        revision: 11,
+        actionToken: "tok-next-11",
+        autoRebet: false,
+      });
     });
-    // next_round must use the updated revision & actionToken from the rebuy response
-    expect(apiMocks.sendRoomCommand).toHaveBeenNthCalledWith(2, "VE21AB", {
-      action: "next_round",
-      revision: 11,
-      actionToken: "tok-next-11",
-      autoRebet: false,
-    });
-    expect(appState.pushToast).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Bankroll topped up" }),
-    );
     unmount();
 
-    // Failure case: rejected rebuy must NOT toast "Bankroll topped up" and must NOT call next_round
-    appState.pushToast.mockReset();
+    // Online broke with daily already claimed -> shows Watch Table + Leave Table
+    appState.wallet = {
+      balance: 0,
+      balanceCents: 0,
+      isGuest: false,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: "2026-12-27",
+    };
     apiMocks.sendRoomCommand.mockReset();
-    apiMocks.sendRoomCommand.mockRejectedValueOnce(new Error("Top up between hands."));
-
+    const brokeOnlineRoom = makeRoom({
+      ...brokeSettledRoom,
+      mode: "online",
+      seats: [
+        brokeSettledRoom.seats[0],
+        { ...baseSeat, id: "seat-1", displayName: "Bob", isMine: false, bankroll: 4000 },
+      ],
+    });
     render(
       <ThemeProvider>
         <MemoryRouter initialEntries={["/room/VE21AB"]}>
           <Routes>
             <Route
               path="/room/:code"
-              element={<TablePage serverRoom={brokeSettledRoom} />}
+              element={<TablePage serverRoom={brokeOnlineRoom} />}
             />
           </Routes>
         </MemoryRouter>
       </ThemeProvider>,
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "Top Up $1,000" }));
-    await waitFor(() => {
-      expect(appState.pushToast).toHaveBeenCalledWith(
-        expect.objectContaining({ title: "Action unavailable" }),
-      );
-    });
-    expect(apiMocks.sendRoomCommand).toHaveBeenCalledTimes(1);
-    expect(appState.pushToast).not.toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Bankroll topped up" }),
+    expect(screen.queryByRole("button", { name: "Daily $1,000" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Watch Table" }));
+    expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith(
+      "VE21AB",
+      expect.objectContaining({ action: "watch_table" }),
     );
   });
 
-  it("gates Game Menu Add $1,000 Chips on betting/settled phases only", () => {
+  it("never shows infinite Add $1,000 Chips in Game Menu regardless of bankroll", () => {
     const baseSeat = makeRoom().seats[0];
-    const playingLowChips = makeRoom({
+    const bettingLowChips = makeRoom({
       mode: "solo",
       spectating: false,
       mySeatIndex: 0,
       mySeatId: "seat-0",
-      phase: "player_turn",
+      phase: "betting",
       seats: [
         {
           ...baseSeat,
           isMine: true,
           bankroll: 50,
-          bet: 100,
-          hands: [
-            {
-              id: "h1",
-              cards: [
-                { id: "p1", rank: "10", suit: "spades" },
-                { id: "p2", rank: "6", suit: "diamonds" },
-              ],
-              wager: 100,
-              status: "active",
-              isSplit: false,
-              isDoubled: false,
-            },
-          ],
+          bet: 50,
+          hands: [],
         },
       ],
     });
 
-    const { rerender } = render(
-      <ThemeProvider>
-        <MemoryRouter initialEntries={["/room/VE21AB"]}>
-          <Routes>
-            <Route
-              path="/room/:code"
-              element={<TablePage serverRoom={playingLowChips} />}
-            />
-          </Routes>
-        </MemoryRouter>
-      </ThemeProvider>,
-    );
-
-    fireEvent.click(screen.getByRole("button", { name: /Game Menu/i }));
-    expect(screen.queryByRole("button", { name: /Add \$1,000 Chips/i })).toBeNull();
-
-    const bettingLowChips = makeRoom({
-      ...playingLowChips,
-      revision: 6,
-      phase: "betting",
-      seats: [{ ...playingLowChips.seats[0], hands: [] }],
-    });
-    rerender(
+    render(
       <ThemeProvider>
         <MemoryRouter initialEntries={["/room/VE21AB"]}>
           <Routes>
@@ -854,7 +854,9 @@ describe("TablePage", () => {
         </MemoryRouter>
       </ThemeProvider>,
     );
-    expect(screen.getByRole("button", { name: /Add \$1,000 Chips/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Game Menu/i }));
+    expect(screen.queryByRole("button", { name: /Add \$1,000 Chips/i })).toBeNull();
   });
 
   it("exits cleanly when a spectating table receives blackjack:removed room_closed", async () => {
@@ -875,7 +877,7 @@ describe("TablePage", () => {
       </ThemeProvider>,
     );
 
-    expect(screen.getByText("Watching · VE21AB")).toBeTruthy();
+    expect(screen.getByText("Watching")).toBeTruthy();
 
     const removedHandler = fakeSocket.handlers.get("blackjack:removed");
     expect(removedHandler).toBeDefined();
@@ -2025,5 +2027,147 @@ describe("TablePage", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("keeps a rebet-locked online player on the settled results screen with waiting phase hint and disabled actions", () => {
+    const baseSeat = makeRoom().seats[0];
+    const settledOnline = makeRoom({
+      mode: "online",
+      spectating: false,
+      mySeatIndex: 0,
+      mySeatId: "seat-0",
+      phase: "settled",
+      revision: 10,
+      dealer: {
+        holeRevealed: true,
+        cards: [
+          { id: "d1", rank: "10", suit: "clubs" },
+          { id: "d2", rank: "8", suit: "hearts" },
+        ],
+      },
+      seats: [
+        {
+          ...baseSeat,
+          id: "seat-0",
+          isMine: true,
+          bankroll: 1050,
+          bet: 50,
+          lastBet: 50,
+          betLocked: false,
+          hands: [
+            {
+              id: "h1",
+              cards: [
+                { id: "p1", rank: "10", suit: "spades" },
+                { id: "p2", rank: "K", suit: "diamonds" },
+              ],
+              wager: 50,
+              status: "stood",
+              isSplit: false,
+              isDoubled: false,
+              outcome: "win",
+              net: 50,
+              payout: 100,
+            },
+          ],
+        },
+        {
+          ...baseSeat,
+          id: "seat-1",
+          name: "bob",
+          displayName: "Bob",
+          isMine: false,
+          bankroll: 950,
+          bet: 50,
+          lastBet: 50,
+          betLocked: false,
+          hands: [
+            {
+              id: "h2",
+              cards: [
+                { id: "b1", rank: "9", suit: "hearts" },
+                { id: "b2", rank: "7", suit: "clubs" },
+              ],
+              wager: 50,
+              status: "stood",
+              isSplit: false,
+              isDoubled: false,
+              outcome: "loss",
+              net: -50,
+              payout: 0,
+            },
+          ],
+        },
+      ],
+    });
+
+    const { container, rerender } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={settledOnline} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const hint = () => container.querySelector(".phase-hint");
+    expect(hint()?.textContent).toContain("You win +$50");
+    expect(hint()?.className).toContain("phase-hint-win");
+    expect(
+      (screen.getByRole("button", { name: "Next Hand" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+    expect(
+      (screen.getByRole("button", { name: "Rebet $50" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+
+    // After pressing Rebet, the player stays on the settled results screen with betLocked=true
+    const lockedWaiting = makeRoom({
+      ...settledOnline,
+      revision: 11,
+      seats: [
+        { ...settledOnline.seats[0], betLocked: true },
+        settledOnline.seats[1],
+      ],
+    });
+
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={lockedWaiting} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(hint()?.getAttribute("data-open")).toBe("true");
+    expect(hint()?.textContent).toBe("Waiting for other wagers...");
+    expect(hint()?.className).not.toContain("phase-hint-win");
+    expect(
+      (screen.getByRole("button", { name: "Next Hand" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByRole("button", { name: "Rebet $50" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    // Settled cards and outcome badge remain visible while waiting
+    expect(container.querySelectorAll(".player-zone .playing-card").length).toBe(
+      2,
+    );
+    expect(screen.getByText("+$50")).toBeTruthy();
+
+    // Pressing Enter while waiting does not send another next_round command
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
   });
 });

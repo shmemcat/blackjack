@@ -126,6 +126,20 @@ class AchievementUnlock(db.Model):
     earned_at = db.Column(db.DateTime, nullable=False, default=utcnow)
 
 
+class Wallet(db.Model):
+    """Persistent permanent bankroll for signed-in users and cookie-scoped guest stacks."""
+
+    __tablename__ = "blackjack_wallets"
+
+    actor_key = db.Column(db.String(64), primary_key=True)
+    user_id = db.Column(db.BigInteger, nullable=True, index=True)
+    balance_cents = db.Column(db.BigInteger, nullable=False, default=500000)
+    last_daily_claim_date = db.Column(db.String(10), nullable=True)  # Local "YYYY-MM-DD"
+    last_daily_claim_at = db.Column(db.DateTime, nullable=True)  # UTC timestamp
+    rebought_from_broke = db.Column(db.Boolean, nullable=False, default=False)
+    updated_at = db.Column(db.DateTime, nullable=False, default=utcnow, index=True)
+
+
 class DeletedAccount(db.Model):
     """Idempotent account deletion tombstone matching Cards Private v1 contract."""
 

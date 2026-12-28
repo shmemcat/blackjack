@@ -601,11 +601,14 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
     def get_session():
         _, csrf = _ensure_game_session()
         actor = resolve_actor(transfer_lobbies=True)
+        utc_offset = _parse_utc_offset()
+        wallet = runtime.get_wallet_view(actor, utc_offset=utc_offset)
         user = actor["user"]
         return jsonify(
             {
                 "csrf_token": csrf,
                 "accounts_enabled": app.extensions.get("accounts") is not None,
+                "wallet": wallet,
                 "user": (
                     {
                         "id": str(user.id),
@@ -620,6 +623,27 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             }
         )
 
+    @app.route("/api/blackjack/wallet", methods=["GET"])
+    def get_wallet():
+        actor = resolve_actor()
+        utc_offset = _parse_utc_offset()
+        return jsonify({"wallet": runtime.get_wallet_view(actor, utc_offset=utc_offset)})
+
+    @app.route("/api/blackjack/wallet/daily", methods=["POST"])
+    def post_claim_daily():
+        require_csrf_and_origin()
+        actor = resolve_actor()
+        body = _json_object()
+        utc_offset = _parse_utc_offset()
+        room_code = body.get("roomCode") if isinstance(body.get("roomCode"), str) else None
+        wallet, room_view = runtime.claim_daily(
+            actor, utc_offset=utc_offset, room_code=room_code
+        )
+        resp: dict = {"wallet": wallet}
+        if room_view is not None:
+            resp["room"] = room_view
+        return jsonify(resp)
+
     @app.route("/api/blackjack/active", methods=["GET"])
     def get_active():
         actor = resolve_actor(transfer_lobbies=True)
@@ -633,7 +657,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         utc_offset = _parse_utc_offset()
         view = runtime.create_solo(
             actor,
-            starting_bankroll=body.get("bankroll", 1000),
+            bot_count=body.get("botCount", 0),
             utc_offset=utc_offset,
             request_id=body.get("requestId"),
         )
@@ -649,8 +673,6 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         utc_offset = _parse_utc_offset()
         view = runtime.create_lobby(
             actor,
-            capacity=body.get("capacity", 6),
-            starting_bankroll=body.get("bankroll", 1000),
             guest_name=body.get("guestName"),
             utc_offset=utc_offset,
             request_id=body.get("requestId"),
