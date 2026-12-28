@@ -274,7 +274,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "newcomer",
     name: "Newcomer",
-    description: "Finish your first game.",
+    description: "Play your first hand.",
     icon: "cards-blank",
     unlocked: true,
     secret: false,
@@ -283,7 +283,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "first_light",
     name: "First Light",
-    description: "Win your first game.",
+    description: "Win your first hand.",
     icon: "trophy",
     unlocked: true,
     secret: false,
@@ -292,7 +292,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "regular",
     name: "Devoted",
-    description: "Finish games: 100",
+    description: "Play hands: 100",
     tier: "silver",
     icon: "calendar-check",
     unlocked: true,
@@ -303,7 +303,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "written_in_stars",
     name: "Constellation",
-    description: "Win games: 50",
+    description: "Win hands: 50",
     tier: "silver",
     icon: "stars",
     unlocked: true,
@@ -558,7 +558,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "better_with_friends",
     name: "Better with Friends",
-    description: "Finish a multiplayer game with at least two human players.",
+    description: "Play a multiplayer hand with at least two human players.",
     icon: "user-group",
     unlocked: true,
     secret: true,
@@ -567,7 +567,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "full_house",
     name: "Full House",
-    description: "Finish a multiplayer game with a full table of human players.",
+    description: "Play a multiplayer hand with a full table of human players.",
     icon: "house",
     unlocked: false,
     secret: true,
@@ -585,7 +585,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "early_bird",
     name: "Early Bird",
-    description: "Finish a game that began between 5 and 8 a.m.",
+    description: "Play a hand between 5 and 8 a.m.",
     icon: "sun-bright",
     unlocked: false,
     secret: true,
@@ -594,7 +594,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "night_owl",
     name: "Night Owl",
-    description: "Finish a game that began between midnight and 5 a.m.",
+    description: "Play a hand between midnight and 5 a.m.",
     icon: "owl",
     unlocked: true,
     secret: true,
@@ -622,7 +622,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "new_year",
     name: "Auld Lang Syne",
-    description: "Play a game on New Year’s Day.",
+    description: "Play a hand on New Year’s Day.",
     icon: "champagne-glasses",
     unlocked: true,
     secret: true,
@@ -631,7 +631,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "lonely_heart",
     name: "Lonely Heart",
-    description: "Play a game on Valentine’s Day.",
+    description: "Play a hand on Valentine’s Day.",
     icon: "calendar-heart",
     unlocked: false,
     secret: true,
@@ -640,7 +640,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "lucky_clover",
     name: "Lucky Clover",
-    description: "Play a game on St. Patrick’s Day.",
+    description: "Play a hand on St. Patrick’s Day.",
     icon: "clover",
     unlocked: false,
     secret: true,
@@ -649,7 +649,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "easter_egg",
     name: "Easter Egg",
-    description: "Play a game on Easter.",
+    description: "Play a hand on Easter.",
     icon: "egg",
     unlocked: false,
     secret: true,
@@ -658,7 +658,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "fireworks",
     name: "Fireworks",
-    description: "Play a game on the 4th of July.",
+    description: "Play a hand on the 4th of July.",
     icon: "sparkles",
     unlocked: false,
     secret: true,
@@ -667,7 +667,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "spooky",
     name: "Spooky",
-    description: "Play a game on Halloween.",
+    description: "Play a hand on Halloween.",
     icon: "ghost",
     unlocked: true,
     secret: true,
@@ -676,7 +676,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "thankful",
     name: "Thankful",
-    description: "Play a game on Thanksgiving.",
+    description: "Play a hand on Thanksgiving.",
     icon: "turkey",
     unlocked: false,
     secret: true,
@@ -685,7 +685,7 @@ export const ACHIEVEMENTS: readonly AchievementItem[] = [
   {
     id: "christmas_spirit",
     name: "Christmas Spirit",
-    description: "Play a game on Christmas.",
+    description: "Play a hand on Christmas.",
     icon: "gift",
     unlocked: false,
     secret: true,

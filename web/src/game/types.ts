@@ -135,6 +135,17 @@ export interface StrategyStats {
   } | null;
 }
 
+export interface SpectatorUser {
+  name: string;
+  icon: string;
+  you?: boolean;
+}
+
+export interface SpectatorSummary {
+  users: SpectatorUser[];
+  guestCount: number;
+}
+
 export interface TableState {
   id: string;
   mode: TableMode;
@@ -154,6 +165,7 @@ export interface TableState {
   needsShuffle: boolean;
   roundNumber: number;
   spectating?: boolean;
+  spectators?: SpectatorSummary;
   hostCardBack?: string;
   actionTokens?: Record<string, string>;
   dealer: DealerState;

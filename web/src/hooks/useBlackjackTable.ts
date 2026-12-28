@@ -24,6 +24,7 @@ import type {
   TablePhase,
   TableSeat,
   TableState,
+  TurnActionVerb,
 } from "../game/types";
 import type { ActiveCardFlight } from "../components/CardFlightLayer";
 import { useReducedMotion } from "../lib/motionPreference";
@@ -45,6 +46,7 @@ import { useApp } from "../context/AppContext";
 const CARD_FLIGHT_MS = 520;
 const SPLIT_CARD_STAGGER_MS = 55;
 const UNMOUNT_LEAVE_DELAY_MS = 80;
+export const QUEUED_ACTION_SWEEP_MS = 650;
 
 // Tracks deferred unmount leaves so React StrictMode double-mounts don't prematurely leave a room.
 const pendingUnmountLeaves = new Map<string, number>();
@@ -180,6 +182,7 @@ function serverViewToTableState(view: ServerRoomView): TableState {
     needsShuffle: view.needsShuffle,
     roundNumber: view.roundNumber,
     spectating: view.spectating,
+    spectators: view.spectators,
     hostCardBack: view.hostCardBack,
     actionTokens: view.actionTokens,
     dealer: {
@@ -286,12 +289,16 @@ export function useBlackjackTable({
   );
   const [flights, setFlights] = useState<ActiveCardFlight[]>([]);
   const [wagerPulseKey, setWagerPulseKey] = useState<number>(0);
+  const [queuedAction, setQueuedAction] = useState<TurnActionVerb | null>(null);
+  const [queuedActionSweeping, setQueuedActionSweeping] =
+    useState<boolean>(false);
 
   const holeFlipTimerRef = useRef<number | null>(null);
   const peerActionTimerRef = useRef<number | null>(null);
   const selfActionTimerRef = useRef<number | null>(null);
   const shuffleSoundTimerRef = useRef<number | null>(null);
   const shuffleEndTimerRef = useRef<number | null>(null);
+  const queueSweepTimerRef = useRef<number | null>(null);
   const completedFlightIdsRef = useRef<Set<string>>(new Set());
 
   const [state, setState] = useState<TableState>(() =>
@@ -375,6 +382,9 @@ export function useBlackjackTable({
       }
       if (shuffleEndTimerRef.current !== null) {
         window.clearTimeout(shuffleEndTimerRef.current);
+      }
+      if (queueSweepTimerRef.current !== null) {
+        window.clearTimeout(queueSweepTimerRef.current);
       }
     };
   }, []);
@@ -1026,10 +1036,111 @@ export function useBlackjackTable({
     isMyTurn && Boolean(mySeat && activeHand && canDoubleHand(mySeat, activeHand));
   const canSplit =
     isMyTurn && Boolean(mySeat && activeHand && canSplitHand(mySeat, activeHand));
+  const canQueueTurnAction =
+    !isSpectating &&
+    state.phase === "player_turn" &&
+    Boolean(activeSeat && activeSeat.id !== mySeatId) &&
+    !mySeat?.waitingForNextRound &&
+    !mySeat?.left &&
+    Boolean(
+      activeHand &&
+        activeHand.status === "active" &&
+        activeHand.cards.length >= 2,
+    );
+  const canQueueHit = canQueueTurnAction;
+  const canQueueStand = canQueueTurnAction;
+  const canQueueDouble =
+    canQueueTurnAction &&
+    Boolean(mySeat && activeHand && canDoubleHand(mySeat, activeHand));
+  const canQueueSplit =
+    canQueueTurnAction &&
+    Boolean(mySeat && activeHand && canSplitHand(mySeat, activeHand));
   const needsInsuranceDecision =
     !isSpectating &&
     state.phase === "insurance" &&
     Boolean(mySeat && canTakeInsurance(mySeat, state));
+
+  const clearQueuedAction = useCallback(() => {
+    if (queueSweepTimerRef.current !== null) {
+      window.clearTimeout(queueSweepTimerRef.current);
+      queueSweepTimerRef.current = null;
+    }
+    setQueuedActionSweeping(false);
+    setQueuedAction(null);
+  }, []);
+
+  const queueAction = useCallback(
+    (action: TurnActionVerb) => {
+      if (!canQueueTurnAction) return;
+      if (action === "double" && !canQueueDouble) return;
+      if (action === "split" && !canQueueSplit) return;
+      if (queueSweepTimerRef.current !== null) {
+        window.clearTimeout(queueSweepTimerRef.current);
+        queueSweepTimerRef.current = null;
+      }
+      setQueuedActionSweeping(false);
+      setQueuedAction(action);
+    },
+    [canQueueTurnAction, canQueueDouble, canQueueSplit],
+  );
+
+  const queueContextKey = `${state.roomCode ?? ""}:${state.roundNumber}:${activeHand?.id ?? ""}`;
+  useEffect(() => {
+    clearQueuedAction();
+  }, [queueContextKey, clearQueuedAction]);
+
+  useEffect(() => {
+    if (!queuedAction) return;
+
+    const stillLegal =
+      !isSpectating &&
+      state.phase === "player_turn" &&
+      !mySeat?.waitingForNextRound &&
+      !mySeat?.left &&
+      Boolean(activeHand && activeHand.status === "active") &&
+      (queuedAction === "hit" ||
+        queuedAction === "stand" ||
+        (queuedAction === "double" &&
+          Boolean(mySeat && activeHand && canDoubleHand(mySeat, activeHand))) ||
+        (queuedAction === "split" &&
+          Boolean(mySeat && activeHand && canSplitHand(mySeat, activeHand))));
+
+    if (!stillLegal) {
+      clearQueuedAction();
+      return;
+    }
+
+    if (!isMyTurn) {
+      if (queueSweepTimerRef.current !== null) {
+        window.clearTimeout(queueSweepTimerRef.current);
+        queueSweepTimerRef.current = null;
+      }
+      if (queuedActionSweeping) {
+        setQueuedActionSweeping(false);
+      }
+      return;
+    }
+
+    if (queueSweepTimerRef.current !== null) return;
+    setQueuedActionSweeping(true);
+    const actionToFire = queuedAction;
+    queueSweepTimerRef.current = window.setTimeout(() => {
+      queueSweepTimerRef.current = null;
+      setQueuedActionSweeping(false);
+      setQueuedAction(null);
+      void sendCommand(actionToFire);
+    }, QUEUED_ACTION_SWEEP_MS);
+  }, [
+    queuedAction,
+    queuedActionSweeping,
+    isSpectating,
+    state.phase,
+    mySeat,
+    activeHand,
+    isMyTurn,
+    clearQueuedAction,
+    sendCommand,
+  ]);
 
   const strategyRecommendation = useMemo(() => {
     if (state.phase !== "player_turn" || !isMyTurn || !activeHand) return null;
@@ -1089,11 +1200,16 @@ export function useBlackjackTable({
     void sendCommand("lock_bet");
   }, [sendCommand]);
 
+  const unlockBet = useCallback(() => {
+    void sendCommand("unlock_bet");
+  }, [sendCommand]);
+
   const performAction = useCallback(
     (action: PlayerActionType) => {
+      clearQueuedAction();
       void sendCommand(action);
     },
-    [sendCommand],
+    [clearQueuedAction, sendCommand],
   );
 
   const nextRound = useCallback(
@@ -1177,6 +1293,13 @@ export function useBlackjackTable({
     canStand,
     canDouble,
     canSplit,
+    canQueueTurnAction,
+    canQueueHit,
+    canQueueStand,
+    canQueueDouble,
+    canQueueSplit,
+    queuedAction,
+    queuedActionSweeping,
     needsInsuranceDecision,
     strategyRecommendation,
     connectedPeers,
@@ -1194,6 +1317,9 @@ export function useBlackjackTable({
     clearBet,
     rebet,
     lockBet,
+    unlockBet,
+    queueAction,
+    clearQueuedAction,
     performAction,
     nextRound,
     leaveTable,

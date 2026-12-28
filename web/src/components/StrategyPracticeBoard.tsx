@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { BasicStrategyPopover } from "./BasicStrategyPopover";
 import { Button } from "./Buttons";
 import { Card } from "./Card";
-import { Icon } from "./Icon";
+import { ArtistSignatureLink, Icon } from "./Icon";
 import { useApp } from "../context/AppContext";
 import { cardPointValue } from "../game/engine";
 import {
@@ -673,6 +673,8 @@ export function StrategyPracticeBoard() {
             </div>
           )}
         </section>
+
+        <ArtistSignatureLink />
       </div>
 
       {/* Action Dock: Split / Double / Stand / Hit (plus Next Hand after a miss) */}

@@ -218,12 +218,12 @@ def test_profile_stats_results_practice_and_all_five_leaderboards(app_ctx, accou
     assert lb_big["all_time"][0]["username"] == "Alice"  # +$2,000 single round
     assert lb_big["all_time"][0]["biggest_hand"] == 2000.0
 
-    # 4. Strategy Streak Leaderboard (combines live table streak & practice streak)
+    # 4. Strategy Streak Leaderboard (Strategy Practice only; table-play streaks must not leak in)
     lb_strat = guest_client.get("/api/blackjack/leaderboard?category=strategy_streak").get_json()
-    assert lb_strat["monthly"][0]["username"] == "Alice"
-    assert lb_strat["monthly"][0]["optimal_streak"] == 14
-    assert lb_strat["monthly"][1]["username"] == "Bob"
-    assert lb_strat["monthly"][1]["optimal_streak"] == 10
+    assert [e["username"] for e in lb_strat["monthly"]] == ["Bob"]
+    assert lb_strat["monthly"][0]["optimal_streak"] == 10
+    assert [e["username"] for e in lb_strat["all_time"]] == ["Bob"]
+    assert lb_strat["all_time"][0]["optimal_streak"] == 10
 
     # 5. Achievements Leaderboard (All-Time only, sister-site "X achievements" format)
     lb_ach = guest_client.get("/api/blackjack/leaderboard?category=achievements").get_json()

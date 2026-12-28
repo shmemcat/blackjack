@@ -77,3 +77,20 @@ export function ArtistSignature({ className = "" }: { className?: string }) {
     </svg>
   );
 }
+
+export function ArtistSignatureLink({ className = "" }: { className?: string }) {
+  return (
+    <a
+      className={
+        className ? `artist-signature-link ${className}` : "artist-signature-link"
+      }
+      href="https://github.com/shmemcat"
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="shmemcat on GitHub"
+      title="shmemcat on GitHub"
+    >
+      <ArtistSignature />
+    </a>
+  );
+}

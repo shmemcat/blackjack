@@ -472,3 +472,152 @@ def test_online_rebet_first_stays_on_settled_and_peer_leave_unblocks_deal(app_ct
     ).get_json()["room"]
     assert alice_round2["phase"] == "dealing"
     assert alice_round2["roundNumber"] == 2
+
+
+def test_online_unlock_bet_before_everyone_locks_and_rejects_after_deal(app_ctx):
+    app, _, runtime = app_ctx
+    alice_client, alice_headers = make_client(app, user_id=1)
+    bob_client, bob_headers = make_client(app, user_id=2)
+
+    code = alice_client.post(
+        "/api/blackjack/lobbies",
+        json={},
+        headers=alice_headers,
+    ).get_json()["room"]["code"]
+    bob_client.post("/api/blackjack/lobbies/join", json={"code": code}, headers=bob_headers)
+
+    # Unlocking before locking is rejected
+    not_locked = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "unlock_bet"},
+        headers=alice_headers,
+    )
+    assert not_locked.status_code == 409
+    assert not_locked.get_json()["code"] == "INVALID_STATE"
+
+    # Alice locks her $50 bet while Bob has not locked yet
+    alice_locked = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "lock_bet"},
+        headers=alice_headers,
+    )
+    assert alice_locked.status_code == 200
+    alice_locked_room = alice_locked.get_json()["room"]
+    assert alice_locked_room["phase"] == "betting"
+    assert alice_locked_room["seats"][0]["betLocked"] is True
+    unlock_token = alice_locked_room["actionTokens"]["unlock_bet"]
+    stale_rev = alice_locked_room["revision"]
+
+    # Bob adds a chip (bumping room revision) — Alice's unlock_bet token still works cleanly
+    bob_chip = bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "add_chip", "amount": 25},
+        headers=bob_headers,
+    )
+    assert bob_chip.status_code == 200
+
+    alice_unlocked = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={
+            "action": "unlock_bet",
+            "revision": stale_rev,
+            "actionToken": unlock_token,
+        },
+        headers=alice_headers,
+    )
+    assert alice_unlocked.status_code == 200
+    unlocked_room = alice_unlocked.get_json()["room"]
+    assert unlocked_room["phase"] == "betting"
+    assert unlocked_room["seats"][0]["betLocked"] is False
+    assert unlocked_room["seats"][0]["bet"] == 50
+
+    # Alice can modify her wager after unlocking
+    alice_add = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "add_chip", "amount": 100},
+        headers=alice_headers,
+    )
+    assert alice_add.status_code == 200
+    assert alice_add.get_json()["room"]["seats"][0]["bet"] == 150
+
+    # Alice locks again, then Bob locks -> dealing starts immediately
+    alice_relock = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "lock_bet"},
+        headers=alice_headers,
+    )
+    assert alice_relock.status_code == 200
+    relock_room = alice_relock.get_json()["room"]
+    relock_token = relock_room["actionTokens"]["unlock_bet"]
+    relock_rev = relock_room["revision"]
+
+    bob_lock = bob_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "lock_bet"},
+        headers=bob_headers,
+    )
+    assert bob_lock.status_code == 200
+    assert bob_lock.get_json()["room"]["phase"] == "dealing"
+
+    # Late unlock_bet after dealing starts fails with 409 STALE_STATE carrying the dealing room
+    late_unlock = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={
+            "action": "unlock_bet",
+            "revision": relock_rev,
+            "actionToken": relock_token,
+        },
+        headers=alice_headers,
+    )
+    assert late_unlock.status_code == 409
+    late_body = late_unlock.get_json()
+    assert late_body["code"] == "STALE_STATE"
+    assert late_body["state"]["phase"] == "dealing"
+
+    # Without revision/token, unlock_bet during dealing is rejected as INVALID_PHASE
+    direct_late = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "unlock_bet"},
+        headers=alice_headers,
+    )
+    assert direct_late.status_code == 409
+    assert direct_late.get_json()["code"] == "INVALID_PHASE"
+
+    # Finish Round 1, test unlocking a locked Rebet from the settled review screen
+    _play_two_human_round_to_settlement(
+        alice_client, alice_headers, bob_client, bob_headers, runtime, code
+    )
+
+    alice_rebet = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "next_round", "autoRebet": True},
+        headers=alice_headers,
+    )
+    assert alice_rebet.status_code == 200
+    rebet_room = alice_rebet.get_json()["room"]
+    assert rebet_room["phase"] == "settled"
+    assert rebet_room["seats"][0]["betLocked"] is True
+
+    alice_undo_rebet = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={
+            "action": "unlock_bet",
+            "revision": rebet_room["revision"],
+            "actionToken": rebet_room["actionTokens"]["unlock_bet"],
+        },
+        headers=alice_headers,
+    )
+    assert alice_undo_rebet.status_code == 200
+    after_undo_rebet = alice_undo_rebet.get_json()["room"]
+    assert after_undo_rebet["phase"] == "settled"
+    assert after_undo_rebet["seats"][0]["betLocked"] is False
+
+    # After undoing Rebet, Alice can open Next Hand to change her bet
+    alice_next = alice_client.post(
+        f"/api/blackjack/rooms/{code}/command",
+        json={"action": "next_round", "autoRebet": False},
+        headers=alice_headers,
+    )
+    assert alice_next.status_code == 200
+    assert alice_next.get_json()["room"]["phase"] == "betting"
+    assert alice_next.get_json()["room"]["seats"][0]["betLocked"] is False

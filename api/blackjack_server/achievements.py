@@ -215,7 +215,7 @@ def evaluate_achievements(
         {
             "id": "newcomer",
             "name": "Newcomer",
-            "description": "Finish your first game.",
+            "description": "Play your first hand.",
             "icon": "cards-blank",
             "unlocked": rounds_played >= 1 or has("newcomer"),
             "secret": False,
@@ -224,7 +224,7 @@ def evaluate_achievements(
         {
             "id": "first_light",
             "name": "First Light",
-            "description": "Win your first game.",
+            "description": "Win your first hand.",
             "icon": "trophy",
             "unlocked": rounds_won >= 1 or has("first_light"),
             "secret": False,
@@ -233,7 +233,7 @@ def evaluate_achievements(
         {
             "id": "regular",
             "name": reg_name,
-            "description": f"Finish games: {REGULAR_TIERS[0][2]} / {REGULAR_TIERS[1][2]} / {REGULAR_TIERS[2][2]}",
+            "description": f"Play hands: {REGULAR_TIERS[0][2]} / {REGULAR_TIERS[1][2]} / {REGULAR_TIERS[2][2]}",
             "tier": reg_tier,
             "icon": "calendar-check",
             "unlocked": reg_unlocked,
@@ -244,7 +244,7 @@ def evaluate_achievements(
         {
             "id": "written_in_stars",
             "name": win_name,
-            "description": f"Win games: {WINS_TIERS[0][2]} / {WINS_TIERS[1][2]} / {WINS_TIERS[2][2]}",
+            "description": f"Win hands: {WINS_TIERS[0][2]} / {WINS_TIERS[1][2]} / {WINS_TIERS[2][2]}",
             "tier": win_tier,
             "icon": "stars",
             "unlocked": win_unlocked,
@@ -501,7 +501,7 @@ def evaluate_achievements(
         {
             "id": "better_with_friends",
             "name": "Better with Friends",
-            "description": "Finish a multiplayer game with at least two human players.",
+            "description": "Play a multiplayer hand with at least two human players.",
             "icon": "user-group",
             "unlocked": has("better_with_friends"),
             "secret": True,
@@ -510,7 +510,7 @@ def evaluate_achievements(
         {
             "id": "full_house",
             "name": "Full House",
-            "description": "Finish a multiplayer game with a full table of human players.",
+            "description": "Play a multiplayer hand with a full table of human players.",
             "icon": "house",
             "unlocked": has("full_house"),
             "secret": True,
@@ -528,7 +528,7 @@ def evaluate_achievements(
         {
             "id": "early_bird",
             "name": "Early Bird",
-            "description": "Finish a game that began between 5 and 8 a.m.",
+            "description": "Play a hand between 5 and 8 a.m.",
             "icon": "sun-bright",
             "unlocked": has("early_bird"),
             "secret": True,
@@ -537,7 +537,7 @@ def evaluate_achievements(
         {
             "id": "night_owl",
             "name": "Night Owl",
-            "description": "Finish a game that began between midnight and 5 a.m.",
+            "description": "Play a hand between midnight and 5 a.m.",
             "icon": "owl",
             "unlocked": has("night_owl"),
             "secret": True,
@@ -564,7 +564,7 @@ def evaluate_achievements(
         {
             "id": "new_year",
             "name": "Auld Lang Syne",
-            "description": "Play a game on New Year’s Day.",
+            "description": "Play a hand on New Year’s Day.",
             "icon": "champagne-glasses",
             "unlocked": has("new_year"),
             "secret": True,
@@ -573,7 +573,7 @@ def evaluate_achievements(
         {
             "id": "lonely_heart",
             "name": "Lonely Heart",
-            "description": "Play a game on Valentine’s Day.",
+            "description": "Play a hand on Valentine’s Day.",
             "icon": "calendar-heart",
             "unlocked": has("lonely_heart"),
             "secret": True,
@@ -582,7 +582,7 @@ def evaluate_achievements(
         {
             "id": "lucky_clover",
             "name": "Lucky Clover",
-            "description": "Play a game on St. Patrick’s Day.",
+            "description": "Play a hand on St. Patrick’s Day.",
             "icon": "clover",
             "unlocked": has("lucky_clover"),
             "secret": True,
@@ -591,7 +591,7 @@ def evaluate_achievements(
         {
             "id": "easter_egg",
             "name": "Easter Egg",
-            "description": "Play a game on Easter.",
+            "description": "Play a hand on Easter.",
             "icon": "egg",
             "unlocked": has("easter_egg"),
             "secret": True,
@@ -600,7 +600,7 @@ def evaluate_achievements(
         {
             "id": "fireworks",
             "name": "Fireworks",
-            "description": "Play a game on the 4th of July.",
+            "description": "Play a hand on the 4th of July.",
             "icon": "sparkles",
             "unlocked": has("fireworks"),
             "secret": True,
@@ -609,7 +609,7 @@ def evaluate_achievements(
         {
             "id": "spooky",
             "name": "Spooky",
-            "description": "Play a game on Halloween.",
+            "description": "Play a hand on Halloween.",
             "icon": "ghost",
             "unlocked": has("spooky"),
             "secret": True,
@@ -618,7 +618,7 @@ def evaluate_achievements(
         {
             "id": "thankful",
             "name": "Thankful",
-            "description": "Play a game on Thanksgiving.",
+            "description": "Play a hand on Thanksgiving.",
             "icon": "turkey",
             "unlocked": has("thankful"),
             "secret": True,
@@ -627,7 +627,7 @@ def evaluate_achievements(
         {
             "id": "christmas_spirit",
             "name": "Christmas Spirit",
-            "description": "Play a game on Christmas.",
+            "description": "Play a hand on Christmas.",
             "icon": "gift",
             "unlocked": has("christmas_spirit"),
             "secret": True,

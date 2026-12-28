@@ -18,7 +18,7 @@ import { Button, ButtonLink } from "../components/Buttons";
 import { Card } from "../components/Card";
 import { CardFlightLayer } from "../components/CardFlightLayer";
 import { FlipCard } from "../components/FlipCard";
-import { Icon, ProfileIconSvg } from "../components/Icon";
+import { ArtistSignatureLink, Icon, ProfileIconSvg } from "../components/Icon";
 import { PageTitle } from "../components/PageTitle";
 import { StrategyPracticeBoard } from "../components/StrategyPracticeBoard";
 import { useApp } from "../context/AppContext";
@@ -44,7 +44,10 @@ import type {
   TableSeat,
   TurnActionVerb,
 } from "../game/types";
-import { useBlackjackTable } from "../hooks/useBlackjackTable";
+import {
+  QUEUED_ACTION_SWEEP_MS,
+  useBlackjackTable,
+} from "../hooks/useBlackjackTable";
 import { useCardSlideFlip } from "../hooks/useCardSlideFlip";
 import { useInactivityNudge } from "../hooks/useInactivityNudge";
 import {
@@ -59,7 +62,7 @@ import { readStoredGuestName } from "../lib/lobbyStore";
 import type { CreateTableRouteState, TableMode } from "./CreateGame";
 import "../styles/table.css";
 
-type QuadrantPopover = "strategy" | "menu";
+type QuadrantPopover = "strategy" | "menu" | "spectators";
 type TableOverlay =
   | QuadrantPopover
   | "past-bets"
@@ -172,8 +175,26 @@ export function PlayerSeatBadge({
 const SPARKLE_PATH =
   "M12 0L14.5 9.5L24 12L14.5 14.5L12 24L9.5 14.5L0 12L9.5 9.5Z";
 
+function SpectatorEyeIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path
+        fillRule="evenodd"
+        d="M12 4.75C6.5 4.75 2.2 8.2 0.8 11.55C0.65 11.84 0.65 12.16 0.8 12.45C2.2 15.8 6.5 19.25 12 19.25C17.5 19.25 21.8 15.8 23.2 12.45C23.35 12.16 23.35 11.84 23.2 11.55C21.8 8.2 17.5 4.75 12 4.75ZM12 6.8A5.2 5.2 0 1 0 12 17.2A5.2 5.2 0 1 0 12 6.8ZM11.65 8.82A3.2 3.2 0 1 1 8.82 11.65A2 2 0 0 0 11.65 8.82Z"
+      />
+    </svg>
+  );
+}
+
 function isQuadrantPopover(overlay: TableOverlay): overlay is QuadrantPopover {
-  return overlay === "strategy" || overlay === "menu";
+  return (
+    overlay === "strategy" || overlay === "menu" || overlay === "spectators"
+  );
 }
 
 function modeDisplayLabel(mode: TableMode, botCount = 0): string {
@@ -239,6 +260,13 @@ const PEER_SPEECH_LABELS: Record<TurnActionVerb, string> = {
   stand: "Stand",
   double: "Double 2×",
   split: "Split!",
+};
+
+const QUEUED_ACTION_LABELS: Record<TurnActionVerb, string> = {
+  hit: "Hit",
+  stand: "Stand",
+  double: "Double",
+  split: "Split",
 };
 
 function PeerActionSpeechTag({
@@ -772,6 +800,13 @@ function LiveTableBoard({
     canStand,
     canDouble,
     canSplit,
+    canQueueTurnAction,
+    canQueueHit,
+    canQueueStand,
+    canQueueDouble,
+    canQueueSplit,
+    queuedAction,
+    queuedActionSweeping,
     needsInsuranceDecision,
     strategyRecommendation,
     connectedPeers,
@@ -788,6 +823,9 @@ function LiveTableBoard({
     addChip,
     clearBet,
     lockBet,
+    unlockBet,
+    queueAction,
+    clearQueuedAction,
     performAction,
     nextRound,
     leaveTable,
@@ -936,6 +974,7 @@ function LiveTableBoard({
   const quadrantRef = useRef<HTMLDivElement>(null);
   const popoverPanelRef = useRef<HTMLDivElement>(null);
   const pastBetsBtnRef = useRef<HTMLButtonElement>(null);
+  const spectatorsBtnRef = useRef<HTMLButtonElement | null>(null);
   const strategyBtnRef = useRef<HTMLButtonElement>(null);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
 
@@ -973,6 +1012,7 @@ function LiveTableBoard({
     if (!restoreFocus) return;
     if (previous === "strategy") strategyBtnRef.current?.focus();
     else if (previous === "menu") menuBtnRef.current?.focus();
+    else if (previous === "spectators") spectatorsBtnRef.current?.focus();
   }
 
   function closePastBetsModal(restoreFocus = false) {
@@ -1108,19 +1148,40 @@ function LiveTableBoard({
         return;
       }
 
-      if (state.phase === "player_turn" && isMyTurn) {
-        if (key === "h" && canHit) {
-          e.preventDefault();
-          performAction("hit");
-        } else if (key === "s" && canStand) {
-          e.preventDefault();
-          performAction("stand");
-        } else if (key === "d" && canDouble) {
-          e.preventDefault();
-          performAction("double");
-        } else if (key === "p" && canSplit) {
-          e.preventDefault();
-          performAction("split");
+      if (state.phase === "player_turn") {
+        if (queuedAction) {
+          if (key === "escape") {
+            e.preventDefault();
+            clearQueuedAction();
+          }
+        } else if (isMyTurn) {
+          if (key === "h" && canHit) {
+            e.preventDefault();
+            performAction("hit");
+          } else if (key === "s" && canStand) {
+            e.preventDefault();
+            performAction("stand");
+          } else if (key === "d" && canDouble) {
+            e.preventDefault();
+            performAction("double");
+          } else if (key === "p" && canSplit) {
+            e.preventDefault();
+            performAction("split");
+          }
+        } else if (canQueueTurnAction) {
+          if (key === "h" && canQueueHit) {
+            e.preventDefault();
+            queueAction("hit");
+          } else if (key === "s" && canQueueStand) {
+            e.preventDefault();
+            queueAction("stand");
+          } else if (key === "d" && canQueueDouble) {
+            e.preventDefault();
+            queueAction("double");
+          } else if (key === "p" && canQueueSplit) {
+            e.preventDefault();
+            queueAction("split");
+          }
         }
       } else if (
         state.phase === "betting" &&
@@ -1157,10 +1218,18 @@ function LiveTableBoard({
     canStand,
     canDouble,
     canSplit,
+    canQueueTurnAction,
+    canQueueHit,
+    canQueueStand,
+    canQueueDouble,
+    canQueueSplit,
+    queuedAction,
     mySeat.bet,
     mySeat.betLocked,
     needsRebuy,
     isWaitingForNextRound,
+    queueAction,
+    clearQueuedAction,
     performAction,
     lockBet,
     nextRound,
@@ -1176,7 +1245,7 @@ function LiveTableBoard({
     !table.loadError &&
     !activeOverlay &&
     !anyCardInMotion &&
-    (isMyTurn ||
+    ((isMyTurn && !queuedAction) ||
       needsInsuranceDecision ||
       (state.phase === "betting" && !mySeat.betLocked && !needsRebuy) ||
       (state.phase === "settled" && !mySeat.betLocked && !needsRebuy));
@@ -1255,6 +1324,16 @@ function LiveTableBoard({
   })();
   const carousel = useMobileSeatCarousel(seatCount, activeTurnCarouselIndex);
   const { mobile, cycled, viewedSeat, following } = carousel;
+  const spectatorUsers = state.spectators?.users ?? [];
+  const spectatorGuestCount = state.spectators?.guestCount ?? 0;
+  const totalSpectators = spectatorUsers.length + spectatorGuestCount;
+  const showSpectatorsControl = isOnlineMode && !mobile && totalSpectators > 0;
+
+  useEffect(() => {
+    if (activeOverlay === "spectators" && !showSpectatorsControl) {
+      setActiveOverlay(null);
+    }
+  }, [activeOverlay, showSpectatorsControl]);
   const mobileLayout = mobile
     ? cycled
       ? "cycle"
@@ -1335,14 +1414,16 @@ function LiveTableBoard({
     setActiveOverlay((prev) => (prev === target ? null : target));
   }
 
-  function handleCopyRoomCode() {
+  function handleCopyRoomLink() {
     if (!roomCode) return;
+    const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
+    const inviteUrl = `${window.location.origin}${basePath}/game/lobby/${encodeURIComponent(roomCode)}`;
     if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(roomCode).catch(() => {});
+      navigator.clipboard.writeText(inviteUrl).catch(() => {});
     }
     pushToast({
-      title: `Room ${roomCode} copied`,
-      message: "Share this code so friends can drop into an open seat anytime.",
+      title: `Room ${roomCode} link copied`,
+      message: "Share this link so friends can drop into an open seat anytime.",
       icon: "copy",
     });
   }
@@ -1414,6 +1495,18 @@ function LiveTableBoard({
         : `Dealer shows Ace — Take ${formatCurrency(insuranceCost)} Insurance (2:1)?`;
     }
 
+    if (state.phase === "player_turn" && queuedAction) {
+      const verbLabel = QUEUED_ACTION_LABELS[queuedAction];
+      if (queuedActionSweeping) {
+        return mobile
+          ? `Playing ${verbLabel}…`
+          : `Playing ${verbLabel}… click Undo to cancel`;
+      }
+      return mobile
+        ? `Queued: ${verbLabel}`
+        : `Queued: ${verbLabel} — waiting for your turn`;
+    }
+
     if (!showSettledUI) {
       return null;
     }
@@ -1464,9 +1557,15 @@ function LiveTableBoard({
             : lastRoundDelta?.tone === "danger"
               ? "phase-hint-loss"
               : "phase-hint-push"
-      : needsInsuranceDecision
+      : needsInsuranceDecision || Boolean(state.phase === "player_turn" && queuedAction)
         ? "phase-hint-turn"
         : "";
+
+  const isBetLockedVisual =
+    !isSpectating &&
+    state.phase === "betting" &&
+    mySeat.betLocked &&
+    activeWager > 0;
 
   const wagerCircleTone =
     showSettledUI && lastRoundDelta
@@ -1475,9 +1574,11 @@ function LiveTableBoard({
         : lastRoundDelta.tone === "danger"
           ? "wager-circle-loss"
           : "wager-circle-filled"
-      : activeWager > 0
-        ? "wager-circle-filled"
-        : "";
+      : isBetLockedVisual
+        ? "wager-circle-locked"
+        : activeWager > 0
+          ? "wager-circle-filled"
+          : "";
 
   const settledChipText =
     showSettledUI && lastRoundDelta
@@ -1844,9 +1945,9 @@ function LiveTableBoard({
               <button
                 type="button"
                 className="rules-pill table-room-code-pill"
-                onClick={handleCopyRoomCode}
-                title={`Copy room code ${roomCode} (${connectedPeers}/${state.capacity ?? 6} seated)`}
-                aria-label={`Copy room code ${roomCode}`}
+                onClick={handleCopyRoomLink}
+                title={`Copy invite link for room ${roomCode} (${connectedPeers}/${state.capacity ?? 6} seated)`}
+                aria-label={`Copy invite link for room ${roomCode}`}
               >
                 <span>{roomCode}</span>
                 <span className="table-room-seat-count">
@@ -1895,6 +1996,29 @@ function LiveTableBoard({
             </button>
 
             <div className="table-quadrant-icons" ref={quadrantRef}>
+              {showSpectatorsControl && (
+                <button
+                  ref={spectatorsBtnRef}
+                  type="button"
+                  className="table-spectators-btn"
+                  data-active={activeOverlay === "spectators" || undefined}
+                  aria-label={
+                    totalSpectators === 1
+                      ? "1 spectator watching"
+                      : `${totalSpectators} spectators watching`
+                  }
+                  title={`${totalSpectators} watching`}
+                  aria-haspopup="dialog"
+                  aria-expanded={activeOverlay === "spectators"}
+                  onClick={() => togglePopover("spectators")}
+                >
+                  <SpectatorEyeIcon className="table-spectators-eye" />
+                  <span className="table-spectators-count">
+                    {totalSpectators}
+                  </span>
+                </button>
+              )}
+
               <button
                 ref={strategyBtnRef}
                 type="button"
@@ -1922,6 +2046,72 @@ function LiveTableBoard({
               >
                 <Icon name="bars" size={18} />
               </button>
+
+              {/* Anchored Popup 0: Spectators Watching */}
+              {showSpectatorsControl && activeOverlay === "spectators" && (
+                <div
+                  ref={popoverPanelRef}
+                  className="game-menu-panel spectator-popover-panel"
+                  role="dialog"
+                  aria-labelledby="spectators-popover-title"
+                >
+                  <div className="game-menu-heading spectator-popover-heading">
+                    <h2
+                      id="spectators-popover-title"
+                      className="spectator-popover-title"
+                    >
+                      <SpectatorEyeIcon className="spectator-popover-title-eye" />
+                      <span>Watching ({totalSpectators})</span>
+                    </h2>
+                    <button
+                      type="button"
+                      className="game-menu-close"
+                      aria-label="Close spectators"
+                      onClick={() => closePopover(true)}
+                    >
+                      <Icon name="xmark" size={16} />
+                    </button>
+                  </div>
+
+                  <ul className="spectator-popover-list">
+                    {spectatorUsers.map((spec, idx) => (
+                      <li
+                        key={`${spec.name}-${spec.you ? "you" : idx}`}
+                        className="spectator-popover-row"
+                      >
+                        <ProfileIconSvg
+                          iconKey={spec.icon}
+                          size={15}
+                          className="spectator-popover-icon"
+                        />
+                        <span
+                          className="spectator-popover-name"
+                          title={spec.name}
+                        >
+                          {spec.name}
+                        </span>
+                        {spec.you && (
+                          <span className="spectator-you-badge">you</span>
+                        )}
+                      </li>
+                    ))}
+                    {spectatorGuestCount > 0 && (
+                      <li className="spectator-popover-row spectator-popover-guest-row">
+                        <ProfileIconSvg
+                          iconKey="user"
+                          size={14}
+                          className="spectator-popover-guest-icon"
+                        />
+                        <span className="spectator-popover-guest-label">
+                          {spectatorGuestCount === 1
+                            ? "1 guest"
+                            : `${spectatorGuestCount} guests`}
+                        </span>
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              )}
 
               {/* Anchored Popup 1: Basic Strategy Tables */}
               {activeOverlay === "strategy" && (
@@ -2009,9 +2199,9 @@ function LiveTableBoard({
                         <button
                           type="button"
                           className="room-code-pill"
-                          onClick={handleCopyRoomCode}
-                          title="Copy room code"
-                          aria-label={`Copy room code ${roomCode}`}
+                          onClick={handleCopyRoomLink}
+                          title={`Copy invite link for room ${roomCode}`}
+                          aria-label={`Copy invite link for room ${roomCode}`}
                         >
                           <span>{roomCode}</span>
                           <Icon name="copy" size={11} />
@@ -2554,6 +2744,8 @@ function LiveTableBoard({
           playerZoneNode
         )}
 
+        <ArtistSignatureLink />
+
         {/* Live Shoe-to-Slot Card Flight Overlay (mounted last so child fan overlaps settle first) */}
         <CardFlightLayer
           flights={flights}
@@ -2663,15 +2855,27 @@ function LiveTableBoard({
                   clearBet();
                 }}
               />
-              <Button
-                label={isOnlineMode && hasOtherHumans ? "Bet" : "Deal"}
-                className="action-btn action-btn-deal"
-                disabled={mySeat.bet < MIN_BET || mySeat.betLocked}
-                onClick={() => {
-                  nudge.reset();
-                  lockBet();
-                }}
-              />
+              {mySeat.betLocked ? (
+                <Button
+                  label="Undo"
+                  variant="secondary"
+                  className="action-btn action-btn-undo"
+                  onClick={() => {
+                    nudge.reset();
+                    unlockBet();
+                  }}
+                />
+              ) : (
+                <Button
+                  label={isOnlineMode && hasOtherHumans ? "Bet" : "Deal"}
+                  className="action-btn action-btn-deal"
+                  disabled={mySeat.bet < MIN_BET}
+                  onClick={() => {
+                    nudge.reset();
+                    lockBet();
+                  }}
+                />
+              )}
             </div>
           ))}
 
@@ -2709,58 +2913,151 @@ function LiveTableBoard({
           state.phase === "player_turn" ||
           state.phase === "dealer_turn") && (
           <div className="action-dock-grid action-dock-turn">
-            <Button
-              label="Split"
-              variant="secondary"
-              className="action-btn"
-              disabled={!canSplit}
-              title={
-                canSplit
-                  ? "Split pair into two hands (P)"
-                  : "Available when dealt an equal-value pair"
+            {(
+              [
+                {
+                  verb: "split" as const,
+                  label: "Split",
+                  shortcut: "P",
+                  liveVariant: "secondary" as const,
+                  canLive: canSplit,
+                  canQueue: canQueueSplit,
+                  liveTitle: "Split pair into two hands (P)",
+                  unavailableTitle:
+                    "Available when dealt an equal-value pair",
+                },
+                {
+                  verb: "double" as const,
+                  label: "Double",
+                  shortcut: "D",
+                  liveVariant: "secondary" as const,
+                  canLive: canDouble,
+                  canQueue: canQueueDouble,
+                  liveTitle: "Double wager for one final card (D)",
+                  unavailableTitle:
+                    "Available on opening two-card hands with enough chips",
+                },
+                {
+                  verb: "stand" as const,
+                  label: "Stand",
+                  shortcut: "S",
+                  liveVariant: "primary" as const,
+                  canLive: canStand,
+                  canQueue: canQueueStand,
+                  liveTitle: "Hold your total (S)",
+                  unavailableTitle: "Waiting for your turn",
+                },
+                {
+                  verb: "hit" as const,
+                  label: "Hit",
+                  shortcut: "H",
+                  liveVariant: "primary" as const,
+                  canLive: canHit,
+                  canQueue: canQueueHit,
+                  liveTitle: "Draw one card (H)",
+                  unavailableTitle: "Waiting for your turn",
+                },
+              ] as const
+            ).map((btn) => {
+              const isThisQueued = queuedAction === btn.verb;
+              const isOtherQueued =
+                queuedAction !== null && queuedAction !== btn.verb;
+              const isPreAct = canQueueTurnAction && !queuedAction;
+
+              if (isThisQueued) {
+                return (
+                  <Button
+                    key={btn.verb}
+                    variant="primary"
+                    className={`action-btn action-btn-queued-undo${
+                      queuedActionSweeping ? " action-btn-sweeping" : ""
+                    }`}
+                    aria-pressed="true"
+                    data-queued-action={btn.verb}
+                    data-sweeping={queuedActionSweeping ? "true" : undefined}
+                    title={
+                      queuedActionSweeping
+                        ? `Cancel queued ${btn.label} (Esc)`
+                        : `Undo queued ${btn.label} (Esc)`
+                    }
+                    onClick={() => {
+                      nudge.reset();
+                      clearQueuedAction();
+                    }}
+                  >
+                    {queuedActionSweeping && (
+                      <span
+                        className="action-btn-sweep-fill"
+                        style={
+                          {
+                            "--queue-sweep-ms": `${QUEUED_ACTION_SWEEP_MS}ms`,
+                          } as CSSProperties
+                        }
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="btn-label">Undo {btn.label}</span>
+                  </Button>
+                );
               }
-              onClick={() => {
-                nudge.reset();
-                performAction("split");
-              }}
-            />
-            <Button
-              label="Double"
-              variant="secondary"
-              className="action-btn"
-              disabled={!canDouble}
-              title={
-                canDouble
-                  ? "Double wager for one final card (D)"
-                  : "Available on opening two-card hands with enough chips"
+
+              if (isOtherQueued) {
+                return (
+                  <Button
+                    key={btn.verb}
+                    label={btn.label}
+                    variant="secondary"
+                    className="action-btn action-btn-preact"
+                    disabled
+                    title={`Undo queued ${QUEUED_ACTION_LABELS[queuedAction]} to choose another action`}
+                  />
+                );
               }
-              onClick={() => {
-                nudge.reset();
-                performAction("double");
-              }}
-            />
-            <Button
-              label="Stand"
-              className="action-btn"
-              disabled={!canStand}
-              title={
-                canStand ? "Hold your total (S)" : "Waiting for your turn"
+
+              if (isPreAct) {
+                return (
+                  <Button
+                    key={btn.verb}
+                    variant="secondary"
+                    className="action-btn action-btn-preact"
+                    disabled={!btn.canQueue}
+                    data-preact="true"
+                    title={
+                      btn.canQueue
+                        ? `Queue ${btn.label} for your turn (${btn.shortcut})`
+                        : btn.unavailableTitle
+                    }
+                    onClick={() => {
+                      nudge.reset();
+                      queueAction(btn.verb);
+                    }}
+                  >
+                    <span className="btn-label action-btn-preact-label">
+                      <span
+                        className="action-btn-queue-dot"
+                        aria-hidden="true"
+                      />
+                      {btn.label}
+                    </span>
+                  </Button>
+                );
               }
-              onClick={() => {
-                nudge.reset();
-                performAction("stand");
-              }}
-            />
-            <Button
-              label="Hit"
-              className="action-btn"
-              disabled={!canHit}
-              title={canHit ? "Draw one card (H)" : "Waiting for your turn"}
-              onClick={() => {
-                nudge.reset();
-                performAction("hit");
-              }}
-            />
+
+              return (
+                <Button
+                  key={btn.verb}
+                  label={btn.label}
+                  variant={btn.liveVariant}
+                  className="action-btn"
+                  disabled={!btn.canLive}
+                  title={btn.canLive ? btn.liveTitle : btn.unavailableTitle}
+                  onClick={() => {
+                    nudge.reset();
+                    performAction(btn.verb);
+                  }}
+                />
+              );
+            })}
           </div>
         )}
 
@@ -2810,19 +3107,28 @@ function LiveTableBoard({
                   void nextRound(false);
                 }}
               />
-              {mySeat.hands.length > 0 && (
-                <Button
-                  label={`Rebet ${formatCurrency(mySeat.lastBet || 50)}`}
-                  className="action-btn"
-                  disabled={
-                    mySeat.betLocked || (mySeat.lastBet || 50) > mySeat.bankroll
-                  }
-                  onClick={() => {
-                    nudge.reset();
-                    void nextRound(true);
-                  }}
-                />
-              )}
+              {mySeat.hands.length > 0 &&
+                (mySeat.betLocked ? (
+                  <Button
+                    label="Undo"
+                    variant="secondary"
+                    className="action-btn action-btn-undo"
+                    onClick={() => {
+                      nudge.reset();
+                      unlockBet();
+                    }}
+                  />
+                ) : (
+                  <Button
+                    label={`Rebet ${formatCurrency(mySeat.lastBet || 50)}`}
+                    className="action-btn"
+                    disabled={(mySeat.lastBet || 50) > mySeat.bankroll}
+                    onClick={() => {
+                      nudge.reset();
+                      void nextRound(true);
+                    }}
+                  />
+                ))}
             </div>
           ))}
       </footer>

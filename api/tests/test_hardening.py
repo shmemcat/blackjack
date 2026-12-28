@@ -614,6 +614,31 @@ def test_unverified_accounts_excluded_from_all_leaderboards(app_ctx, accounts):
             total_wagered_cents=10000,
         )
     )
+    month_key = now.strftime("%Y-%m")
+    db.session.add(
+        PracticeStats(
+            user_id=99,
+            total_answered=50,
+            total_correct=50,
+            current_streak=50,
+            best_streak=50,
+            monthly_best_streak=50,
+            best_streak_month=month_key,
+            updated_at=now,
+        )
+    )
+    db.session.add(
+        PracticeStats(
+            user_id=1,
+            total_answered=5,
+            total_correct=5,
+            current_streak=5,
+            best_streak=5,
+            monthly_best_streak=5,
+            best_streak_month=month_key,
+            updated_at=now,
+        )
+    )
     db.session.commit()
 
     client = app.test_client()

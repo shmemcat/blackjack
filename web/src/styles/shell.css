@@ -21,7 +21,7 @@
   padding-bottom: 24px;
 }
 
-.site-frame:has(.table-page) .artist-signature-link {
+.site-frame:has(.table-page) > .artist-signature-link {
   display: none;
 }
 

@@ -1383,6 +1383,7 @@ def project_room(
     connected_actors: set[str],
     action_tokens: dict[str, str],
     wallet_view: dict | None = None,
+    spectators: dict | None = None,
 ) -> dict:
     """Build a viewer-safe room snapshot.
 
@@ -1533,6 +1534,11 @@ def project_room(
         "mySeatIndex": my_seat_index,
         "mySeatId": my_seat["id"] if my_seat else None,
         "spectating": my_seat_index is None,
+        "spectators": (
+            spectators
+            if spectators is not None
+            else {"users": [], "guestCount": 0}
+        ),
         "closed": bool(data.get("closed")),
         "closedReason": data.get("closedReason"),
         "revision": data["revision"],

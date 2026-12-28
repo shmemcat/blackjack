@@ -223,7 +223,7 @@ describe("TablePage", () => {
     );
 
     expect(screen.getByText("Watching")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Copy room code VE21AB/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Copy invite link for room VE21AB/i })).toBeTruthy();
     expect(screen.queryByRole("group", { name: "Parlor chip denominations" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Deal" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Bet" })).toBeNull();
@@ -231,6 +231,71 @@ describe("TablePage", () => {
     expect(screen.getByRole("button", { name: "Leave Table" })).toBeTruthy();
     expect(screen.getByLabelText("Host's seat")).toBeTruthy();
     expect(screen.queryByLabelText("Your seat")).toBeNull();
+  });
+
+  it("copies the full online lobby invite link from both the table badge and menu", () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    const originalClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", {
+      configurable: true,
+      value: { writeText },
+    });
+
+    try {
+      const onlineRoom = makeRoom({
+        spectating: false,
+        mySeatIndex: 0,
+        mySeatId: "seat-0",
+      });
+      render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={onlineRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
+      const expectedUrl = `${window.location.origin}${basePath}/game/lobby/VE21AB`;
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Copy invite link for room VE21AB" }),
+      );
+      expect(writeText).toHaveBeenCalledWith(expectedUrl);
+      expect(appState.pushToast).toHaveBeenCalledWith({
+        title: "Room VE21AB link copied",
+        message: "Share this link so friends can drop into an open seat anytime.",
+        icon: "copy",
+      });
+
+      writeText.mockClear();
+      appState.pushToast.mockClear();
+
+      fireEvent.click(
+        screen.getByRole("button", { name: "Game menu and table info" }),
+      );
+      const copyButtons = screen.getAllByRole("button", {
+        name: "Copy invite link for room VE21AB",
+      });
+      expect(copyButtons).toHaveLength(2);
+      fireEvent.click(copyButtons[1]);
+      expect(writeText).toHaveBeenCalledWith(expectedUrl);
+      expect(appState.pushToast).toHaveBeenCalledWith({
+        title: "Room VE21AB link copied",
+        message: "Share this link so friends can drop into an open seat anytime.",
+        icon: "copy",
+      });
+    } finally {
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: originalClipboard,
+      });
+    }
   });
 
   it("uses neutral spectator copy on settled hands and zero-bet wagers", () => {
@@ -2075,7 +2140,7 @@ describe("TablePage", () => {
     }
   });
 
-  it("keeps a rebet-locked online player on the settled results screen with waiting phase hint and disabled actions", () => {
+  it("keeps a rebet-locked online player on the settled results screen with waiting phase hint and Undo button", () => {
     const baseSeat = makeRoom().seats[0];
     const settledOnline = makeRoom({
       mode: "online",
@@ -2202,10 +2267,12 @@ describe("TablePage", () => {
       (screen.getByRole("button", { name: "Next Hand" }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
-    expect(
-      (screen.getByRole("button", { name: "Rebet $50" }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
+    const undoRebetBtn = screen.getByRole("button", {
+      name: "Undo",
+    }) as HTMLButtonElement;
+    expect(undoRebetBtn.disabled).toBe(false);
+    expect(undoRebetBtn.className).toContain("btn-secondary");
+    expect(screen.queryByRole("button", { name: "Rebet $50" })).toBeNull();
     // Settled cards and outcome badge remain visible while waiting
     expect(container.querySelectorAll(".player-zone .playing-card").length).toBe(
       2,
@@ -2215,6 +2282,14 @@ describe("TablePage", () => {
     // Pressing Enter while waiting does not send another next_round command
     fireEvent.keyDown(window, { key: "Enter" });
     expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+
+    // Clicking Undo unlocks the locked rebet
+    apiMocks.sendRoomCommand.mockResolvedValueOnce(settledOnline);
+    fireEvent.click(undoRebetBtn);
+    expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith(
+      "VE21AB",
+      expect.objectContaining({ action: "unlock_bet" }),
+    );
   });
 
   it("does not hijack Enter on focused buttons during betting or settled, and guards settled Enter on needsRebuy/waitingForNextRound", () => {
@@ -3545,6 +3620,645 @@ describe("TablePage", () => {
       expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith("ROOMA1", {
         action: "leave",
       });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("hides the desktop spectator counter when 0 spectators, in solo mode, or on mobile viewports", () => {
+    const baseSeat = makeRoom().seats[0];
+
+    // 1. Online with 0 spectators -> hidden
+    const zeroRoom = makeRoom({
+      spectating: false,
+      mySeatId: "seat-0",
+      mySeatIndex: 0,
+      spectators: { users: [], guestCount: 0 },
+      seats: [{ ...baseSeat, isMine: true }],
+    });
+    const { unmount: unmountZero } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route path="/room/:code" element={<TablePage serverRoom={zeroRoom} />} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    expect(document.querySelector(".table-spectators-btn")).toBeNull();
+    unmountZero();
+
+    // 2. Solo mode even if spectators payload present -> hidden
+    const soloRoom = makeRoom({
+      mode: "solo",
+      roomCode: null,
+      spectating: false,
+      mySeatId: "seat-0",
+      mySeatIndex: 0,
+      spectators: {
+        users: [{ name: "Bob", icon: "cat", you: false }],
+        guestCount: 0,
+      },
+      seats: [{ ...baseSeat, isMine: true }],
+    });
+    const { unmount: unmountSolo } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route path="/room/:code" element={<TablePage serverRoom={soloRoom} />} />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    expect(document.querySelector(".table-spectators-btn")).toBeNull();
+    unmountSolo();
+
+    // 3. Mobile viewport (<= 768px) -> hidden
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({
+      matches: query === "(max-width: 768px)",
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    }));
+    try {
+      const mobileOnlineRoom = makeRoom({
+        spectating: false,
+        mySeatId: "seat-0",
+        mySeatIndex: 0,
+        spectators: {
+          users: [{ name: "Bob", icon: "cat", you: false }],
+          guestCount: 1,
+        },
+        seats: [{ ...baseSeat, isMine: true }],
+      });
+      const { unmount: unmountMobile } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={mobileOnlineRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+      expect(document.querySelector(".table-spectators-btn")).toBeNull();
+      unmountMobile();
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+  });
+
+  it("shows numeric count for single and multiple spectators, and opens a mutually exclusive popover", () => {
+    const baseSeat = makeRoom().seats[0];
+
+    // Single signed-in spectator -> keeps numeric count next to the eye
+    const singleSpecRoom = makeRoom({
+      spectating: false,
+      mySeatId: "seat-0",
+      mySeatIndex: 0,
+      spectators: {
+        users: [{ name: "Bob", icon: "cat", you: false }],
+        guestCount: 0,
+      },
+      seats: [{ ...baseSeat, isMine: true }],
+    });
+    const { unmount: unmountSingle } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={singleSpecRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+    const singleBtn = screen.getByRole("button", { name: "1 spectator watching" });
+    expect(singleBtn.textContent).toBe("1");
+    unmountSingle();
+
+    // Multiple spectators + guests -> shows numeric total; popover lists profile icons, you badge, and guest count without "signed out"
+    const multiSpecRoom = makeRoom({
+      spectating: true,
+      spectators: {
+        users: [
+          { name: "Alice", icon: "crown", you: true },
+          { name: "Bob", icon: "cat", you: false },
+        ],
+        guestCount: 2,
+      },
+      seats: [{ ...baseSeat, isMine: false }],
+    });
+    const { container } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={multiSpecRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const counterBtn = screen.getByRole("button", {
+      name: "4 spectators watching",
+    });
+    expect(counterBtn.textContent).toBe("4");
+
+    // Open spectator popover
+    fireEvent.click(counterBtn);
+    const dialog = screen.getByRole("dialog", { name: /Watching \(4\)/i });
+    expect(dialog).toBeTruthy();
+    expect(dialog.textContent).toContain("Alice");
+    expect(dialog.textContent).toContain("you");
+    expect(dialog.textContent).toContain("Bob");
+    expect(dialog.textContent).toContain("2 guests");
+    expect(dialog.textContent?.toLowerCase()).not.toContain("signed out");
+    expect(dialog.querySelectorAll(".spectator-popover-icon")).toHaveLength(2);
+    expect(dialog.querySelector(".spectator-popover-guest-icon")).toBeTruthy();
+
+    // Mutually exclusive with Game Menu and Strategy popovers
+    fireEvent.click(
+      screen.getByRole("button", { name: "Game menu and table info" }),
+    );
+    expect(screen.queryByRole("dialog", { name: /Watching \(4\)/i })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Game Menu" })).toBeTruthy();
+
+    fireEvent.click(counterBtn);
+    expect(screen.queryByRole("dialog", { name: "Game Menu" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: /Watching \(4\)/i })).toBeTruthy();
+
+    // Closes on Escape and restores focus to counter button
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: /Watching \(4\)/i })).toBeNull();
+    expect(document.activeElement).toBe(counterBtn);
+
+    // Reopen and close on outside pointerdown
+    fireEvent.click(counterBtn);
+    expect(screen.getByRole("dialog", { name: /Watching \(4\)/i })).toBeTruthy();
+    fireEvent.pointerDown(container);
+    expect(screen.queryByRole("dialog", { name: /Watching \(4\)/i })).toBeNull();
+  });
+
+  it("shows numeric count and singular guest label for 1 guest and hides popover when spectators drop to 0", () => {
+    const socket = makeFakeSocket();
+    apiMocks.connectBlackjackSocket.mockReset().mockReturnValue(socket);
+
+    const baseSeat = makeRoom().seats[0];
+    const guestOnlyRoom = makeRoom({
+      spectating: false,
+      mySeatId: "seat-0",
+      mySeatIndex: 0,
+      revision: 5,
+      spectators: { users: [], guestCount: 1 },
+      seats: [{ ...baseSeat, isMine: true }],
+    });
+
+    render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={guestOnlyRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const btn = screen.getByRole("button", { name: "1 spectator watching" });
+    expect(btn.textContent).toBe("1");
+
+    fireEvent.click(btn);
+    const dialog = screen.getByRole("dialog", { name: /Watching \(1\)/i });
+    expect(dialog.textContent).toContain("1 guest");
+    expect(dialog.textContent?.toLowerCase()).not.toContain("signed out");
+
+    // Live Socket.IO update drops spectators to 0 -> button and popover disappear cleanly
+    act(() => {
+      socket.handlers.get("blackjack:state")?.({
+        ...guestOnlyRoom,
+        spectators: { users: [], guestCount: 0 },
+      });
+    });
+
+    expect(screen.queryByRole("dialog", { name: /Watching/i })).toBeNull();
+    expect(document.querySelector(".table-spectators-btn")).toBeNull();
+  });
+
+  it("morphs Bet into secondary Undo and shows solid locked wager circle until everyone locks in", async () => {
+    const baseSeat = makeRoom().seats[0];
+    const unlockedBetRoom = makeRoom({
+      mode: "online",
+      spectating: false,
+      mySeatId: "seat-0",
+      mySeatIndex: 0,
+      phase: "betting",
+      revision: 12,
+      actionTokens: { lock_bet: "tok-lock-12", unlock_bet: "tok-unlock-12" },
+      seats: [
+        { ...baseSeat, id: "seat-0", isMine: true, bet: 50, betLocked: false },
+        {
+          ...baseSeat,
+          id: "seat-1",
+          name: "bob",
+          displayName: "Bob",
+          isMine: false,
+          bet: 50,
+          betLocked: false,
+        },
+      ],
+    });
+    const lockedBetRoom = makeRoom({
+      ...unlockedBetRoom,
+      revision: 13,
+      actionTokens: { lock_bet: "tok-lock-13", unlock_bet: "tok-unlock-13" },
+      seats: [
+        { ...unlockedBetRoom.seats[0], betLocked: true },
+        unlockedBetRoom.seats[1],
+      ],
+    });
+
+    apiMocks.sendRoomCommand
+      .mockResolvedValueOnce(lockedBetRoom)
+      .mockResolvedValueOnce({ ...unlockedBetRoom, revision: 14 });
+
+    const { container } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={unlockedBetRoom} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const betBtn = screen.getByRole("button", { name: "Bet" });
+    fireEvent.click(betBtn);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    });
+    const undoBtn = screen.getByRole("button", {
+      name: "Undo",
+    }) as HTMLButtonElement;
+    expect(undoBtn.disabled).toBe(false);
+    expect(undoBtn.className).toContain("btn-secondary");
+    expect(
+      (screen.getByRole("button", { name: "Clear" }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+    expect(container.querySelector(".wager-circle-locked")).toBeTruthy();
+    expect(container.querySelector(".wager-circle-caption")?.textContent).toBe(
+      "Wager",
+    );
+
+    fireEvent.click(undoBtn);
+    await waitFor(() => {
+      expect(apiMocks.sendRoomCommand).toHaveBeenLastCalledWith(
+        "VE21AB",
+        expect.objectContaining({
+          action: "unlock_bet",
+          revision: 13,
+          actionToken: "tok-unlock-13",
+        }),
+      );
+    });
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Bet" })).toBeTruthy();
+    });
+    expect(container.querySelector(".wager-circle-locked")).toBeNull();
+  });
+
+  it("queues a legal turn action while waiting, morphs in-place to rose Undo, and fires after 650ms grace-sweep", () => {
+    vi.useFakeTimers();
+    try {
+      const baseSeat = makeRoom().seats[0];
+      const waitingTurnRoom = makeRoom({
+        mode: "online",
+        spectating: false,
+        mySeatId: "seat-1",
+        mySeatIndex: 1,
+        phase: "player_turn",
+        activeSeatIndex: 0,
+        revision: 20,
+        roundNumber: 1,
+        dealer: {
+          holeRevealed: false,
+          cards: [
+            { id: "d1", faceDown: true },
+            { id: "d2", rank: "6", suit: "spades", faceDown: false },
+          ],
+        },
+        seats: [
+          {
+            ...baseSeat,
+            id: "seat-0",
+            name: "alice",
+            displayName: "Alice",
+            isMine: false,
+            bankroll: 950,
+            bet: 50,
+            betLocked: true,
+            hands: [
+              {
+                id: "r1-s0-h1",
+                cards: [
+                  { id: "a1", rank: "10", suit: "diamonds" },
+                  { id: "a2", rank: "4", suit: "clubs" },
+                ],
+                wager: 50,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+          {
+            ...baseSeat,
+            id: "seat-1",
+            name: "bob",
+            displayName: "Bob",
+            isMine: true,
+            bankroll: 950,
+            bet: 50,
+            betLocked: true,
+            hands: [
+              {
+                id: "r1-s1-h1",
+                cards: [
+                  { id: "b1", rank: "8", suit: "hearts" },
+                  { id: "b2", rank: "8", suit: "clubs" },
+                ],
+                wager: 50,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+        ],
+        actionTokens: { hit: "tok-hit-20" },
+      });
+
+      const { container, rerender } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={waitingTurnRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      // All 4 actions are legal on 8♥ 8♣ and render in pre-act mode while Alice acts
+      const hitBtn = screen.getByRole("button", { name: "Hit" }) as HTMLButtonElement;
+      const splitBtn = screen.getByRole("button", { name: "Split" }) as HTMLButtonElement;
+      expect(hitBtn.disabled).toBe(false);
+      expect(hitBtn.getAttribute("data-preact")).toBe("true");
+      expect(splitBtn.disabled).toBe(false);
+
+      // Queue Hit -> button morphs in-place to dusty rose "Undo Hit", others disable
+      fireEvent.click(hitBtn);
+      const undoHitBtn = screen.getByRole("button", {
+        name: "Undo Hit",
+      }) as HTMLButtonElement;
+      expect(undoHitBtn.disabled).toBe(false);
+      expect(undoHitBtn.className).toContain("action-btn-queued-undo");
+      expect(undoHitBtn.className).not.toContain("btn-secondary");
+      expect(undoHitBtn.getAttribute("data-queued-action")).toBe("hit");
+      expect(
+        (screen.getByRole("button", { name: "Stand" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+      expect(container.querySelector(".phase-hint")?.textContent).toContain(
+        "Queued: Hit",
+      );
+
+      // Turn switches to Bob (seat-1) -> starts 650ms grace sweep without firing immediately
+      const myTurnRoom = makeRoom({
+        ...waitingTurnRoom,
+        revision: 21,
+        activeSeatIndex: 1,
+        seats: [
+          {
+            ...waitingTurnRoom.seats[0],
+            hands: [{ ...waitingTurnRoom.seats[0].hands[0], status: "stood" }],
+          },
+          waitingTurnRoom.seats[1],
+        ],
+        actionTokens: { hit: "tok-hit-21" },
+      });
+
+      apiMocks.sendRoomCommand.mockResolvedValueOnce(myTurnRoom);
+
+      rerender(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={myTurnRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      const sweepingBtn = screen.getByRole("button", { name: "Undo Hit" });
+      expect(sweepingBtn.getAttribute("data-sweeping")).toBe("true");
+      expect(container.querySelector(".action-btn-sweep-fill")).toBeTruthy();
+      expect(container.querySelector(".phase-hint")?.textContent).toContain(
+        "Playing Hit",
+      );
+      expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(640);
+      });
+      expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+
+      act(() => {
+        vi.advanceTimersByTime(20);
+      });
+      expect(apiMocks.sendRoomCommand).toHaveBeenCalledWith(
+        "VE21AB",
+        expect.objectContaining({
+          action: "hit",
+          revision: 21,
+          actionToken: "tok-hit-21",
+        }),
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("allows canceling a queued turn action mid-sweep via Undo click or Escape and hands back manual control", () => {
+    vi.useFakeTimers();
+    try {
+      const baseSeat = makeRoom().seats[0];
+      const waitingTurnRoom = makeRoom({
+        mode: "online",
+        spectating: false,
+        mySeatId: "seat-1",
+        mySeatIndex: 1,
+        phase: "player_turn",
+        activeSeatIndex: 0,
+        revision: 30,
+        roundNumber: 2,
+        dealer: {
+          holeRevealed: false,
+          cards: [
+            { id: "d1", faceDown: true },
+            { id: "d2", rank: "10", suit: "hearts", faceDown: false },
+          ],
+        },
+        seats: [
+          {
+            ...baseSeat,
+            id: "seat-0",
+            name: "alice",
+            displayName: "Alice",
+            isMine: false,
+            bankroll: 950,
+            bet: 50,
+            betLocked: true,
+            hands: [
+              {
+                id: "r2-s0-h1",
+                cards: [
+                  { id: "a1", rank: "9", suit: "diamonds" },
+                  { id: "a2", rank: "7", suit: "clubs" },
+                ],
+                wager: 50,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+          {
+            ...baseSeat,
+            id: "seat-1",
+            name: "bob",
+            displayName: "Bob",
+            isMine: true,
+            bankroll: 950,
+            bet: 50,
+            betLocked: true,
+            hands: [
+              {
+                id: "r2-s1-h1",
+                cards: [
+                  { id: "b1", rank: "10", suit: "spades" },
+                  { id: "b2", rank: "6", suit: "clubs" },
+                ],
+                wager: 50,
+                status: "active",
+                isSplit: false,
+                isDoubled: false,
+              },
+            ],
+          },
+        ],
+      });
+
+      const { rerender } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={waitingTurnRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      // Non-pair hand: Split stays disabled even in pre-act mode
+      expect(
+        (screen.getByRole("button", { name: "Split" }) as HTMLButtonElement)
+          .disabled,
+      ).toBe(true);
+
+      // Queue Stand via keyboard shortcut "S", cancel with Escape, then re-queue Stand
+      fireEvent.keyDown(window, { key: "s" });
+      expect(screen.getByRole("button", { name: "Undo Stand" })).toBeTruthy();
+
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByRole("button", { name: "Undo Stand" })).toBeNull();
+      expect(screen.getByRole("button", { name: "Stand" })).toBeTruthy();
+
+      fireEvent.click(screen.getByRole("button", { name: "Stand" }));
+      expect(screen.getByRole("button", { name: "Undo Stand" })).toBeTruthy();
+
+      // Turn arrives -> grace sweep begins
+      const myTurnRoom = makeRoom({
+        ...waitingTurnRoom,
+        revision: 31,
+        activeSeatIndex: 1,
+        seats: [
+          {
+            ...waitingTurnRoom.seats[0],
+            hands: [{ ...waitingTurnRoom.seats[0].hands[0], status: "stood" }],
+          },
+          waitingTurnRoom.seats[1],
+        ],
+      });
+
+      rerender(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route
+                path="/room/:code"
+                element={<TablePage serverRoom={myTurnRoom} />}
+              />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      act(() => {
+        vi.advanceTimersByTime(300);
+      });
+
+      // Cancel mid-sweep -> never fires Stand and immediately unlocks live manual buttons
+      fireEvent.click(screen.getByRole("button", { name: "Undo Stand" }));
+
+      act(() => {
+        vi.advanceTimersByTime(500);
+      });
+
+      expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+      const liveHit = screen.getByRole("button", {
+        name: "Hit",
+      }) as HTMLButtonElement;
+      const liveStand = screen.getByRole("button", {
+        name: "Stand",
+      }) as HTMLButtonElement;
+      expect(liveHit.disabled).toBe(false);
+      expect(liveHit.getAttribute("data-preact")).toBeNull();
+      expect(liveStand.disabled).toBe(false);
     } finally {
       vi.useRealTimers();
     }

@@ -67,6 +67,7 @@ ACTIONS = (
     "clear_bet",
     "rebet",
     "lock_bet",
+    "unlock_bet",
     "hit",
     "stand",
     "double",
@@ -124,6 +125,7 @@ class BlackjackRuntime:
         self.connections: dict[str, tuple[str, str]] = {}  # sid -> (code, actor_key)
         self.spectators: dict[str, tuple[str, str]] = {}  # sid -> (code, actor_key)
         self.user_sockets: dict[str, set[str]] = {}  # actor_key -> {sid}
+        self.actor_profiles: dict[str, dict[str, str]] = {}  # actor_key -> {"name", "icon"}
         self.seat_departures: dict[tuple[str, str], float] = {}
         self.room_last_poll: dict[str, float] = {}  # code -> last HTTP poll / subscribe unix ts
         self.actor_utc_offsets: OrderedDict[str, int] = OrderedDict()
@@ -236,6 +238,61 @@ class BlackjackRuntime:
     def forget_actor_prefs(self, actor_key: str) -> None:
         self.actor_utc_offsets.pop(actor_key, None)
         self.actor_time_zones.pop(actor_key, None)
+        self.actor_profiles.pop(actor_key, None)
+
+    def _remember_actor_profile(self, actor: dict) -> None:
+        user = actor.get("user")
+        if user is not None:
+            self.actor_profiles[actor["key"]] = {
+                "name": user.username,
+                "icon": user.profile_icon or "user",
+            }
+
+    def _remember_seat_profile(self, seat: dict) -> None:
+        actor_key = seat.get("actorKey")
+        if isinstance(actor_key, str) and actor_key.startswith("account:"):
+            self.actor_profiles[actor_key] = {
+                "name": seat.get("displayName") or "Player",
+                "icon": seat.get("iconKey") or "user",
+            }
+
+    def spectators_view(self, data: dict, viewer_actor_key: str) -> dict:
+        if (
+            data.get("mode") != "online"
+            or data.get("status") != "playing"
+            or data.get("closed")
+            or data.get("_storage_pruned")
+        ):
+            return {"users": [], "guestCount": 0}
+
+        code = data.get("code")
+        seated_actors = {
+            s.get("actorKey")
+            for s in data.get("seats", [])
+            if not s.get("isBot") and not s.get("left")
+        }
+        seen_actors: set[str] = set()
+        users: list[dict] = []
+        guest_count = 0
+
+        for c, actor_key in self.spectators.values():
+            if c != code or actor_key in seated_actors or actor_key in seen_actors:
+                continue
+            seen_actors.add(actor_key)
+            if actor_key.startswith("account:"):
+                prof = self.actor_profiles.get(actor_key)
+                users.append(
+                    {
+                        "name": (prof or {}).get("name") or "Player",
+                        "icon": (prof or {}).get("icon") or "user",
+                        "you": actor_key == viewer_actor_key,
+                    }
+                )
+            else:
+                guest_count += 1
+
+        users.sort(key=lambda u: (not u["you"], u["name"].casefold(), u["name"]))
+        return {"users": users, "guestCount": guest_count}
 
     def _connected_actors(self, code: str) -> set[str]:
         return {actor for c, actor in self.connections.values() if c == code}
@@ -627,7 +684,7 @@ class BlackjackRuntime:
             context.append(data.get("closed", False))
         elif action == "remove_player":
             context.append([s["actorKey"] for s in data["seats"] if not s.get("left")])
-        elif action in ("add_chip", "clear_bet", "rebet", "lock_bet"):
+        elif action in ("add_chip", "clear_bet", "rebet", "lock_bet", "unlock_bet"):
             context += [visible_round, seat["bet"], seat["betLocked"], seat["bankroll"]]
         elif action in ("hit", "stand", "double", "split"):
             hand = (
@@ -680,6 +737,7 @@ class BlackjackRuntime:
             self._connected_actors(snapshot["code"]),
             tokens,
             wallet_view=wallet_view,
+            spectators=self.spectators_view(snapshot, actor_key),
         )
 
     def _peer_cue_delay(self, data: dict, timings: dict[str, float]) -> float:
@@ -926,6 +984,7 @@ class BlackjackRuntime:
         del capacity  # Online tables always have 6 open human seats
         with self.lock:
             self._assert_not_deleted(actor)
+            self._remember_actor_profile(actor)
             self._remember_actor_prefs(actor["key"], utc_offset=utc_offset)
             if request_id:
                 existing = self._find_created_room(actor["key"], request_id)
@@ -1033,6 +1092,7 @@ class BlackjackRuntime:
         publish_data: dict | None = None
         with self.lock:
             self._assert_not_deleted(actor)
+            self._remember_actor_profile(actor)
             self._remember_actor_prefs(actor["key"], utc_offset=utc_offset)
             row = self._get_row(code)
             data = copy.deepcopy(row.payload)
@@ -1120,6 +1180,7 @@ class BlackjackRuntime:
         changed = False
         user = actor.get("user")
         if user is not None:
+            self._remember_actor_profile(actor)
             if seat["displayName"] != user.username:
                 seat["displayName"] = user.username
                 seat["name"] = "".join(user.username.lower().split()) or "player"
@@ -1141,6 +1202,7 @@ class BlackjackRuntime:
         publish_data = None
         with self.lock:
             self._assert_not_deleted(actor)
+            self._remember_actor_profile(actor)
             if utc_offset is not None:
                 self._remember_actor_prefs(actor["key"], utc_offset=utc_offset)
             row = self._get_row(code)
@@ -1384,6 +1446,7 @@ class BlackjackRuntime:
                     self._connected_actors(row.code),
                     {},
                     wallet_view=wallet_view,
+                    spectators=self.spectators_view(data, actor["key"]),
                 )
             else:
                 response_view = self.view(data, actor["key"], utc_offset=utc_offset)
@@ -1512,6 +1575,8 @@ class BlackjackRuntime:
             if not remaining_humans:
                 raise Rejected("No other players are seated to watch.", code="INVALID_STATE", status=409)
 
+            self._remember_seat_profile(seat)
+            self._remember_actor_profile(actor)
             data = self._remove_seat_at(data, seat_idx)
             if data["hostActorKey"] == actor["key"]:
                 data["hostActorKey"] = remaining_humans[0]["actorKey"]
@@ -1607,6 +1672,24 @@ class BlackjackRuntime:
             if data["phase"] == "betting":
                 data["revision"] += 1
                 data["statusMessage"] = "Waiting for other players to place bets"
+            return data, None
+
+        if action == "unlock_bet":
+            if data["phase"] != "betting":
+                raise Rejected("Betting is already closed.", code="INVALID_PHASE", status=409)
+            if not seat.get("betLocked"):
+                raise Rejected("Your wager is not locked.", code="INVALID_STATE", status=409)
+            seat["betLocked"] = False
+            data["revision"] += 1
+            any_locked = any(
+                not s["isBot"] and not s.get("left") and s.get("betLocked")
+                for s in data["seats"]
+            )
+            data["statusMessage"] = (
+                "Waiting for other players to place bets"
+                if any_locked
+                else "Waiting for wagers"
+            )
             return data, None
 
         if action in ("insurance_take", "insurance_decline"):
@@ -1732,6 +1815,7 @@ class BlackjackRuntime:
                 dropped_seat_ids.add(s["id"])
                 continue
             if not s["isBot"] and s["bankroll"] < engine.MIN_BET:
+                self._remember_seat_profile(s)
                 dropped_actors.append(s["actorKey"])
                 dropped_seat_ids.add(s["id"])
                 continue
@@ -1954,6 +2038,18 @@ class BlackjackRuntime:
                 )
             if row:
                 return copy.deepcopy(row.payload)
+        if spec:
+            row = db.session.get(Room, code)
+            payload = row.payload if row else None
+            if (
+                row
+                and row.status == "playing"
+                and isinstance(payload, dict)
+                and payload.get("mode") == "online"
+                and not payload.get("closed")
+                and not payload.get("_storage_pruned")
+            ):
+                return copy.deepcopy(payload)
         return None
 
     def subscribe(self, sid: str, code: str, actor: dict) -> dict:
@@ -1961,6 +2057,7 @@ class BlackjackRuntime:
         prev_publish_data: dict | None = None
         with self.lock:
             self._assert_not_deleted(actor)
+            self._remember_actor_profile(actor)
             row = self._get_row(clean)
             data = copy.deepcopy(row.payload)
             mine = self._viewer_seat_index(data, actor["key"])
@@ -2026,7 +2123,10 @@ class BlackjackRuntime:
 
     def disconnect_actor(self, actor_key: str, reason: str) -> None:
         sids: list[tuple[str, str]] = []
+        spectated_rooms: list[dict] = []
         with self.lock:
+            self.actor_profiles.pop(actor_key, None)
+            spectated_codes: set[str] = set()
             for sid, (code, a) in list(self.connections.items()):
                 if a == actor_key:
                     self.connections.pop(sid, None)
@@ -2035,7 +2135,20 @@ class BlackjackRuntime:
                 if a == actor_key:
                     self.spectators.pop(sid, None)
                     sids.append((sid, code))
+                    spectated_codes.add(code)
             self.user_sockets.pop(actor_key, None)
+            for code in spectated_codes:
+                row = db.session.get(Room, code)
+                payload = row.payload if row else None
+                if (
+                    row
+                    and row.status == "playing"
+                    and isinstance(payload, dict)
+                    and payload.get("mode") == "online"
+                    and not payload.get("closed")
+                    and not payload.get("_storage_pruned")
+                ):
+                    spectated_rooms.append(copy.deepcopy(payload))
         for sid, code in sids:
             try:
                 self.socketio.emit(
@@ -2047,6 +2160,8 @@ class BlackjackRuntime:
                 self.socketio.server.disconnect(sid, namespace=NAMESPACE)
             except Exception:
                 pass
+        for room_data in spectated_rooms:
+            self.publish(room_data)
 
     def disconnect_spectators(self, code: str, reason: str = "room_closed") -> None:
         sids_to_drop: list[str] = []

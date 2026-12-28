@@ -40,6 +40,10 @@
   z-index: 65;
 }
 
+.table-arena > .artist-signature-link {
+  z-index: 5;
+}
+
 .table-arena[data-online="true"] {
   gap: 12px;
 }
@@ -210,6 +214,162 @@
 .table-icon-btn:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 3px;
+}
+
+.table-spectators-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  min-height: 38px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.table-spectators-btn:hover,
+.table-spectators-btn[data-active="true"] {
+  background: var(--panel);
+  border-color: color-mix(in srgb, var(--primary) 65%, var(--line));
+}
+
+.table-spectators-btn:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+.table-spectators-eye {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  color: var(--muted);
+  transition: color 0.15s ease;
+}
+
+.table-spectators-btn:hover .table-spectators-eye,
+.table-spectators-btn[data-active="true"] .table-spectators-eye {
+  color: var(--primary);
+}
+
+.table-spectators-name {
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.table-spectators-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.spectator-popover-panel {
+  width: 248px;
+  padding: 16px 18px;
+}
+
+.spectator-popover-heading {
+  align-items: center;
+}
+
+.spectator-popover-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px !important;
+  font-weight: 700;
+  letter-spacing: 0.02em !important;
+  font-variant-numeric: tabular-nums;
+}
+
+.spectator-popover-title-eye {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  color: var(--primary);
+}
+
+.spectator-popover-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.spectator-popover-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--surface) 58%, transparent);
+  font-size: 13px;
+  color: var(--text);
+}
+
+.spectator-popover-icon {
+  color: var(--primary);
+  flex-shrink: 0;
+}
+
+.spectator-popover-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.spectator-you-badge {
+  flex-shrink: 0;
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, var(--line));
+  background: color-mix(in srgb, var(--primary) 18%, var(--soft));
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: lowercase;
+  color: var(--text);
+}
+
+.spectator-popover-guest-row {
+  padding: 4px 8px 2px;
+  background: transparent;
+  color: var(--muted);
+}
+
+.spectator-popover-guest-icon {
+  color: var(--muted);
+  opacity: 0.8;
+  flex-shrink: 0;
+}
+
+.spectator-popover-guest-label {
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (min-width: 769px) and (max-width: 960px) {
+  .table-spectators-name {
+    max-width: 82px;
+  }
 }
 
 /* ==========================================================================
@@ -851,6 +1011,15 @@
     0 5px 14px rgba(0, 0, 0, 0.26),
     inset 0 0 0 3px rgba(0, 0, 0, 0.16),
     inset 0 0 0 4.25px color-mix(in srgb, var(--primary) 42%, transparent);
+}
+
+.wager-circle-locked {
+  border: 3px solid var(--primary);
+  background: color-mix(in srgb, var(--primary) 24%, var(--panel));
+  box-shadow:
+    0 5px 14px rgba(0, 0, 0, 0.24),
+    0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent),
+    inset 0 0 0 3px rgba(0, 0, 0, 0.14);
 }
 
 .wager-circle-win {
@@ -1675,6 +1844,105 @@
   letter-spacing: 0.2em;
   text-indent: 0.2em;
   white-space: nowrap;
+}
+
+/* Waiting-turn pre-act (queueable) buttons — visually quieter than live turn */
+.action-dock .action-btn-preact {
+  background: color-mix(in srgb, var(--secondary) 52%, transparent);
+  color: var(--text);
+  border: 1.5px dashed color-mix(in srgb, var(--primary) 52%, var(--line));
+  box-shadow: none;
+}
+
+.action-dock .action-btn-preact .btn-shine {
+  display: none;
+}
+
+.action-dock .action-btn-preact:is(:hover, :focus-visible):not(:disabled) {
+  background: color-mix(in srgb, var(--secondary) 84%, transparent);
+  border-style: solid;
+  border-color: var(--primary);
+}
+
+.action-dock .action-btn-preact:active:not(:disabled) {
+  box-shadow: inset 2px 2px 0 var(--secondary-shadow);
+}
+
+.action-dock .action-btn-preact-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.action-btn-queue-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+/* Queued-action in-place Undo button (Sample B: dusty rose + 0.65s grace-sweep) */
+.action-dock .action-btn-queued-undo {
+  overflow: hidden;
+  padding-inline: 10px;
+  letter-spacing: 0.14em;
+  text-indent: 0.14em;
+}
+
+.action-dock .action-btn-queued-undo .btn-label {
+  position: relative;
+  z-index: 2;
+}
+
+.action-dock .action-btn-queued-undo .btn-shine {
+  z-index: 2;
+}
+
+.action-dock .action-btn-sweeping,
+.action-dock .action-btn-queued-undo.action-btn-sweeping[aria-pressed="true"] {
+  box-shadow:
+    inset -3px -3px 0 var(--primary-shadow),
+    0 0 0 2px color-mix(in srgb, var(--primary) 65%, transparent);
+}
+
+@container (max-width: 377px) {
+  .action-dock .action-btn-queued-undo {
+    font-size: 12.5px;
+    letter-spacing: 0.1em;
+    text-indent: 0.1em;
+    padding-inline: 8px;
+  }
+}
+
+.action-btn-sweep-fill {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: rgba(255, 255, 255, 0.34);
+  transform-origin: left center;
+  transform: scaleX(0);
+  pointer-events: none;
+  animation: bj-queue-sweep var(--queue-sweep-ms, 650ms) linear forwards;
+}
+
+@keyframes bj-queue-sweep {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(:root:not([data-motion-override="true"])) .action-btn-sweep-fill {
+    animation: none;
+    transform: scaleX(1);
+    background: rgba(255, 255, 255, 0.22);
+  }
 }
 
 /* Collapse 4-across into 2x2 the exact pixel the buttons hit the outer padding
@@ -2655,6 +2923,11 @@
     height: 19px;
   }
 
+  .table-spectators-btn,
+  .spectator-popover-panel {
+    display: none;
+  }
+
   .game-menu-panel,
   .table-popover-menu,
   .table-popover-strategy {
@@ -2782,8 +3055,9 @@
   }
 
   .table-arena[data-mobile-layout="solo"] > .player-zone {
-    flex: 1;
+    flex: 0 1 auto;
     min-height: 0;
+    margin: auto 0;
     justify-content: center;
   }
 
@@ -2841,7 +3115,8 @@
 
   .hand-panel {
     gap: clamp(8px, 1.2dvh, 12px);
-    padding: 0 6px;
+    padding: clamp(10px, 1.5dvh, 14px) clamp(12px, 3.6vw, 16px)
+      clamp(8px, 1.2dvh, 12px);
   }
 
   .player-zone .card-fan,
@@ -2948,14 +3223,16 @@
 
   /* Split hands scale fluidly while staying cleanly side-by-side even at 360px */
   .hands-row-split {
-    gap: 14px;
+    gap: 10px;
   }
 
   .hands-row-split .hand-panel {
     flex: 0 1 auto;
     min-width: 0;
     gap: 8px;
-    padding: 0 2px;
+    padding: clamp(8px, 1.2dvh, 10px) clamp(8px, 2vw, 10px)
+      clamp(7px, 1dvh, 9px);
+    border-radius: 14px;
   }
 
   .hands-row-split .playing-card-lg,
@@ -3195,6 +3472,13 @@
     flex: 0 0 calc(var(--m-ov-hero-card-h) + 50px);
     height: calc(var(--m-ov-hero-card-h) + 50px);
     min-height: calc(var(--m-ov-hero-card-h) + 50px);
+  }
+
+  .table-arena[data-mobile-layout="overview"]
+    .hands-row:not(.hands-row-split)
+    .hand-panel {
+    padding: clamp(8px, 1.1dvh, 11px) clamp(10px, 3vw, 14px)
+      clamp(7px, 0.9dvh, 10px);
   }
 
   .table-arena[data-mobile-layout="overview"] .player-zone .card-fan,
@@ -4449,5 +4733,249 @@
     .action-dock.inactivity-shake
     .action-dock-grid {
     animation: none !important;
+  }
+}
+
+/* ==========================================================================
+   Laptop & Short-Desktop Viewport Height Scaling
+   Smoothly shrinks chrome, gaps, and cards so the full parlor table
+   (dealer, peers, your hand, and action dock) fits without vertical scroll
+   down to ~650px viewport heights while staying full-size on tall monitors.
+   ========================================================================== */
+@media (min-width: 769px) and (max-height: 1030px) {
+  .site-frame:has(.table-page) {
+    --bj-unit: clamp(0.635px, calc((100dvh - 175px) / 790), 1px);
+    --bj-peer-unit: clamp(0.75px, calc((100dvh - 105px) / 860), 1px);
+    margin-block: clamp(6px, calc(-10px + 2.6dvh), 20px);
+    padding-top: clamp(12px, calc(-16px + 4.4dvh), 35px);
+    padding-bottom: clamp(10px, calc(-6px + 2.6dvh), 24px);
+    min-height: 0;
+  }
+
+  .table-page {
+    margin-top: clamp(6px, calc(-4px + 1.5dvh), 14px);
+    gap: clamp(6px, calc(-4px + 1.5dvh), 14px);
+  }
+
+  .table-arena {
+    min-height: clamp(446px, calc(100dvh - 144px), 620px);
+    padding-top: clamp(12px, calc(-16px + 4.4dvh), 35px);
+    padding-bottom: clamp(6px, calc(-2px + 1.2dvh), 12px);
+    gap: clamp(4px, calc(-8px + 1.9dvh), 16px);
+  }
+
+  .table-arena[data-online="true"] {
+    gap: clamp(4px, calc(-6px + 1.6dvh), 12px);
+  }
+
+  .table-top-left {
+    top: clamp(12px, calc(-14px + 4dvh), 30px);
+    left: clamp(18px, calc(-4px + 3.4dvh), 36px);
+    gap: clamp(4px, calc(-2px + 1dvh), 8px) 12px;
+  }
+
+  .table-shoe {
+    gap: clamp(5px, calc(-2px + 1.1dvh), 10px);
+  }
+
+  .table-shoe-stack {
+    width: calc(62 * var(--bj-peer-unit));
+    height: calc(87 * var(--bj-peer-unit));
+  }
+
+  .table-shoe-label {
+    font-size: clamp(11px, calc(8px + 0.45dvh), 12.5px);
+  }
+
+  .table-quadrant-controls {
+    top: clamp(12px, calc(-14px + 4dvh), 32px);
+    right: clamp(16px, calc(-4px + 3dvh), 28px);
+    gap: clamp(8px, calc(1px + 1.1dvh), 14px);
+  }
+
+  .dealer-zone {
+    gap: clamp(5px, calc(-4px + 1.4dvh), 12px);
+  }
+
+  .dealer-seat-header .seat-pill,
+  .dealer-score-pill {
+    height: clamp(26px, calc(16px + 1.6dvh), 32px);
+    min-height: clamp(26px, calc(16px + 1.6dvh), 32px);
+  }
+
+  .table-arena .card-fan,
+  .table-arena .card-placeholder-row {
+    min-height: calc(138 * var(--bj-unit));
+  }
+
+  .table-arena .card-fan-item + .card-fan-item {
+    margin-left: calc(-26 * var(--bj-unit));
+  }
+
+  .table-arena .playing-card-lg,
+  .table-arena .bj-flip-card-lg,
+  .table-arena .card-fan-spacer {
+    width: calc(98 * var(--bj-unit));
+    height: calc(138 * var(--bj-unit));
+    border-radius: calc(11 * var(--bj-unit));
+  }
+
+  .table-arena .card-placeholder-slot {
+    width: calc(90 * var(--bj-unit));
+    height: calc(126 * var(--bj-unit));
+    border-radius: calc(11 * var(--bj-unit));
+  }
+
+  .table-arena .playing-card-lg .playing-card-corner-tl {
+    top: calc(6 * var(--bj-unit));
+    left: calc(7 * var(--bj-unit));
+  }
+
+  .table-arena .playing-card-lg .playing-card-corner-br {
+    bottom: calc(6 * var(--bj-unit));
+    right: calc(7 * var(--bj-unit));
+  }
+
+  .table-arena .playing-card-lg .playing-card-rank {
+    font-size: max(13px, calc(19 * var(--bj-unit)));
+  }
+
+  .table-arena .playing-card-lg .playing-card-corner-suit {
+    width: calc(13 * var(--bj-unit));
+    height: calc(13 * var(--bj-unit));
+  }
+
+  .table-arena .playing-card-lg .playing-card-center-suit {
+    width: calc(36 * var(--bj-unit));
+    height: calc(36 * var(--bj-unit));
+  }
+
+  .parlor-arc {
+    gap: clamp(3px, calc(-4px + 1.1dvh), 10px);
+    padding: clamp(2px, calc(-3px + 0.8dvh), 8px) 16px clamp(2px, calc(-2px + 0.6dvh), 6px);
+  }
+
+  .parlor-watermark {
+    font-size: clamp(10px, calc(7px + 0.5dvh), 12px);
+    line-height: 1.3;
+  }
+
+  .phase-hint {
+    min-height: clamp(18px, calc(10px + 1.3dvh), 24px);
+    font-size: clamp(13px, calc(10px + 0.5dvh), 15px);
+    line-height: clamp(18px, calc(10px + 1.3dvh), 24px);
+  }
+
+  .wager-stage {
+    gap: clamp(6px, calc(-4px + 1.6dvh), 14px);
+  }
+
+  .wager-circle {
+    width: calc(82 * var(--bj-peer-unit));
+    height: calc(82 * var(--bj-peer-unit));
+  }
+
+  .wager-circle-amount {
+    font-size: max(15px, calc(21 * var(--bj-peer-unit)));
+  }
+
+  .chip-tray {
+    gap: clamp(8px, calc(2px + 0.9dvh), 12px);
+    padding: clamp(6px, calc(1px + 0.8dvh), 10px) clamp(12px, calc(4px + 1.2dvh), 18px);
+  }
+
+  .parlor-chip {
+    width: calc(54 * var(--bj-peer-unit));
+    height: calc(54 * var(--bj-peer-unit));
+    font-size: max(11px, calc(13 * var(--bj-peer-unit)));
+  }
+
+  .online-seats-stage {
+    gap: clamp(6px, calc(-4px + 1.5dvh), 14px) 10px;
+    padding: 0;
+  }
+
+  .peer-seat-slot {
+    gap: clamp(3px, calc(-1px + 0.6dvh), 6px);
+    padding: 2px 2px 0;
+  }
+
+  .peer-seat-cards,
+  .peer-card-placeholders {
+    min-height: calc(74 * var(--bj-peer-unit));
+  }
+
+  .peer-seat-cards .playing-card-sm,
+  .peer-seat-cards .bj-flip-card-sm,
+  .peer-card-spacer {
+    width: calc(52 * var(--bj-peer-unit));
+    height: calc(74 * var(--bj-peer-unit));
+  }
+
+  .peer-card-placeholder {
+    width: calc(50 * var(--bj-peer-unit));
+    height: calc(72 * var(--bj-peer-unit));
+  }
+
+  .player-zone {
+    gap: clamp(3px, calc(-1px + 0.6dvh), 6px);
+  }
+
+  .player-hand-stage {
+    min-height: calc(204 * var(--bj-unit));
+  }
+
+  .player-hand-stage[data-playing="true"] {
+    padding-top: clamp(10px, calc(-8px + 2.8dvh), 26px);
+  }
+
+  .hand-panel {
+    gap: clamp(4px, calc(-2px + 0.9dvh), 9px);
+    padding: clamp(4px, calc(-4px + 1.3dvh), 12px) 16px clamp(4px, calc(-2px + 1dvh), 10px);
+  }
+
+  .hand-meta-row {
+    min-height: clamp(22px, calc(14px + 1.3dvh), 28px);
+  }
+
+  .animated-score-pill,
+  .score-pill {
+    height: clamp(22px, calc(14px + 1.3dvh), 28px);
+    min-height: clamp(22px, calc(14px + 1.3dvh), 28px);
+    padding: 2px 10px;
+  }
+
+  .seats-rail {
+    padding: clamp(1px, calc(-2px + 0.5dvh), 4px) 6px;
+  }
+
+  .player-seat-badge {
+    margin: clamp(2px, calc(-1px + 0.4dvh), 4px);
+    padding: clamp(4px, calc(0px + 0.6dvh), 7px) clamp(12px, calc(4px + 1.2dvh), 18px);
+  }
+
+  .online-seats-stage .player-seat-badge-compact {
+    margin: clamp(2px, calc(-1px + 0.5dvh), 5px) 6px;
+    padding: clamp(3px, calc(-1px + 0.6dvh), 6px) 10px;
+  }
+
+  .player-seat-name {
+    font-size: clamp(13.5px, calc(10px + 0.55dvh), 16px);
+  }
+
+  .player-seat-meta {
+    font-size: clamp(11.5px, calc(9px + 0.4dvh), 13px);
+  }
+
+  .action-dock {
+    --action-dock-gap: clamp(6px, calc(-1px + 1.1dvh), 10px);
+    border-radius: 14px;
+  }
+
+  .action-dock .action-btn {
+    height: clamp(34px, calc(18px + 2.5dvh), 42px);
+    min-height: clamp(34px, calc(18px + 2.5dvh), 42px);
+    padding: 6px 14px;
+    font-size: clamp(12.5px, calc(10px + 0.4dvh), 14px);
   }
 }

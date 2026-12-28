@@ -4,7 +4,7 @@ import { useApp } from "../context/AppContext";
 import { cardsHome } from "../lib/links";
 import { BankrollHud } from "./BankrollHud";
 import { GearOverlay } from "./GearOverlay";
-import { ArtistSignature, Icon } from "./Icon";
+import { ArtistSignatureLink, Icon } from "./Icon";
 import { Navbar } from "./Navbar";
 import { ToastNotifications } from "./ToastNotifications";
 
@@ -85,16 +85,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </a>
         )}
 
-        <a
-          className="artist-signature-link"
-          href="https://github.com/shmemcat"
-          target="_blank"
-          rel="noopener noreferrer"
-          aria-label="shmemcat on GitHub"
-          title="shmemcat on GitHub"
-        >
-          <ArtistSignature />
-        </a>
+        <ArtistSignatureLink />
       </div>
 
       <ToastNotifications />

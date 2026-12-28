@@ -319,11 +319,13 @@ def record_settled_round(room_data: dict) -> dict[int, list[dict]]:
             db.session.add(row)
             db.session.flush()
 
-            # Check if this round put a verified player at #1 on any gameplay/bankroll board
+            # Check if this round put a verified player at #1 on any table/bankroll board
             if (
                 seat.get("emailVerified", True) is not False
                 and "top_of_the_board" not in prior_unlocks
-                and _is_top_of_any_gameplay_board(user_id, now)
+                and _is_top_of_any_gameplay_board(
+                    user_id, now, categories=("bankroll", "net_profit", "biggest_hand")
+                )
             ):
                 _persist_achievement_unlock(user_id, "top_of_the_board", now)
 
@@ -862,39 +864,14 @@ def _collect_leaderboard_scores(category: str, month_start: datetime, month_key:
                 monthly[uid] = int(best)
 
     elif category == "strategy_streak":
-        # Best optimal basic strategy streak across table play AND Strategy Practice
-        all_table = (
-            db.session.query(
-                HandResult.user_id,
-                func.max(HandResult.best_strategy_streak),
-            )
-            .group_by(HandResult.user_id)
-            .all()
-        )
-        for uid, streak in all_table:
-            if uid not in deleted and streak and streak > 0:
-                all_time[uid] = max(all_time.get(uid, 0), int(streak))
-
-        month_table = (
-            db.session.query(
-                HandResult.user_id,
-                func.max(HandResult.best_strategy_streak),
-            )
-            .filter(HandResult.completed_at >= month_start)
-            .group_by(HandResult.user_id)
-            .all()
-        )
-        for uid, streak in month_table:
-            if uid not in deleted and streak and streak > 0:
-                monthly[uid] = max(monthly.get(uid, 0), int(streak))
-
+        # Best Strategy Practice streak only (excludes regular table play across Solo/Bots/Online)
         for prow in PracticeStats.query.all():
             if prow.user_id in deleted:
                 continue
             if prow.best_streak and prow.best_streak > 0:
-                all_time[prow.user_id] = max(all_time.get(prow.user_id, 0), int(prow.best_streak))
+                all_time[prow.user_id] = int(prow.best_streak)
             if prow.best_streak_month == month_key and prow.monthly_best_streak and prow.monthly_best_streak > 0:
-                monthly[prow.user_id] = max(monthly.get(prow.user_id, 0), int(prow.monthly_best_streak))
+                monthly[prow.user_id] = int(prow.monthly_best_streak)
 
     elif category == "achievements":
         candidate_ids = (

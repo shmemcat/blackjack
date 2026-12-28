@@ -11,11 +11,14 @@ import type {
   PastBetEntry,
   PlayerHand,
   PlayingCardData,
+  SpectatorSummary,
+  SpectatorUser,
   StrategyStats,
   TableEvent,
   TableMode,
   TablePhase,
 } from "../game/types";
+export type { SpectatorSummary, SpectatorUser };
 import type { PracticePersistedStats } from "../game/practice";
 import type { AchievementItem } from "./mockData";
 
@@ -133,6 +136,7 @@ export interface ServerRoomView {
   mySeatIndex: number | null;
   mySeatId: string | null;
   spectating: boolean;
+  spectators?: SpectatorSummary;
   closed: boolean;
   closedReason?: string | null;
   revision: number;
