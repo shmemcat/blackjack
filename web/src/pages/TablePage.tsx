@@ -795,6 +795,7 @@ function LiveTableBoard({
     mySeat,
     peerSeats,
     activeSeat,
+    isFocusSeatTurn,
     isMyTurn,
     canHit,
     canStand,
@@ -1312,6 +1313,9 @@ function LiveTableBoard({
     ((state.phase === "betting" && !mySeat.betLocked) ||
       needsInsuranceDecision ||
       isMyTurn);
+  const isFocusSeatBadgeActive = isSpectating
+    ? isFocusSeatTurn
+    : isPlayerSeatActive;
 
   const showBetOnSeatBadge =
     (state.phase !== "betting" || mySeat.betLocked) && activeWager > 0;
@@ -1570,7 +1574,6 @@ function LiveTableBoard({
         : "";
 
   const isBetLockedVisual =
-    !isSpectating &&
     state.phase === "betting" &&
     mySeat.betLocked &&
     activeWager > 0;
@@ -1748,13 +1751,13 @@ function LiveTableBoard({
                 const ev = evaluateHand(landedHandCards, hand.isSplit);
                 const isSplitHand = mySeat.hands.length > 1;
                 const isActiveHand =
-                  isMyTurn &&
+                  isFocusSeatTurn &&
                   handIndex === mySeat.activeHandIndex &&
                   hand.status === "active";
                 const isActiveSplitHand = isSplitHand && isActiveHand;
                 const isInactiveSplitHand =
                   isSplitHand &&
-                  isMyTurn &&
+                  isFocusSeatTurn &&
                   handIndex !== mySeat.activeHandIndex;
                 const isWinner =
                   showSettledUI &&
@@ -1858,7 +1861,7 @@ function LiveTableBoard({
           bankroll={displayBankroll}
           wager={activeWager}
           showBet={showBetOnSeatBadge}
-          active={isPlayerSeatActive}
+          active={isFocusSeatBadgeActive}
         />
       </div>
 

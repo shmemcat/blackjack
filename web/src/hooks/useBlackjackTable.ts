@@ -274,7 +274,7 @@ export function useBlackjackTable({
   );
   const [roomReady, setRoomReady] = useState<boolean>(Boolean(serverRoom));
   const [mySeatId, setMySeatId] = useState<string>(
-    serverRoom?.mySeatId ?? "self",
+    serverRoom?.mySeatId ?? serverRoom?.seats[0]?.id ?? "self",
   );
   const [loading, setLoading] = useState<boolean>(!serverRoom);
   const [loadError, setLoadError] = useState<string>("");
@@ -765,9 +765,13 @@ export function useBlackjackTable({
     if (!evt || evt.id === seenEventIdRef.current) return;
     seenEventIdRef.current = evt.id;
 
+    const focusSeatId =
+      (state.seats.find((s) => s.id === mySeatId) ?? state.seats[0])?.id ??
+      mySeatId;
+
     const nextCue = getPeerActionCueFromEvent(
       evt,
-      mySeatId,
+      focusSeatId,
       state.seats.length > 1 ? "online" : state.mode,
     );
     if (nextCue) {
@@ -787,9 +791,6 @@ export function useBlackjackTable({
       setPeerActionCue(null);
     }
 
-    const focusSeatId =
-      (state.seats.find((s) => s.id === mySeatId) ?? state.seats[0])?.id ??
-      mySeatId;
     const nextSelfCue = getSelfActionCueFromEvent(evt, focusSeatId);
     if (nextSelfCue) {
       if (selfActionTimerRef.current !== null) {
@@ -945,13 +946,16 @@ export function useBlackjackTable({
     }
   }, [state.phase, selfActionCue]);
 
+  const focusSeatId =
+    (state.seats.find((s) => s.id === mySeatId) ?? state.seats[0])?.id ??
+    mySeatId;
   const unseenLastEvent =
     state.lastEvent && state.lastEvent.id !== seenEventIdRef.current
       ? state.lastEvent
       : null;
   const pendingPeerActionCue = getPeerActionCueFromEvent(
     unseenLastEvent,
-    mySeatId,
+    focusSeatId,
     state.seats.length > 1 ? "online" : state.mode,
   );
   const activePeerActionCue =
@@ -960,9 +964,6 @@ export function useBlackjackTable({
       ? (pendingPeerActionCue ?? peerActionCue)
       : null;
 
-  const focusSeatId =
-    (state.seats.find((s) => s.id === mySeatId) ?? state.seats[0])?.id ??
-    mySeatId;
   const pendingSelfActionCue = getSelfActionCueFromEvent(
     unseenLastEvent,
     focusSeatId,
@@ -974,6 +975,10 @@ export function useBlackjackTable({
 
   const activeSeat = state.seats[state.activeSeatIndex] ?? null;
   const isSpectating = Boolean(state.spectating);
+  const isFocusSeatTurn =
+    state.phase === "player_turn" &&
+    activeSeat?.id === focusSeatId &&
+    !activePeerActionCue;
   const isMyTurn =
     !isSpectating &&
     state.phase === "player_turn" &&
@@ -1292,6 +1297,7 @@ export function useBlackjackTable({
     peerSeats,
     activeSeat,
     activeHand,
+    isFocusSeatTurn,
     isMyTurn,
     canHit,
     canStand,

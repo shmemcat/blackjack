@@ -4776,4 +4776,430 @@ describe("TablePage", () => {
       container.querySelector('.online-seats-stage[data-peer-count="5"] .peer-seat-slot[data-peer-slot="4"]'),
     ).toBeTruthy();
   });
+
+  it("matches desktop [data-peer-count] specificity on tablet so 2-to-5-seat grids stay balanced", () => {
+    const css = readFileSync(
+      resolve(__dirname, "../styles/table.css"),
+      "utf8",
+    );
+    const tabletMatch = css.match(
+      /@media \(min-width: 769px\) and \(max-width: 960px\)\s*\{([\s\S]*?)\n\}\s*\n\s*@media \(max-width: 768px\)/,
+    );
+    expect(tabletMatch).toBeTruthy();
+    const tabletBlock = tabletMatch![1];
+
+    // Specificity-matched column tracks for 1..5 peers inside tablet media query
+    expect(tabletBlock).toMatch(
+      /\.online-seats-stage\[data-peer-count="1"\]\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    );
+    expect(tabletBlock).toMatch(
+      /\.online-seats-stage\[data-peer-count="2"\]\s*\{\s*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\);/,
+    );
+    expect(tabletBlock).toMatch(
+      /\.online-seats-stage\[data-peer-count="3"\]\s*\{\s*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\);/,
+    );
+    expect(tabletBlock).toMatch(
+      /\.online-seats-stage\[data-peer-count="4"\],\s*\.online-seats-stage\[data-peer-count="5"\]\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\)\s+minmax\(0,\s*1\.38fr\)\s+minmax\(0,\s*1fr\);/,
+    );
+
+    // 1-3 peer tables span .player-zone across full bottom row; only 4 & 5 peer tables
+    // place .player-zone into col 2 row 2 and explicitly position peer slots in 2x3 ring
+    expect(tabletBlock).toMatch(
+      /\.online-seats-stage\s*>\s*\.player-zone\s*\{\s*grid-column:\s*1\s*\/\s*-1;/,
+    );
+    expect(tabletBlock).not.toMatch(
+      /\.online-seats-stage\s*>\s*\.peer-seat-slot\[data-peer-slot=/,
+    );
+    expect(tabletBlock).toMatch(
+      /\.online-seats-stage\[data-peer-count="4"\]\s*>\s*\.peer-seat-slot\[data-peer-slot="2"\]\s*\{\s*grid-column:\s*3;\s*grid-row:\s*1;\s*\}/,
+    );
+    expect(tabletBlock).toMatch(
+      /\.online-seats-stage\[data-peer-count="4"\]\s*>\s*\.peer-seat-slot\[data-peer-slot="3"\]\s*\{\s*grid-column:\s*3;\s*grid-row:\s*2;\s*\}/,
+    );
+    expect(tabletBlock).toMatch(
+      /\.online-seats-stage\[data-peer-count="4"\]\s*>\s*\.player-zone,\s*\.online-seats-stage\[data-peer-count="5"\]\s*>\s*\.player-zone\s*\{\s*grid-column:\s*2;\s*grid-row:\s*2;\s*\}/,
+    );
+
+    const baseSeat = makeRoom().seats[0];
+    for (const peerCount of [1, 2, 3, 4]) {
+      const seats = Array.from({ length: peerCount + 1 }, (_, idx) => ({
+        ...baseSeat,
+        id: `seat-${idx}`,
+        name: `player${idx}`,
+        displayName: idx === 0 ? "You" : `Bot ${idx}`,
+        isMine: idx === 0,
+        isBot: idx > 0,
+      }));
+      const room = makeRoom({
+        mode: "online",
+        capacity: 6,
+        spectating: false,
+        mySeatId: "seat-0",
+        mySeatIndex: 0,
+        seats,
+      });
+      const { container, unmount } = render(
+        <ThemeProvider>
+          <MemoryRouter initialEntries={["/room/VE21AB"]}>
+            <Routes>
+              <Route path="/room/:code" element={<TablePage serverRoom={room} />} />
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>,
+      );
+
+      expect(
+        container.querySelector(`.online-seats-stage[data-peer-count="${peerCount}"]`),
+      ).toBeTruthy();
+      expect(
+        container.querySelectorAll(".online-seats-stage > .peer-seat-slot"),
+      ).toHaveLength(peerCount);
+      unmount();
+    }
+  });
+
+  it("compacts upper-right table controls on tablet so spectators never overlap the dealer header", () => {
+    const css = readFileSync(
+      resolve(__dirname, "../styles/table.css"),
+      "utf8",
+    );
+    const tabletMatch = css.match(
+      /@media \(min-width: 769px\) and \(max-width: 960px\)\s*\{([\s\S]*?)\n\}\s*\n\s*@media \(max-width: 768px\)/,
+    );
+    expect(tabletMatch).toBeTruthy();
+    const tabletBlock = tabletMatch![1];
+
+    // Higher specificity (.table-arena .table-quadrant-controls) preserves tight right/gap
+    // even when @media (min-width: 769px) and (max-height: 1030px) also matches
+    expect(tabletBlock).toMatch(
+      /\.table-arena\s+\.table-quadrant-controls\s*\{\s*right:\s*14px;\s*gap:\s*6px;\s*\}/,
+    );
+    expect(tabletBlock).toMatch(
+      /\.table-quadrant-controls\s+\.past-bets-pill-full\s*\{\s*display:\s*none;\s*\}/,
+    );
+    expect(tabletBlock).toMatch(
+      /\.table-quadrant-controls\s+\.past-bets-pill-short\s*\{\s*display:\s*block;/,
+    );
+    expect(tabletBlock).toMatch(
+      /\.table-quadrant-controls\s+\.table-icon-btn\s*\{\s*width:\s*32px;\s*height:\s*32px;/,
+    );
+    expect(tabletBlock).toMatch(
+      /\.table-quadrant-controls\s+\.table-spectators-btn\s*\{\s*height:\s*32px;/,
+    );
+
+    const baseSeat = makeRoom().seats[0];
+    const spectatorTable = makeRoom({
+      mode: "online",
+      spectating: true,
+      phase: "player_turn",
+      dealer: {
+        holeRevealed: false,
+        cards: [
+          { id: "d1", faceDown: true },
+          { id: "d2", rank: "10", suit: "spades", faceDown: false },
+        ],
+      },
+      seats: [
+        {
+          ...baseSeat,
+          hands: [
+            {
+              id: "h-spec",
+              cards: [
+                { id: "p1", rank: "9", suit: "hearts" },
+                { id: "p2", rank: "8", suit: "clubs" },
+              ],
+              wager: 50,
+              status: "active",
+              isSplit: false,
+              isDoubled: false,
+            },
+          ],
+        },
+      ],
+      spectators: {
+        users: [{ name: "Watcher", icon: "eye", you: true }],
+        guestCount: 2,
+      },
+    });
+
+    const { container } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={spectatorTable} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(
+      container.querySelector(".table-arena .table-quadrant-controls .past-bets-pill-short")?.textContent,
+    ).toBe("Bets");
+    expect(
+      container.querySelector(".table-quadrant-controls .table-spectators-btn"),
+    ).toBeTruthy();
+    expect(
+      container.querySelector(".dealer-seat-header .dealer-score-pill")?.textContent,
+    ).toBe("Showing 10");
+  });
+
+  it("shows Seat 0 locked-bet, active-turn ring, and split-hand highlights to spectators while keeping controls disabled", () => {
+    const baseSeat = makeRoom().seats[0];
+    const peerSeat = {
+      ...baseSeat,
+      id: "seat-1",
+      name: "claire",
+      displayName: "Claire",
+      bet: 50,
+      betLocked: true,
+      hands: [
+        {
+          id: "s1-h0",
+          cards: [
+            { id: "c1", rank: "10" as const, suit: "clubs" as const },
+            { id: "c2", rank: "7" as const, suit: "hearts" as const },
+          ],
+          wager: 50,
+          status: "active" as const,
+          isSplit: false,
+          isDoubled: false,
+        },
+      ],
+    };
+
+    // 1. Betting phase: unlocked -> locked bet visual on Seat 0
+    const bettingUnlocked = makeRoom({
+      mode: "online",
+      spectating: true,
+      mySeatId: null,
+      mySeatIndex: null,
+      phase: "betting",
+      revision: 10,
+      seats: [
+        { ...baseSeat, id: "seat-0", displayName: "Host", bet: 50, betLocked: false },
+        { ...peerSeat, hands: [] },
+      ],
+    });
+
+    const { container, rerender } = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={bettingUnlocked} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    const seat0Badge = () =>
+      container.querySelector(".player-zone .player-seat-badge");
+    const wagerCircle = () =>
+      container.querySelector(".player-zone .wager-circle");
+
+    expect(wagerCircle()?.classList.contains("wager-circle-filled")).toBe(true);
+    expect(wagerCircle()?.classList.contains("wager-circle-locked")).toBe(false);
+    expect(seat0Badge()?.getAttribute("data-active")).toBe("false");
+    expect(screen.queryByRole("group", { name: "Parlor chip denominations" })).toBeNull();
+
+    const bettingLocked = makeRoom({
+      ...bettingUnlocked,
+      revision: 11,
+      seats: [
+        { ...baseSeat, id: "seat-0", displayName: "Host", bet: 50, betLocked: true },
+        { ...peerSeat, hands: [] },
+      ],
+    });
+
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={bettingLocked} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(wagerCircle()?.classList.contains("wager-circle-locked")).toBe(true);
+    expect(seat0Badge()?.getAttribute("data-active")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Deal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Bet" })).toBeNull();
+
+    // 2. Player turn: Seat 0 acting on split hand 0
+    const seat0SplitHand0Turn = makeRoom({
+      mode: "online",
+      spectating: true,
+      mySeatId: null,
+      mySeatIndex: null,
+      phase: "player_turn",
+      activeSeatIndex: 0,
+      revision: 12,
+      dealer: {
+        holeRevealed: false,
+        cards: [
+          { id: "d1", faceDown: true },
+          { id: "d2", rank: "6", suit: "spades", faceDown: false },
+        ],
+      },
+      seats: [
+        {
+          ...baseSeat,
+          id: "seat-0",
+          displayName: "Host",
+          bet: 50,
+          betLocked: true,
+          activeHandIndex: 0,
+          hands: [
+            {
+              id: "s0-h0",
+              cards: [
+                { id: "a1", rank: "8", suit: "spades" },
+                { id: "a2", rank: "3", suit: "diamonds" },
+              ],
+              wager: 50,
+              status: "active",
+              isSplit: true,
+              isDoubled: false,
+            },
+            {
+              id: "s0-h1",
+              cards: [
+                { id: "a3", rank: "8", suit: "hearts" },
+                { id: "a4", rank: "5", suit: "clubs" },
+              ],
+              wager: 50,
+              status: "active",
+              isSplit: true,
+              isDoubled: false,
+            },
+          ],
+        },
+        peerSeat,
+      ],
+      actionTokens: { hit: "tok-h", stand: "tok-s", double: "tok-d", split: "tok-p" },
+    });
+
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={seat0SplitHand0Turn} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(seat0Badge()?.getAttribute("data-active")).toBe("true");
+    expect(seat0Badge()?.getAttribute("aria-current")).toBe("step");
+    let handPanels = container.querySelectorAll(".player-zone .hand-panel");
+    expect(handPanels).toHaveLength(2);
+    expect(handPanels[0].classList.contains("hand-panel-active")).toBe(true);
+    expect(handPanels[0].getAttribute("data-active")).toBe("true");
+    expect(handPanels[0].querySelector(".score-pill-active")).toBeTruthy();
+    expect(handPanels[1].classList.contains("hand-panel-inactive")).toBe(true);
+    expect(handPanels[1].getAttribute("data-active")).toBe("false");
+
+    // Interactive player buttons and keyboard shortcuts remain strictly disabled
+    expect(screen.queryByRole("button", { name: "Hit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stand" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Double" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Split" })).toBeNull();
+    fireEvent.keyDown(window, { key: "h" });
+    fireEvent.keyDown(window, { key: "s" });
+    fireEvent.keyDown(window, { key: "d" });
+    fireEvent.keyDown(window, { key: "p" });
+    expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+
+    // 3. Seat 0 advances to split hand 1
+    const seat0SplitHand1Turn = makeRoom({
+      ...seat0SplitHand0Turn,
+      revision: 13,
+      seats: [
+        {
+          ...seat0SplitHand0Turn.seats[0],
+          activeHandIndex: 1,
+          hands: [
+            { ...seat0SplitHand0Turn.seats[0].hands[0], status: "stood" },
+            seat0SplitHand0Turn.seats[0].hands[1],
+          ],
+        },
+        peerSeat,
+      ],
+    });
+
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={seat0SplitHand1Turn} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(seat0Badge()?.getAttribute("data-active")).toBe("true");
+    handPanels = container.querySelectorAll(".player-zone .hand-panel");
+    expect(handPanels[0].classList.contains("hand-panel-inactive")).toBe(true);
+    expect(handPanels[1].classList.contains("hand-panel-active")).toBe(true);
+    expect(handPanels[1].querySelector(".score-pill-active")).toBeTruthy();
+
+    // 4. Turn moves to Seat 1: Seat 0 deactivates, Seat 1 activates
+    const seat1Turn = makeRoom({
+      ...seat0SplitHand1Turn,
+      revision: 14,
+      activeSeatIndex: 1,
+      seats: [
+        {
+          ...seat0SplitHand1Turn.seats[0],
+          hands: [
+            { ...seat0SplitHand1Turn.seats[0].hands[0], status: "stood" },
+            { ...seat0SplitHand1Turn.seats[0].hands[1], status: "stood" },
+          ],
+        },
+        peerSeat,
+      ],
+    });
+
+    rerender(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={seat1Turn} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    expect(seat0Badge()?.getAttribute("data-active")).toBe("false");
+    handPanels = container.querySelectorAll(".player-zone .hand-panel");
+    expect(handPanels[0].classList.contains("hand-panel-active")).toBe(false);
+    expect(handPanels[0].classList.contains("hand-panel-inactive")).toBe(false);
+    expect(handPanels[1].classList.contains("hand-panel-active")).toBe(false);
+    expect(handPanels[1].classList.contains("hand-panel-inactive")).toBe(false);
+    expect(
+      container
+        .querySelector('.peer-seat-slot[data-peer-slot="0"] .player-seat-badge')
+        ?.getAttribute("data-active"),
+    ).toBe("true");
+  });
 });
