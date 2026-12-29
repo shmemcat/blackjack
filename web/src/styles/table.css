@@ -3613,6 +3613,73 @@
     height: calc(var(--m-ov-hero-card-w) * 0.35);
   }
 
+  @media (max-height: 710px) {
+    .table-page {
+      --m-shoe-w: clamp(28px, calc(-6px + 6dvh), 36px);
+      --m-shoe-gap: clamp(4px, calc(-2px + 1.1dvh), 8px);
+      --m-header-h: clamp(58px, calc(-24px + 14.5dvh), 86px);
+
+      --m-dealer-card-w: min(20vw, clamp(38px, calc(-22px + 10.5dvh), 50px));
+      --m-dealer-pad-top: clamp(4px, calc(-14px + 3.2dvh), 10px);
+      --m-dealer-pill-h: clamp(20px, calc(8px + 2.1dvh), 24px);
+      --m-dealer-gap: clamp(4px, calc(-8px + 2.1dvh), 8px);
+
+      --m-status-h: clamp(16px, calc(-32px + 8.5dvh), 34px);
+      --m-badge-h: clamp(30px, calc(8px + 4dvh), 38px);
+      --m-seat-gap: clamp(4px, calc(-10px + 2.6dvh), 10px);
+
+      --m-player-card-w: min(23vw, clamp(50px, calc(-20px + 12.2dvh), 64px));
+      --m-wager-size: clamp(46px, calc(-18px + 11.2dvh), 60px);
+      --m-wager-gap: clamp(6px, calc(-8px + 2.5dvh), 10px);
+      --m-chip-size: min(12.5vw, clamp(34px, calc(-2px + 6.2dvh), 40px));
+
+      --m-dock-gap: clamp(4px, calc(-2px + 1.1dvh), 6px);
+      --m-dock-btn-h: clamp(32px, calc(14px + 3.2dvh), 37px);
+      --m-dock-h: calc(var(--m-dock-inner-h) + 10px);
+
+      --m-ov-peer-card-w: min(13vw, clamp(30px, calc(-8px + 6.8dvh), 40px));
+      --m-ov-hero-card-w: min(18.5vw, clamp(38px, calc(-18px + 10dvh), 52px));
+    }
+
+    .table-arena[data-mobile-layout="overview"] .online-seats-stage {
+      gap: clamp(3px, 0.7dvh, 8px) 8px;
+      padding: clamp(2px, 0.5dvh, 6px) 0;
+    }
+
+    .table-arena[data-mobile-layout="overview"] .peer-seat-slot {
+      gap: clamp(3px, 0.6dvh, 8px);
+    }
+
+    .table-arena[data-mobile-layout="overview"]
+      .peer-seat-slot
+      > .player-seat-badge {
+      height: clamp(28px, calc(6px + 4dvh), 36px);
+      margin: 1px 0;
+    }
+
+    .table-arena[data-mobile-layout="overview"] .peer-seat-stage-content {
+      gap: 3px;
+      min-height: calc(var(--m-ov-peer-card-h) + 20px);
+    }
+
+    .table-arena[data-mobile-layout="overview"] .online-seats-stage > .player-zone {
+      gap: clamp(4px, 0.8dvh, 12px);
+    }
+
+    .table-arena[data-mobile-layout="overview"] .player-hand-stage {
+      flex: 0 0 calc(var(--m-ov-hero-card-h) + clamp(28px, 5.4dvh, 46px));
+      height: calc(var(--m-ov-hero-card-h) + clamp(28px, 5.4dvh, 46px));
+      min-height: 0;
+    }
+
+    .table-arena[data-mobile-layout="overview"]
+      .hands-row:not(.hands-row-split)
+      .hand-panel {
+      padding: clamp(2px, 0.5dvh, 8px) 10px;
+      gap: clamp(3px, 0.6dvh, 8px);
+    }
+  }
+
   /* 4–6 Player Golf Carousel (Matches Golf [data-mobile-layout="cycle"]) */
   .table-arena[data-mobile-layout="cycle"] .mobile-carousel-wrap {
     position: relative;
@@ -4709,6 +4776,20 @@
   letter-spacing: 0.1em;
   cursor: pointer;
   transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.table-room-code-pill > span:not(.table-room-seat-count) {
+  display: block;
+  line-height: 1.2;
+  transform: translateY(0.12em);
+}
+
+@supports (text-box-trim: trim-both) {
+  .table-room-code-pill > span:not(.table-room-seat-count) {
+    text-box-trim: trim-both;
+    text-box-edge: cap alphabetic;
+    transform: translateY(1px);
+  }
 }
 
 .table-room-code-pill:is(:hover, :focus-visible) {

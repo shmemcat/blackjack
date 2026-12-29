@@ -626,8 +626,35 @@
     min-height: 44px;
   }
 
+  @media (max-height: 710px) {
+    .site-frame.table-frame,
+    .site-frame:has(.table-page) {
+      padding: clamp(8px, 1.6dvh, 20px) 16px max(10px, env(safe-area-inset-bottom));
+    }
+
+    .site-frame:has(.table-page) .site-nav {
+      flex: 0 0 clamp(32px, 5.6dvh, 44px);
+      min-height: clamp(32px, 5.6dvh, 44px);
+    }
+  }
+
   .site-frame.site-home {
-    padding-bottom: 120px;
+    padding-bottom: clamp(24px, 6dvh, 80px);
+  }
+
+  .site-frame.site-home .cards-hub-link {
+    position: fixed;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+    left: calc(16px + env(safe-area-inset-left, 0px));
+  }
+
+  @media (max-height: 720px) {
+    .site-frame.site-home {
+      height: 100dvh;
+      min-height: 0;
+      overflow: clip;
+      padding-bottom: max(16px, env(safe-area-inset-bottom, 0px));
+    }
   }
 
   .site-nav {
