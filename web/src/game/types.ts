@@ -166,6 +166,7 @@ export interface TableState {
   roundNumber: number;
   spectating?: boolean;
   spectators?: SpectatorSummary;
+  closed?: boolean;
   hostCardBack?: string;
   actionTokens?: Record<string, string>;
   dealer: DealerState;

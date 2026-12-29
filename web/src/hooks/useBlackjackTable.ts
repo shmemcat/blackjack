@@ -183,6 +183,7 @@ function serverViewToTableState(view: ServerRoomView): TableState {
     roundNumber: view.roundNumber,
     spectating: view.spectating,
     spectators: view.spectators,
+    closed: view.closed,
     hostCardBack: view.hostCardBack,
     actionTokens: view.actionTokens,
     dealer: {
@@ -317,6 +318,9 @@ export function useBlackjackTable({
   stateRef.current = state;
   const activeCodeRef = useRef(activeCode);
   activeCodeRef.current = activeCode;
+  const mySeatIdRef = useRef(mySeatId);
+  mySeatIdRef.current = mySeatId;
+  const isMountedRef = useRef(true);
   const hasExplicitlyLeftRef = useRef(false);
   const loadedRoomRef = useRef(Boolean(serverRoom));
   const terminateRoomConnectionRef = useRef<(() => void) | null>(null);
@@ -339,8 +343,10 @@ export function useBlackjackTable({
       setActiveCode(view.code);
       setRoomReady(true);
       if (view.mySeatId) {
+        mySeatIdRef.current = view.mySeatId;
         setMySeatId(view.mySeatId);
       } else if (view.seats[0]) {
+        mySeatIdRef.current = view.seats[0].id;
         setMySeatId(view.seats[0].id);
       }
       if (view.wallet) {
@@ -365,8 +371,10 @@ export function useBlackjackTable({
 
   // Clean up timers on unmount
   useEffect(() => {
+    isMountedRef.current = true;
     const player = turnSoundPlayerRef.current;
     return () => {
+      isMountedRef.current = false;
       player.stop();
       if (holeFlipTimerRef.current !== null) {
         window.clearTimeout(holeFlipTimerRef.current);
@@ -1271,15 +1279,36 @@ export function useBlackjackTable({
     [sendCommand],
   );
 
-  const claimDailyAtTable = useCallback(async (): Promise<boolean> => {
-    const code = activeCodeRef.current ?? undefined;
-    const res = await claimDaily(code);
-    if (!res) return false;
-    if (res.room) {
-      applyServerView(res.room);
-    }
-    return true;
-  }, [claimDaily, applyServerView]);
+  const claimDailyAtTable = useCallback(
+    async (advanceSettled = false): Promise<boolean> => {
+      const code = activeCodeRef.current ?? undefined;
+      const res = await claimDaily(code);
+      if (!res) return false;
+      if (res.room) {
+        applyServerView(res.room);
+      }
+      const liveState = stateRef.current;
+      const liveSeat = liveState.seats.find(
+        (s) => s.id === mySeatIdRef.current,
+      );
+      if (
+        advanceSettled &&
+        isMountedRef.current &&
+        loadedRoomRef.current &&
+        !hasExplicitlyLeftRef.current &&
+        (!code || Boolean(res.room)) &&
+        !liveState.closed &&
+        !liveState.spectating &&
+        liveState.phase === "settled" &&
+        !liveSeat?.left &&
+        !liveSeat?.betLocked
+      ) {
+        await nextRound(false);
+      }
+      return true;
+    },
+    [claimDaily, applyServerView, nextRound],
+  );
 
   const retry = useCallback(() => {
     setRoomReady(false);

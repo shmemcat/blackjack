@@ -934,6 +934,252 @@ describe("TablePage", () => {
     );
   });
 
+  it("does not send next_round when claiming Daily $1,000 after being moved to spectator or leaving settled phase", async () => {
+    const baseSeat = makeRoom().seats[0];
+    const fundedWallet = {
+      balance: 1000,
+      balanceCents: 100000,
+      isGuest: false,
+      dailyAvailable: false,
+      dailyAmount: 1000,
+      lastDailyClaimDate: "2026-12-28",
+    };
+
+    const resetUserAndWallet = () => {
+      appState.user = {
+        id: "2",
+        name: "Bob",
+        email: "bob@example.com",
+        emailVerified: true,
+        profileIcon: "crown",
+        memberSince: "",
+      };
+      appState.wallet = {
+        balance: 0,
+        balanceCents: 0,
+        isGuest: false,
+        dailyAvailable: true,
+        dailyAmount: 1000,
+        lastDailyClaimDate: null,
+      };
+    };
+
+    const playerASeat = {
+      ...baseSeat,
+      id: "seat-0",
+      name: "alice",
+      displayName: "Alice",
+      isMine: false,
+      bankroll: 1000,
+      bet: 50,
+      lastBet: 50,
+    };
+    const brokePlayerBSeat = {
+      ...baseSeat,
+      id: "seat-1",
+      name: "bob",
+      displayName: "Bob",
+      isMine: true,
+      bankroll: 0,
+      bet: 500,
+      lastBet: 500,
+      hands: [
+        {
+          id: "h1",
+          cards: [
+            { id: "p1", rank: "10" as const, suit: "spades" as const },
+            { id: "p2", rank: "8" as const, suit: "diamonds" as const },
+          ],
+          wager: 500,
+          status: "stood" as const,
+          isSplit: false,
+          isDoubled: false,
+          outcome: "loss" as const,
+          net: -500,
+          payout: 0,
+        },
+      ],
+    };
+
+    const brokeOnlineSettled = makeRoom({
+      mode: "online",
+      spectating: false,
+      mySeatIndex: 1,
+      mySeatId: "seat-1",
+      phase: "settled",
+      revision: 10,
+      openSeats: 1,
+      actionTokens: { next_round: "tok-next-10" },
+      dealer: {
+        holeRevealed: true,
+        cards: [
+          { id: "d1", rank: "10", suit: "clubs" },
+          { id: "d2", rank: "K", suit: "hearts" },
+        ],
+      },
+      seats: [playerASeat, brokePlayerBSeat],
+    });
+
+    // Case 1: Player B was pruned to spectator and Round 2 started dealing while /wallet/daily was in flight
+    resetUserAndWallet();
+    const sock1 = makeFakeSocket();
+    apiMocks.connectBlackjackSocket.mockReturnValue(sock1);
+    const prunedSpectatorRoom = makeRoom({
+      ...brokeOnlineSettled,
+      revision: 11,
+      spectating: true,
+      mySeatIndex: null,
+      mySeatId: null,
+      phase: "dealing",
+      openSeats: 1,
+      wallet: fundedWallet,
+      actionTokens: { take_seat: "tok-take-11" },
+      dealer: { cards: [], holeRevealed: false },
+      seats: [{ ...playerASeat, betLocked: true, hands: [] }],
+    });
+    appState.claimDaily.mockResolvedValueOnce({
+      wallet: fundedWallet,
+      room: prunedSpectatorRoom,
+    });
+
+    const firstRender = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={brokeOnlineSettled} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Daily $1,000" }));
+    await waitFor(() => {
+      expect(appState.claimDaily).toHaveBeenCalledWith("VE21AB");
+      expect(screen.getByText("Watching")).toBeTruthy();
+    });
+    expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "TABLE UNAVAILABLE" })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(sock1.disconnect).not.toHaveBeenCalled();
+    firstRender.unmount();
+
+    // Case 2: Room transitioned out of settled to betting while /wallet/daily was in flight
+    resetUserAndWallet();
+    appState.claimDaily.mockReset();
+    apiMocks.sendRoomCommand.mockReset();
+    const sock2 = makeFakeSocket();
+    apiMocks.connectBlackjackSocket.mockReturnValue(sock2);
+    const bettingAfterClaimRoom = makeRoom({
+      ...brokeOnlineSettled,
+      revision: 11,
+      spectating: false,
+      mySeatIndex: 1,
+      mySeatId: "seat-1",
+      phase: "betting",
+      wallet: fundedWallet,
+      actionTokens: { lock_bet: "tok-lock-11" },
+      dealer: { cards: [], holeRevealed: false },
+      seats: [
+        playerASeat,
+        { ...brokePlayerBSeat, bankroll: 1000, bet: 50, lastBet: 50, hands: [] },
+      ],
+    });
+    appState.claimDaily.mockResolvedValueOnce({
+      wallet: fundedWallet,
+      room: bettingAfterClaimRoom,
+    });
+
+    const secondRender = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={brokeOnlineSettled} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Daily $1,000" }));
+    await waitFor(() => {
+      expect(appState.claimDaily).toHaveBeenCalledWith("VE21AB");
+      expect(screen.getByRole("button", { name: "Bet" })).toBeTruthy();
+    });
+    expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+    expect(appState.pushToast).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "TABLE UNAVAILABLE" })).toBeNull();
+    secondRender.unmount();
+
+    // Case 3: Newer socket blackjack:state moves player to spectator before /wallet/daily resolves with an older settled snapshot
+    resetUserAndWallet();
+    appState.claimDaily.mockReset();
+    apiMocks.sendRoomCommand.mockReset();
+    const sock3 = makeFakeSocket();
+    apiMocks.connectBlackjackSocket.mockReturnValue(sock3);
+    let resolveClaim!: (value: { wallet: typeof fundedWallet; room: ServerRoomView }) => void;
+    appState.claimDaily.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveClaim = resolve;
+        }),
+    );
+
+    const thirdRender = render(
+      <ThemeProvider>
+        <MemoryRouter initialEntries={["/room/VE21AB"]}>
+          <Routes>
+            <Route
+              path="/room/:code"
+              element={<TablePage serverRoom={brokeOnlineSettled} />}
+            />
+          </Routes>
+        </MemoryRouter>
+      </ThemeProvider>,
+    );
+
+    await waitFor(() => {
+      expect(sock3.handlers.has("blackjack:state")).toBe(true);
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Daily $1,000" }));
+    await waitFor(() => {
+      expect(appState.claimDaily).toHaveBeenCalledWith("VE21AB");
+    });
+
+    act(() => {
+      sock3.handlers.get("blackjack:state")?.({
+        ...prunedSpectatorRoom,
+        revision: 12,
+      });
+    });
+
+    await act(async () => {
+      resolveClaim({
+        wallet: fundedWallet,
+        room: {
+          ...brokeOnlineSettled,
+          revision: 11,
+          seats: [
+            playerASeat,
+            { ...brokePlayerBSeat, bankroll: 1000, lastBet: 50 },
+          ],
+        },
+      });
+      await Promise.resolve();
+    });
+
+    expect(screen.getByText("Watching")).toBeTruthy();
+    expect(apiMocks.sendRoomCommand).not.toHaveBeenCalled();
+    expect(screen.queryByRole("heading", { name: "TABLE UNAVAILABLE" })).toBeNull();
+    expect(sock3.disconnect).not.toHaveBeenCalled();
+    thirdRender.unmount();
+  });
+
   it("never shows infinite Add $1,000 Chips in Game Menu regardless of bankroll", () => {
     const baseSeat = makeRoom().seats[0];
     const bettingLowChips = makeRoom({

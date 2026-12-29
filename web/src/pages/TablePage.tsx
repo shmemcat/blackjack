@@ -959,10 +959,7 @@ function LiveTableBoard({
     if (!canClaimDailyHere || dailyBusy) return;
     setDailyBusy(true);
     try {
-      const ok = await claimDailyAtTable();
-      if (ok && advanceSettled && !isSpectating && state.phase === "settled") {
-        await nextRound(false);
-      }
+      await claimDailyAtTable(advanceSettled);
     } finally {
       setDailyBusy(false);
     }
