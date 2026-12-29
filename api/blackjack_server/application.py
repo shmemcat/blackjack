@@ -10,7 +10,7 @@ import threading
 import time
 from collections import deque
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from flask import Flask, current_app, jsonify, request, session
 from flask_socketio import ConnectionRefusedError as SocketConnectionRefusedError, SocketIO, disconnect
@@ -359,6 +359,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         socketio.server.environ.pop(eio_sid, None)
 
     eio_server = socketio.server.eio
+    orig_eio_handle_request = eio_server.handle_request
     orig_eio_handle_connect = eio_server._handle_connect
     orig_sio_handle_eio_connect = socketio.server._handle_eio_connect
     orig_sio_handle_connect = socketio.server._handle_connect
@@ -372,6 +373,21 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         ]
         return bad
 
+    def _send_bad_websocket_request(
+        environ: dict, start_response, message: str = "Invalid websocket upgrade"
+    ):
+        bad = _bad_websocket_request(message)
+        cors_headers = []
+        if eio_server.cors_allowed_origins != []:
+            origin = environ.get("HTTP_ORIGIN")
+            allowed_origins = (
+                eio_server._cors_allowed_origins(environ) if origin else None
+            )
+            if not origin or allowed_origins is None or origin in allowed_origins:
+                cors_headers = eio_server._cors_headers(environ)
+        start_response(bad["status"], bad["headers"] + cors_headers)
+        return [bad["response"]]
+
     def _has_websocket_upgrade_headers(environ: dict) -> bool:
         upgrade = (environ.get("HTTP_UPGRADE") or "").strip().lower()
         connections = [
@@ -379,6 +395,59 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             for part in (environ.get("HTTP_CONNECTION") or "").split(",")
         ]
         return upgrade == "websocket" and "upgrade" in connections
+
+    def _has_valid_websocket_upgrade_headers(environ: dict) -> bool:
+        if not _has_websocket_upgrade_headers(environ):
+            return False
+        version = (environ.get("HTTP_SEC_WEBSOCKET_VERSION") or "").strip()
+        key = (environ.get("HTTP_SEC_WEBSOCKET_KEY") or "").strip()
+        return version == "13" and bool(key)
+
+    def _guarded_eio_handle_request(environ, start_response):
+        sid = None
+        if environ.get("REQUEST_METHOD") == "GET":
+            query = parse_qs(environ.get("QUERY_STRING", ""))
+            sid = query["sid"][0] if "sid" in query else None
+            transport = query.get("transport", ["polling"])[0]
+            if sid is not None:
+                upgrade_header = (environ.get("HTTP_UPGRADE") or "").strip().lower()
+                has_upgrade = _has_websocket_upgrade_headers(environ)
+                if transport == "websocket" and not _has_valid_websocket_upgrade_headers(
+                    environ
+                ):
+                    return _send_bad_websocket_request(environ, start_response)
+                if has_upgrade and not _has_valid_websocket_upgrade_headers(environ):
+                    return _send_bad_websocket_request(environ, start_response)
+                if has_upgrade or upgrade_header == "websocket":
+                    with rate_lock:
+                        sock = eio_server.sockets.get(sid)
+                    if sock is not None and (
+                        getattr(sock, "upgraded", False)
+                        or getattr(sock, "upgrading", False)
+                    ):
+                        return _send_bad_websocket_request(environ, start_response)
+
+        response_started = False
+
+        def tracking_start_response(*args, **kwargs):
+            nonlocal response_started
+            response_started = True
+            return start_response(*args, **kwargs)
+
+        try:
+            return orig_eio_handle_request(environ, tracking_start_response)
+        except WebSocketProtocolError:
+            if sid is not None:
+                sock = eio_server.sockets.get(sid)
+                if (
+                    sock is not None
+                    and getattr(sock, "upgrading", False)
+                    and not getattr(sock, "upgraded", False)
+                ):
+                    sock.upgrading = False
+            if response_started:
+                raise
+            return _send_bad_websocket_request(environ, start_response)
 
     def _release_pending_eio_slot(environ: dict) -> None:
         nonlocal pending_eio_connects
@@ -417,6 +486,11 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
         pending_connect_local.eio_sid = None
         failed = False
         try:
+            if transport == "websocket" and not _has_valid_websocket_upgrade_headers(
+                environ
+            ):
+                failed = True
+                return _bad_websocket_request()
             return orig_eio_handle_connect(
                 environ, start_response, transport, jsonp_index=jsonp_index
             )
@@ -449,6 +523,7 @@ def create_app(config_override: dict | None = None, accounts_provider=None):
             _close_eio_session(eio_sid)
         return result
 
+    eio_server.handle_request = _guarded_eio_handle_request
     eio_server._handle_connect = _capped_eio_handle_connect
     eio_server.on("connect", _wrapped_sio_handle_eio_connect)
     socketio.server._handle_eio_connect = _wrapped_sio_handle_eio_connect
