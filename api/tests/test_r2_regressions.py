@@ -31,7 +31,11 @@ from blackjack_server.statistics import (
     record_settled_round,
     unlock_client_achievement,
 )
-from blackjack_server.storage_cleanup import LOBBY_ABANDON_SECONDS, cleanup_closed_rooms
+from blackjack_server.storage_cleanup import (
+    LOBBY_ABANDON_SECONDS,
+    SOLO_ABANDON_SECONDS,
+    cleanup_closed_rooms,
+)
 
 from conftest import FakeAccounts, make_client
 
@@ -509,8 +513,9 @@ def test_http_polling_keeps_room_alive_past_abandon_timeout_and_cleans_up_on_clo
     app, _, runtime = app_ctx
     alice_client, alice_headers = make_client(app, user_id=1)
 
+    # Online table uses LOBBY_ABANDON_SECONDS
     code = alice_client.post(
-        "/api/blackjack/solo", json={}, headers=alice_headers
+        "/api/blackjack/lobbies", json={}, headers=alice_headers
     ).get_json()["room"]["code"]
 
     # Backdate room createdAt and seat lastSeen well past LOBBY_ABANDON_SECONDS
@@ -533,11 +538,28 @@ def test_http_polling_keeps_room_alive_past_abandon_timeout_and_cleans_up_on_clo
     assert res_alive["closed_lobbies"] == 0
     assert db.session.get(Room, code).status == "playing"
 
-    # Once polling stops for > LOBBY_ABANDON_SECONDS, cleanup closes the room and cleans up room_last_poll
+    # Once polling stops for > LOBBY_ABANDON_SECONDS, cleanup closes the online room and cleans up room_last_poll
     res_reaped = cleanup_closed_rooms(runtime, now=poll_ts + LOBBY_ABANDON_SECONDS + 10.0)
     assert res_reaped["closed_lobbies"] == 1
     assert db.session.get(Room, code).status == "closed"
     assert code not in runtime.room_last_poll
+
+    # Solo table uses SOLO_ABANDON_SECONDS and stays open across short disconnects/idle periods
+    solo_code = alice_client.post(
+        "/api/blackjack/solo", json={}, headers=alice_headers
+    ).get_json()["room"]["code"]
+    solo_poll_resp = alice_client.get(f"/api/blackjack/rooms/{solo_code}", headers=alice_headers)
+    assert solo_poll_resp.status_code == 200
+    solo_poll_ts = runtime.room_last_poll[solo_code]
+
+    res_solo_alive = cleanup_closed_rooms(runtime, now=solo_poll_ts + LOBBY_ABANDON_SECONDS + 3600.0)
+    assert res_solo_alive["closed_lobbies"] == 0
+    assert db.session.get(Room, solo_code).status == "playing"
+
+    res_solo_reaped = cleanup_closed_rooms(runtime, now=solo_poll_ts + SOLO_ABANDON_SECONDS + 10.0)
+    assert res_solo_reaped["closed_lobbies"] == 1
+    assert db.session.get(Room, solo_code).status == "closed"
+    assert solo_code not in runtime.room_last_poll
 
 
 # ---------------------------------------------------------------------------

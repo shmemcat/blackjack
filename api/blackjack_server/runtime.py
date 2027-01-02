@@ -9,8 +9,11 @@ Architecture:
   1. Solo (`mode="solo", botCount=0`): 1 human vs Dealer.
   2. Versus Bots (`mode="solo", botCount=1..5`): 1 human + canned bots.
   3. Online (`mode="online", capacity=6`): 6-seat human-only drop-in/drop-out table (no waiting lobby).
-- No always-open tables: leaving or disconnecting past a short grace window leaves the table,
-  auto-standing and settling any in-progress hand so bankroll always settles accurately.
+- Online tables auto-leave after a short disconnect grace window so other players are never
+  stalled, auto-standing and settling any in-progress hand so bankroll always settles accurately.
+- Solo tables (1v1 and Versus Bots) stay open across socket disconnects (e.g., mobile app/tab
+  switching or locking the phone) and close on explicit leave, navigation away, or prolonged
+  inactivity.
 """
 
 from __future__ import annotations
@@ -1919,6 +1922,8 @@ class BlackjackRuntime:
                 data = copy.deepcopy(row.payload or {})
                 if data.get("closed") or data.get("_storage_pruned"):
                     continue
+                if data.get("mode", row.mode) == "solo":
+                    continue
                 seat_idx = next(
                     (
                         i
@@ -2062,14 +2067,19 @@ class BlackjackRuntime:
             self.actor_profiles.pop(actor_key, None)
         if conn and actor_key not in self._connected_actors(code):
             row = db.session.get(Room, code)
+            payload = row.payload if row else None
             if (
                 row
                 and row.status == "playing"
-                and not (row.payload or {}).get("closed")
+                and isinstance(payload, dict)
+                and not payload.get("closed")
             ):
-                self.seat_departures[(code, actor_key)] = (
-                    time.time() + self.disconnect_leave_seconds()
-                )
+                if payload.get("mode", row.mode) == "solo":
+                    self.room_last_poll[code] = time.time()
+                else:
+                    self.seat_departures[(code, actor_key)] = (
+                        time.time() + self.disconnect_leave_seconds()
+                    )
             if row:
                 return copy.deepcopy(row.payload)
         if spec:

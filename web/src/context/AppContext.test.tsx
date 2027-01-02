@@ -1305,4 +1305,66 @@ describe("AppContext", () => {
       result.current.toasts.some((t) => t.title === "Daily bonus unavailable"),
     ).toBe(false);
   });
+
+  it("preserves the active signed-in session across transient wake network errors", async () => {
+    const aliceWallet = {
+      balance: 6400,
+      balanceCents: 640000,
+      isGuest: false,
+      dailyAvailable: true,
+      dailyAmount: 1000,
+      lastDailyClaimDate: null,
+    };
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-alice",
+      accounts_enabled: true,
+      wallet: aliceWallet,
+    });
+
+    const { result } = renderHook(() => useApp(), { wrapper });
+    await waitFor(() => {
+      expect(result.current.user?.id).toBe("alice-1");
+      expect(result.current.wallet?.balance).toBe(6400);
+    });
+    apiMocks.invalidateBlackjackSession.mockClear();
+
+    // Phone unlocks / tab wakes before the network finishes reconnecting
+    accountMocks.session.mockRejectedValueOnce(new TypeError("Load failed"));
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+
+    await waitFor(() => {
+      expect(accountMocks.session).toHaveBeenCalledTimes(2);
+    });
+    expect(result.current.user?.id).toBe("alice-1");
+    expect(result.current.wallet?.balance).toBe(6400);
+    expect(apiMocks.invalidateBlackjackSession).not.toHaveBeenCalled();
+
+    // Once the device is back online, a real cross-tab sign-out still syncs cleanly
+    accountMocks.session.mockResolvedValueOnce({
+      user: null,
+      csrf_token: "csrf-guest",
+    });
+    apiMocks.syncGameSession.mockResolvedValueOnce({
+      csrf_token: "game-csrf-guest",
+      accounts_enabled: true,
+      wallet: {
+        balance: 1000,
+        balanceCents: 100000,
+        isGuest: true,
+        dailyAvailable: false,
+        dailyAmount: 1000,
+        lastDailyClaimDate: null,
+      },
+    });
+    act(() => {
+      window.dispatchEvent(new Event("online"));
+    });
+
+    await waitFor(() => {
+      expect(result.current.user).toBeNull();
+      expect(result.current.wallet?.balance).toBe(1000);
+    });
+  });
 });

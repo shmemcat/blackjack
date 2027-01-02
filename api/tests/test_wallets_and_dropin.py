@@ -254,7 +254,7 @@ def test_disconnect_grace_timer_auto_leaves_and_settles(app_ctx):
     app.config["BLACKJACK_DISCONNECT_LEAVE_SECONDS"] = 0.05
 
     alice_client, alice_headers = make_client(app, user_id=1)
-    code = alice_client.post("/api/blackjack/solo", json={}, headers=alice_headers).get_json()["room"]["code"]
+    code = alice_client.post("/api/blackjack/lobbies", json={}, headers=alice_headers).get_json()["room"]["code"]
 
     sio = socketio.test_client(
         app,
@@ -270,3 +270,105 @@ def test_disconnect_grace_timer_auto_leaves_and_settles(app_ctx):
     deadline = runtime.seat_departures[(code, "account:1")]
     runtime.tick(now=deadline + 0.1)
     assert db.session.get(Room, code).status == "closed"
+
+
+def test_solo_disconnect_keeps_table_open_for_reconnect(app_ctx):
+    app, socketio, runtime = app_ctx
+    app.config["BLACKJACK_DISCONNECT_LEAVE_SECONDS"] = 0.05
+
+    alice_client, alice_headers = make_client(app, user_id=1)
+
+    # 1. Solo 1v1 mid-hand: disconnecting socket (e.g. mobile tab/app switch or screen lock)
+    #    must NOT schedule auto-leave or close the table.
+    solo_code = alice_client.post("/api/blackjack/solo", json={}, headers=alice_headers).get_json()["room"]["code"]
+    row = db.session.get(Room, solo_code)
+    data = copy.deepcopy(row.payload)
+    data["shoe"] = [
+        {"id": "s1-c1", "rank": "10", "suit": "spades"},
+        {"id": "s1-c2", "rank": "10", "suit": "hearts"},
+        {"id": "s1-c3", "rank": "K", "suit": "clubs"},
+        {"id": "s1-c4", "rank": "8", "suit": "diamonds"},
+        *data["shoe"],
+    ]
+    data["seats"][0]["bet"] = 200
+    row.payload = data
+    db.session.commit()
+    assert (
+        alice_client.post(
+            f"/api/blackjack/rooms/{solo_code}/command",
+            json={"action": "lock_bet"},
+            headers=alice_headers,
+        ).status_code
+        == 200
+    )
+    runtime.drain_room(solo_code)
+    assert db.session.get(Room, solo_code).payload["phase"] == "player_turn"
+
+    sio_solo = socketio.test_client(
+        app,
+        namespace="/blackjack",
+        flask_test_client=alice_client,
+        headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+        auth={"csrf_token": alice_headers["X-Blackjack-CSRF"]},
+    )
+    assert (
+        sio_solo.emit("blackjack:join", {"code": solo_code}, namespace="/blackjack", callback=True)["room"]["code"]
+        == solo_code
+    )
+    sio_solo.disconnect("/blackjack")
+
+    assert (solo_code, "account:1") not in runtime.seat_departures
+    assert solo_code in runtime.room_last_poll
+    runtime.tick(now=runtime.room_last_poll[solo_code] + 60.0)
+    solo_row = db.session.get(Room, solo_code)
+    assert solo_row.status == "playing"
+    assert solo_row.payload["closed"] is False
+    assert solo_row.payload["phase"] == "player_turn"
+
+    # Returning to the tab polls and reconnects cleanly, then finishes the hand
+    resumed = alice_client.get(f"/api/blackjack/rooms/{solo_code}", headers=alice_headers)
+    assert resumed.status_code == 200
+    assert resumed.get_json()["room"]["phase"] == "player_turn"
+    assert (
+        alice_client.post(
+            f"/api/blackjack/rooms/{solo_code}/command",
+            json={"action": "stand"},
+            headers=alice_headers,
+        ).status_code
+        == 200
+    )
+    runtime.drain_room(solo_code)
+    assert db.session.get(Room, solo_code).payload["phase"] == "settled"
+    assert db.session.get(Wallet, "account:1").balance_cents == 520_000
+
+    # Explicit leave still closes the solo room immediately
+    leave_resp = alice_client.post(
+        f"/api/blackjack/rooms/{solo_code}/command",
+        json={"action": "leave"},
+        headers=alice_headers,
+    )
+    assert leave_resp.status_code == 200
+    assert db.session.get(Room, solo_code).status == "closed"
+
+    # 2. Versus Bots (mode="solo", botCount=2) also stays open across disconnects
+    bots_code = (
+        alice_client.post("/api/blackjack/solo", json={"botCount": 2}, headers=alice_headers)
+        .get_json()["room"]["code"]
+    )
+    sio_bots = socketio.test_client(
+        app,
+        namespace="/blackjack",
+        flask_test_client=alice_client,
+        headers={"Origin": "http://localhost:3005", "X-Test-User": "1"},
+        auth={"csrf_token": alice_headers["X-Blackjack-CSRF"]},
+    )
+    assert (
+        sio_bots.emit("blackjack:join", {"code": bots_code}, namespace="/blackjack", callback=True)["room"]["code"]
+        == bots_code
+    )
+    sio_bots.disconnect("/blackjack")
+
+    assert (bots_code, "account:1") not in runtime.seat_departures
+    runtime.tick(now=runtime.room_last_poll[bots_code] + 60.0)
+    assert db.session.get(Room, bots_code).status == "playing"
+    assert alice_client.get(f"/api/blackjack/rooms/{bots_code}", headers=alice_headers).status_code == 200

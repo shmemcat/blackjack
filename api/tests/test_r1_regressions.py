@@ -22,7 +22,11 @@ from blackjack_server.models import (
     db,
 )
 from blackjack_server.statistics import record_practice_answer, unlock_client_achievement
-from blackjack_server.storage_cleanup import LOBBY_ABANDON_SECONDS, cleanup_closed_rooms
+from blackjack_server.storage_cleanup import (
+    LOBBY_ABANDON_SECONDS,
+    SOLO_ABANDON_SECONDS,
+    cleanup_closed_rooms,
+)
 from conftest import DELETE_TOKEN, make_client
 
 
@@ -556,9 +560,21 @@ def test_storage_cleanup_reaps_abandoned_playing_rooms_and_settles_mid_hand(app_
     )
     assert sio.emit("blackjack:join", {"code": live_code}, namespace="/blackjack", callback=True)["room"]["code"] == live_code
 
-    # Run cleanup past LOBBY_ABANDON_SECONDS
-    future_ts = time.time() + LOBBY_ABANDON_SECONDS + 30.0
-    result = cleanup_closed_rooms(runtime, now=future_ts)
+    # Room 4: abandoned online playing room (reaped after LOBBY_ABANDON_SECONDS)
+    online_code = bob_client.post("/api/blackjack/lobbies", json={}, headers=bob_headers).get_json()["room"]["code"]
+
+    # Run cleanup past LOBBY_ABANDON_SECONDS -> reaps abandoned online room, NOT solo rooms
+    lobby_future_ts = time.time() + LOBBY_ABANDON_SECONDS + 30.0
+    lobby_result = cleanup_closed_rooms(runtime, now=lobby_future_ts)
+    assert lobby_result["closed_lobbies"] == 1
+    assert db.session.get(Room, online_code).status == "closed"
+    assert db.session.get(Room, idle_code).status == "playing"
+    assert db.session.get(Room, mid_code).status == "playing"
+    assert db.session.get(Room, live_code).status == "playing"
+
+    # Run cleanup past SOLO_ABANDON_SECONDS -> reaps disconnected solo rooms and settles mid-hand
+    solo_future_ts = time.time() + SOLO_ABANDON_SECONDS + 30.0
+    result = cleanup_closed_rooms(runtime, now=solo_future_ts)
     assert result["closed_lobbies"] == 2
     assert db.session.get(Room, idle_code).status == "closed"
     assert db.session.get(Room, mid_code).status == "closed"

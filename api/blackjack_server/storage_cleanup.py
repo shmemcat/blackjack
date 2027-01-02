@@ -20,6 +20,7 @@ from .time_utils import utcnow
 CLEANUP_INTERVAL_SECONDS = 3600
 RETENTION_SECONDS = 24 * 3600
 LOBBY_ABANDON_SECONDS = 120
+SOLO_ABANDON_SECONDS = 24 * 3600
 GUEST_WALLET_RETENTION_DAYS = 30
 BATCH_LIMIT = 200
 
@@ -75,7 +76,12 @@ def cleanup_closed_rooms(runtime, now: float | None = None, *, limit: int = BATC
                 float(data.get("createdAt") or 0.0),
                 float(data.get("roundStartedAt") or 0.0),
             )
-            if ts - last_activity < LOBBY_ABANDON_SECONDS:
+            abandon_seconds = (
+                SOLO_ABANDON_SECONDS
+                if data.get("mode", row.mode) == "solo"
+                else LOBBY_ABANDON_SECONDS
+            )
+            if ts - last_activity < abandon_seconds:
                 continue
             updated = copy.deepcopy(data)
             if row.status == "playing" and updated.get("phase") in (

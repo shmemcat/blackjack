@@ -561,38 +561,43 @@ export function AppProvider({ children }: { children: ReactNode }) {
     async (signal?: AbortSignal) => {
       if (authWorkingCountRef.current > 0) return;
       const version = ++authGenerationRef.current;
+      let sessionFailedWhileSignedIn = false;
       try {
         const sess = await accountClient.session(signal);
         if (signal?.aborted || version !== authGenerationRef.current) return;
         applyAccountSession(sess);
       } catch {
         if (signal?.aborted || version !== authGenerationRef.current) return;
-        // Standalone guest mode when Cards accounts service is not running locally
         if (identityRef.current !== null) {
-          identityRef.current = null;
-          walletRef.current = null;
-          setWallet(null);
-          setWalletLoadingState(true);
-          invalidateBlackjackSession();
+          // Preserve the active signed-in session across transient wake/network errors
+          // so unlocking a phone or switching tabs never flips to guest and unmounts a table.
+          sessionFailedWhileSignedIn = true;
+        } else {
+          // Standalone guest mode when Cards accounts service is not running locally
+          setUser(null);
         }
-        setUser(null);
       } finally {
         if (!signal?.aborted && version === authGenerationRef.current) {
           finishAuthLoading();
         }
       }
-      if (signal?.aborted || version !== authGenerationRef.current) return;
+      if (
+        sessionFailedWhileSignedIn ||
+        signal?.aborted ||
+        version !== authGenerationRef.current
+      ) {
+        return;
+      }
       await syncWalletForGeneration(version, signal);
     },
     [
       applyAccountSession,
       finishAuthLoading,
-      setWalletLoadingState,
       syncWalletForGeneration,
     ],
   );
 
-  // Initial session load + cross-tab wake refresh (focus, visibilitychange, pageshow)
+  // Initial session load + cross-tab wake refresh (focus, online, visibilitychange, pageshow)
   useEffect(() => {
     const controller = new AbortController();
     void refreshAccount(controller.signal);
@@ -608,11 +613,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     };
 
     window.addEventListener("focus", onWake);
+    window.addEventListener("online", onWake);
     window.addEventListener("pageshow", onPageShow);
     document.addEventListener("visibilitychange", onWake);
     return () => {
       controller.abort();
       window.removeEventListener("focus", onWake);
+      window.removeEventListener("online", onWake);
       window.removeEventListener("pageshow", onPageShow);
       document.removeEventListener("visibilitychange", onWake);
     };
